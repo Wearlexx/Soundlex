@@ -15,7 +15,56 @@ import {
 } from './db'
 import { collectAudioFiles, extractTrackMetadata } from './metadata'
 import { getBackendUrl } from './backend'
-import type { AddUrlTrackInput, AppInfo, ImportResult, Playlist, Track } from '@shared/types'
+import { updateTrayState } from './tray'
+import {
+  endWidgetDrag,
+  getWidgetWindow,
+  moveWidgetDrag,
+  setWidgetIgnoreMouseEvents,
+  startWidgetDrag
+} from './widget'
+import type {
+  AddUrlTrackInput,
+  AppInfo,
+  ImportResult,
+  PlayerCommand,
+  PlayerSyncState,
+  Playlist,
+  Track
+} from '@shared/types'
+
+let latestPlayerState: PlayerSyncState = {
+  track: null,
+  isPlaying: false,
+  currentTime: 0,
+  duration: 0,
+  volume: 0.75,
+  isMuted: false,
+  sourceLabel: 'SoundWave'
+}
+
+export function dispatchPlayerCommand(
+  getWindow: () => BrowserWindow | null,
+  command: PlayerCommand
+): void {
+  const mainWin = getWindow()
+  if (!mainWin || mainWin.isDestroyed()) return
+
+  if (command.type === 'openMainWindow') {
+    if (mainWin.isMinimized()) mainWin.restore()
+    mainWin.show()
+    mainWin.focus()
+    return
+  }
+
+  if (command.type === 'openScreensaver' || command.type === 'toggleScreensaver') {
+    if (mainWin.isMinimized()) mainWin.restore()
+    mainWin.show()
+    mainWin.focus()
+  }
+
+  mainWin.webContents.send('player:command', command)
+}
 
 async function importAudioPaths(inputPaths: string[]): Promise<ImportResult> {
   const audioFiles = collectAudioFiles(inputPaths)
@@ -67,6 +116,52 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
 
   ipcMain.handle('window:is-maximized', (): boolean => {
     return getWindow()?.isMaximized() ?? false
+  })
+
+  // Floating widget controls
+  ipcMain.on('widget:set-ignore-mouse-events', (_event, ignore: unknown) => {
+    setWidgetIgnoreMouseEvents(Boolean(ignore))
+  })
+
+  ipcMain.on('widget:drag-start', (_event, screenX: unknown, screenY: unknown) => {
+    if (typeof screenX === 'number' && typeof screenY === 'number') {
+      startWidgetDrag(screenX, screenY)
+    }
+  })
+
+  ipcMain.on('widget:drag-move', (_event, screenX: unknown, screenY: unknown) => {
+    if (typeof screenX === 'number' && typeof screenY === 'number') {
+      moveWidgetDrag(screenX, screenY)
+    }
+  })
+
+  ipcMain.on('widget:drag-end', () => {
+    endWidgetDrag()
+  })
+
+  // Real-time player sync between main window, widget, and tray
+  ipcMain.on('player:publish-state', (_event, nextState: PlayerSyncState) => {
+    if (!nextState || typeof nextState !== 'object') return
+    latestPlayerState = nextState
+
+    const widget = getWidgetWindow()
+    if (widget && !widget.isDestroyed()) {
+      widget.webContents.send('player:state-updated', latestPlayerState)
+    }
+
+    const trackLabel = latestPlayerState.track
+      ? `${latestPlayerState.track.artist} — ${latestPlayerState.track.title}`
+      : ''
+    updateTrayState(latestPlayerState.isPlaying, trackLabel)
+  })
+
+  ipcMain.handle('player:get-state', (): PlayerSyncState => {
+    return latestPlayerState
+  })
+
+  ipcMain.on('player:command', (_event, command: PlayerCommand) => {
+    if (!command || typeof command !== 'object' || typeof command.type !== 'string') return
+    dispatchPlayerCommand(getWindow, command)
   })
 
   // Tracks

@@ -31,3 +31,18 @@ export function getTrackAudioUrl(track: { file_path: string | null; source_url: 
   if (track.source_url) return track.source_url
   return null
 }
+
+export function getTrackSourceLabel(
+  track: { file_path?: string | null; source_url?: string | null } | null | undefined
+): string {
+  if (!track) return 'SoundWave'
+  const src = (track.source_url ?? '').toLowerCase()
+  if (src.includes('music.youtube.com')) return 'YouTube Music'
+  if (src.includes('youtube.com') || src.includes('youtu.be')) return 'YouTube'
+  if (src.includes('soundcloud.com')) return 'SoundCloud'
+  if (src.includes('open.spotify.com') || src.includes('spotify:')) return 'Spotify'
+  if (src.includes('music.apple.com') || src.includes('applemusic://')) return 'Apple Music'
+  if (src.includes('vk.com') || src.includes('vk.ru') || src.includes('vk://')) return 'VK Музыка'
+  if (track.file_path) return 'Локальный файл'
+  return 'SoundWave'
+}

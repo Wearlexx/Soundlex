@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { ElectronAPI } from '@shared/types'
+import type { ElectronAPI, PlayerCommand, PlayerSyncState } from '@shared/types'
 
 const api: ElectronAPI = {
   window: {
@@ -14,6 +14,47 @@ const api: ElectronAPI = {
       ipcRenderer.on('window:maximized-changed', listener)
       return () => {
         ipcRenderer.removeListener('window:maximized-changed', listener)
+      }
+    }
+  },
+  widget: {
+    setIgnoreMouseEvents: (ignore) => {
+      ipcRenderer.send('widget:set-ignore-mouse-events', ignore)
+    },
+    startDrag: (screenX, screenY) => {
+      ipcRenderer.send('widget:drag-start', screenX, screenY)
+    },
+    moveDrag: (screenX, screenY) => {
+      ipcRenderer.send('widget:drag-move', screenX, screenY)
+    },
+    endDrag: () => {
+      ipcRenderer.send('widget:drag-end')
+    }
+  },
+  playerSync: {
+    publishState: (state) => {
+      ipcRenderer.send('player:publish-state', state)
+    },
+    getState: () => ipcRenderer.invoke('player:get-state'),
+    onStateUpdate: (cb) => {
+      const listener = (_event: Electron.IpcRendererEvent, state: PlayerSyncState) => {
+        cb(state)
+      }
+      ipcRenderer.on('player:state-updated', listener)
+      return () => {
+        ipcRenderer.removeListener('player:state-updated', listener)
+      }
+    },
+    sendCommand: (command) => {
+      ipcRenderer.send('player:command', command)
+    },
+    onCommand: (cb) => {
+      const listener = (_event: Electron.IpcRendererEvent, command: PlayerCommand) => {
+        cb(command)
+      }
+      ipcRenderer.on('player:command', listener)
+      return () => {
+        ipcRenderer.removeListener('player:command', listener)
       }
     }
   },

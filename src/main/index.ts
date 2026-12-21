@@ -4,8 +4,9 @@ import path from 'path'
 import { pathToFileURL } from 'url'
 import { closeDatabase, getDbPath, getTableNames, initDatabase } from './db'
 import { startPythonBackend, stopPythonBackend } from './backend'
-import { registerIpcHandlers } from './ipc'
+import { dispatchPlayerCommand, registerIpcHandlers } from './ipc'
 import { createAppTray } from './tray'
+import { createWidgetWindow, destroyWidgetWindow, toggleWidgetVisibility } from './widget'
 
 // Register custom privileged protocol for safe local audio/cover playback under sandbox: true
 protocol.registerSchemesAsPrivileged([
@@ -203,13 +204,21 @@ app.whenReady().then(async () => {
   registerIpcHandlers(() => mainWindow)
 
   mainWindow = createMainWindow()
-  tray = createAppTray(
-    () => mainWindow,
-    () => {
+  if (!isSmokeTest) {
+    createWidgetWindow()
+  }
+  tray = createAppTray({
+    getMainWindow: () => mainWindow,
+    onTogglePlay: () => dispatchPlayerCommand(() => mainWindow, { type: 'togglePlay' }),
+    onOpenScreensaver: () => dispatchPlayerCommand(() => mainWindow, { type: 'openScreensaver' }),
+    onToggleWidget: () => {
+      toggleWidgetVisibility()
+    },
+    onQuit: () => {
       isQuitting = true
       app.quit()
     }
-  )
+  })
 
   app.on('activate', () => {
     if (!mainWindow) {
@@ -223,10 +232,12 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   isQuitting = true
+  destroyWidgetWindow()
   stopPythonBackend()
 })
 
 app.on('will-quit', () => {
+  destroyWidgetWindow()
   stopPythonBackend()
   closeDatabase()
   if (tray) {

@@ -10,6 +10,7 @@ import { DropZoneOverlay } from '@renderer/components/DropZoneOverlay'
 import { useAppStore } from '@renderer/store/useAppStore'
 import { useImportStore } from '@renderer/store/useImportStore'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
+import { getTrackSourceLabel } from '@renderer/utils/format'
 
 export function App(): React.JSX.Element {
   const initialize = useAppStore((s) => s.initialize)
@@ -43,6 +44,89 @@ export function App(): React.JSX.Element {
     })
     return unsubscribe
   }, [initialize, initBackend, setIsMaximized])
+
+  // Real-time player state sync to floating widget & system tray
+  useEffect(() => {
+    let lastTimeSentAt = 0
+
+    const publish = (): void => {
+      const s = usePlayerStore.getState()
+      window.api.playerSync.publishState({
+        track: s.currentTrack,
+        isPlaying: s.isPlaying,
+        currentTime: s.currentTime,
+        duration: s.duration,
+        volume: s.volume,
+        isMuted: s.isMuted,
+        sourceLabel: getTrackSourceLabel(s.currentTrack)
+      })
+    }
+
+    publish()
+
+    const unsubStore = usePlayerStore.subscribe((next, prev) => {
+      const importantChanged =
+        next.currentTrack?.id !== prev.currentTrack?.id ||
+        next.isPlaying !== prev.isPlaying ||
+        next.volume !== prev.volume ||
+        next.isMuted !== prev.isMuted ||
+        next.duration !== prev.duration
+
+      if (importantChanged) {
+        lastTimeSentAt = Date.now()
+        publish()
+        return
+      }
+
+      if (next.currentTime !== prev.currentTime && Date.now() - lastTimeSentAt > 1000) {
+        lastTimeSentAt = Date.now()
+        publish()
+      }
+    })
+
+    const unsubCmd = window.api.playerSync.onCommand((cmd) => {
+      const player = usePlayerStore.getState()
+      switch (cmd.type) {
+        case 'togglePlay':
+          player.togglePlay()
+          break
+        case 'play':
+          player.play()
+          break
+        case 'pause':
+          player.pause()
+          break
+        case 'next':
+          player.nextTrack(false)
+          break
+        case 'prev':
+          player.prevTrack()
+          break
+        case 'setVolume':
+          player.setVolume(cmd.volume)
+          break
+        case 'toggleMute':
+          player.toggleMute()
+          break
+        case 'seek':
+          player.seek(cmd.time)
+          break
+        case 'openScreensaver':
+          player.setScreensaverOpen(true)
+          break
+        case 'toggleScreensaver':
+          player.setScreensaverOpen(!player.isScreensaverOpen)
+          break
+        default:
+          break
+      }
+    })
+
+    return () => {
+      unsubStore()
+      unsubCmd()
+    }
+  }, [])
 
   // Global keyboard shortcuts
   useEffect(() => {

@@ -1,5 +1,18 @@
 import { Menu, Tray, nativeImage, type BrowserWindow } from 'electron'
 
+export interface TrayOptions {
+  getMainWindow: () => BrowserWindow | null
+  onTogglePlay: () => void
+  onOpenScreensaver: () => void
+  onToggleWidget: () => void
+  onQuit: () => void
+}
+
+let activeTray: Tray | null = null
+let activeOptions: TrayOptions | null = null
+let currentIsPlaying = false
+let currentTrackLabel = ''
+
 function createTrayIcon(): Electron.NativeImage {
   const size = 32
   const buffer = Buffer.alloc(size * size * 4)
@@ -8,13 +21,13 @@ function createTrayIcon(): Electron.NativeImage {
   const cy = (size - 1) / 2
   const radius = size / 2 - 1
 
-  // Waveform bar specs (xRange, halfHeight, isOrange)
+  // Waveform bar specs (xRange, halfHeight, accent)
   const bars = [
-    { xMin: 7, xMax: 9, halfH: 4, orange: true },
-    { xMin: 11, xMax: 13, halfH: 8, orange: true },
-    { xMin: 15, xMax: 17, halfH: 10, orange: false },
-    { xMin: 19, xMax: 21, halfH: 7, orange: false },
-    { xMin: 23, xMax: 25, halfH: 4, orange: false }
+    { xMin: 7, xMax: 9, halfH: 4, blue: false },
+    { xMin: 11, xMax: 13, halfH: 8, blue: false },
+    { xMin: 15, xMax: 17, halfH: 10, blue: true },
+    { xMin: 19, xMax: 21, halfH: 7, blue: true },
+    { xMin: 23, xMax: 25, halfH: 4, blue: true }
   ]
 
   for (let y = 0; y < size; y++) {
@@ -31,26 +44,23 @@ function createTrayIcon(): Electron.NativeImage {
         let r = 18
         let a = 255
 
-        // Anti-aliased outer edge
         if (dist > radius - 1) {
           a = Math.round(Math.max(0, Math.min(1, radius - dist + 1)) * 255)
         }
 
-        // Subtle rim ring
         if (dist >= radius - 2 && dist <= radius - 1) {
           r = 44
-          g = 44
-          b = 54
+          g = 48
+          b = 62
         }
 
-        // Waveform bars
         for (const bar of bars) {
           if (x >= bar.xMin && x <= bar.xMax && Math.abs(dy) <= bar.halfH) {
-            if (bar.orange) {
-              // SoundCloud orange #FF5500 (BGRA)
-              b = 0
-              g = 85
-              r = 255
+            if (bar.blue) {
+              // Electric sky blue #38BDF8 (BGRA)
+              b = 248
+              g = 189
+              r = 56
             } else {
               // Spotify green #1DB954 (BGRA)
               b = 84
@@ -77,35 +87,65 @@ function createTrayIcon(): Electron.NativeImage {
   return nativeImage.createFromBitmap(buffer, { width: size, height: size })
 }
 
-export function createAppTray(
-  getWindow: () => BrowserWindow | null,
-  onQuit: () => void
-): Tray {
-  const icon = createTrayIcon()
-  const tray = new Tray(icon)
-  tray.setToolTip('SoundWave')
+function showMainWindow(): void {
+  const win = activeOptions?.getMainWindow()
+  if (!win) return
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+}
 
-  const showMainWindow = (): void => {
-    const win = getWindow()
-    if (!win) return
-    if (win.isMinimized()) win.restore()
-    win.show()
-    win.focus()
-  }
+function rebuildTrayMenu(): void {
+  if (!activeTray || !activeOptions) return
+
+  const playPauseLabel = currentIsPlaying ? 'Пауза' : 'Плей'
 
   const contextMenu = Menu.buildFromTemplate([
     {
-      label: 'Открыть SoundWave',
+      label: 'Открыть плеер',
       click: showMainWindow
+    },
+    {
+      label: playPauseLabel,
+      click: () => activeOptions?.onTogglePlay()
+    },
+    {
+      label: 'Режим заставки',
+      click: () => {
+        showMainWindow()
+        activeOptions?.onOpenScreensaver()
+      }
+    },
+    {
+      label: 'Показать / Скрыть мини-виджет',
+      click: () => activeOptions?.onToggleWidget()
     },
     { type: 'separator' },
     {
-      label: 'Выйти',
-      click: onQuit
+      label: 'Выход',
+      click: () => activeOptions?.onQuit()
     }
   ])
 
-  tray.setContextMenu(contextMenu)
+  activeTray.setContextMenu(contextMenu)
+  activeTray.setToolTip(currentTrackLabel ? `SoundWave — ${currentTrackLabel}` : 'SoundWave')
+}
+
+export function updateTrayState(isPlaying: boolean, trackLabel?: string): void {
+  const nextLabel = trackLabel?.trim() ?? ''
+  if (currentIsPlaying === isPlaying && currentTrackLabel === nextLabel) return
+  currentIsPlaying = isPlaying
+  currentTrackLabel = nextLabel
+  rebuildTrayMenu()
+}
+
+export function createAppTray(options: TrayOptions): Tray {
+  activeOptions = options
+  const icon = createTrayIcon()
+  const tray = new Tray(icon)
+  activeTray = tray
+
+  rebuildTrayMenu()
   tray.on('click', showMainWindow)
   tray.on('double-click', showMainWindow)
 

@@ -52,6 +52,29 @@ export interface AppInfo {
   dbPath: string
 }
 
+export interface PlayerSyncState {
+  track: Track | null
+  isPlaying: boolean
+  currentTime: number
+  duration: number
+  volume: number
+  isMuted: boolean
+  sourceLabel: string
+}
+
+export type PlayerCommand =
+  | { type: 'togglePlay' }
+  | { type: 'play' }
+  | { type: 'pause' }
+  | { type: 'next' }
+  | { type: 'prev' }
+  | { type: 'setVolume'; volume: number }
+  | { type: 'toggleMute' }
+  | { type: 'seek'; time: number }
+  | { type: 'openScreensaver' }
+  | { type: 'toggleScreensaver' }
+  | { type: 'openMainWindow' }
+
 export interface ElectronAPI {
   window: {
     minimize: () => Promise<void>
@@ -59,6 +82,19 @@ export interface ElectronAPI {
     closeToTray: () => Promise<void>
     isMaximized: () => Promise<boolean>
     onMaximizedChange: (cb: (maximized: boolean) => void) => () => void
+  }
+  widget: {
+    setIgnoreMouseEvents: (ignore: boolean) => void
+    startDrag: (screenX: number, screenY: number) => void
+    moveDrag: (screenX: number, screenY: number) => void
+    endDrag: () => void
+  }
+  playerSync: {
+    publishState: (state: PlayerSyncState) => void
+    getState: () => Promise<PlayerSyncState>
+    onStateUpdate: (cb: (state: PlayerSyncState) => void) => () => void
+    sendCommand: (command: PlayerCommand) => void
+    onCommand: (cb: (command: PlayerCommand) => void) => () => void
   }
   files: {
     getPathForFile: (file: File) => string
