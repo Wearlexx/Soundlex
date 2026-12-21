@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   ChevronDown,
@@ -36,6 +37,8 @@ import { useImportStore } from '@renderer/store/useImportStore'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
 import { formatDuration, formatTotalDuration, toMediaUrl } from '@renderer/utils/format'
 
+const TRACK_ROW_HEIGHT = 60
+
 function TrackTable({
   items,
   isPlaylistView,
@@ -54,10 +57,37 @@ function TrackTable({
   const isPlaying = usePlayerStore((s) => s.isPlaying)
   const playTrack = usePlayerStore((s) => s.playTrack)
 
-  const [openMenuTrackId, setOpenMenuTrackId] = useState<number | null>(null)
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
+  const [menuState, setMenuState] = useState<{
+    trackId: number
+    top: number
+    right: number
+  } | null>(null)
+
+  const virtualizer = useVirtualizer({
+    count: items.length,
+    getScrollElement: () => scrollContainerRef.current,
+    estimateSize: () => TRACK_ROW_HEIGHT,
+    overscan: 10
+  })
+
+  useEffect(() => {
+    if (!menuState) return
+    const close = (): void => setMenuState(null)
+    window.addEventListener('scroll', close, true)
+    window.addEventListener('resize', close)
+    window.addEventListener('click', close)
+    return () => {
+      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('resize', close)
+      window.removeEventListener('click', close)
+    }
+  }, [menuState])
+
+  const virtualRows = virtualizer.getVirtualItems()
 
   return (
-    <div className="glass-card overflow-visible rounded-2xl">
+    <div className="glass-card overflow-hidden rounded-2xl">
       <div className="grid grid-cols-[44px_minmax(0,2fr)_minmax(0,1.2fr)_64px_80px] items-center gap-3 border-b border-white/[0.06] px-4 py-2.5 text-[11px] font-medium tracking-wider text-zinc-500 uppercase">
         <span className="text-center">#</span>
         <span>Название</span>
@@ -68,186 +98,215 @@ function TrackTable({
         <span className="sr-only">Действия</span>
       </div>
 
-      <div className="divide-y divide-white/[0.04]">
-        {items.map((track, idx) => {
-          const isCurrent = currentTrack?.id === track.id
-          const coverUrl = toMediaUrl(track.cover_path)
+      {/* Virtualized scroll container for smooth 60+ FPS with 500+ tracks */}
+      <div
+        ref={scrollContainerRef}
+        className="max-h-[calc(100vh-290px)] min-h-[120px] overflow-y-auto"
+        style={{ contain: 'strict' }}
+      >
+        <div
+          className="relative w-full"
+          style={{ height: `${virtualizer.getTotalSize()}px` }}
+        >
+          {virtualRows.map((vRow) => {
+            const idx = vRow.index
+            const track = items[idx]
+            if (!track) return null
+            const isCurrent = currentTrack?.id === track.id
+            const coverUrl = toMediaUrl(track.cover_path)
 
-          return (
-            <div
-              key={track.id}
-              onDoubleClick={() => playTrack(track, items)}
-              className="group relative grid grid-cols-[44px_minmax(0,2fr)_minmax(0,1.2fr)_64px_80px] items-center gap-3 px-4 py-2.5 transition-colors hover:bg-white/[0.05]"
-              style={
-                isCurrent
-                  ? {
-                      backgroundColor:
-                        'rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.12)'
-                    }
-                  : undefined
-              }
-            >
-              {/* Index / equalizer / play button */}
-              <button
-                type="button"
-                onClick={() => playTrack(track, items)}
-                aria-label={isCurrent && isPlaying ? 'Пауза' : 'Воспроизвести'}
-                className="flex h-7 w-7 items-center justify-center justify-self-center rounded-full text-xs text-zinc-400 transition-colors hover:bg-white/10 hover:text-white"
+            return (
+              <div
+                key={track.id}
+                onDoubleClick={() => playTrack(track, items)}
+                className="group absolute top-0 left-0 grid w-full grid-cols-[44px_minmax(0,2fr)_minmax(0,1.2fr)_64px_80px] items-center gap-3 border-b border-white/[0.035] px-4 transition-colors hover:bg-white/[0.05]"
+                style={{
+                  height: `${vRow.size}px`,
+                  transform: `translateY(${vRow.start}px)`,
+                  ...(isCurrent
+                    ? {
+                        backgroundColor:
+                          'rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.12)'
+                      }
+                    : undefined)
+                }}
               >
-                {isCurrent && isPlaying ? (
-                  <>
-                    <div className="flex h-3.5 items-end gap-[2px] group-hover:hidden">
-                      <span
-                        className="eq-bar w-[3px] h-full rounded-full"
-                        style={{
-                          backgroundColor:
-                            'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
-                        }}
-                      />
-                      <span
-                        className="eq-bar eq-bar-2 w-[3px] h-full rounded-full"
-                        style={{
-                          backgroundColor:
-                            'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
-                        }}
-                      />
-                      <span
-                        className="eq-bar eq-bar-3 w-[3px] h-full rounded-full"
-                        style={{
-                          backgroundColor:
-                            'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
-                        }}
-                      />
-                    </div>
-                    <Pause className="hidden h-3.5 w-3.5 fill-white text-white group-hover:block" />
-                  </>
-                ) : isCurrent ? (
-                  <Play
-                    className="h-3.5 w-3.5 fill-current"
-                    style={{
-                      color: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
-                    }}
-                  />
-                ) : (
-                  <>
-                    <span className="group-hover:hidden">{idx + 1}</span>
-                    <Play className="hidden h-3.5 w-3.5 fill-white text-white group-hover:block" />
-                  </>
-                )}
-              </button>
-
-              {/* Cover + title + artist */}
-              <div className="flex min-w-0 items-center gap-3">
-                <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-gradient-to-br from-zinc-800 to-zinc-900 ring-1 ring-white/10">
-                  {coverUrl ? (
-                    <img
-                      src={coverUrl}
-                      alt={track.title}
-                      className="h-full w-full object-cover"
+                {/* Index / equalizer / play button */}
+                <button
+                  type="button"
+                  onClick={() => playTrack(track, items)}
+                  aria-label={isCurrent && isPlaying ? 'Пауза' : 'Воспроизвести'}
+                  className="flex h-7 w-7 items-center justify-center justify-self-center rounded-full text-xs text-zinc-400 transition-colors hover:bg-white/10 hover:text-white"
+                >
+                  {isCurrent && isPlaying ? (
+                    <>
+                      <div className="flex h-3.5 items-end gap-[2px] group-hover:hidden">
+                        <span
+                          className="eq-bar w-[3px] h-full rounded-full"
+                          style={{
+                            backgroundColor:
+                              'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
+                          }}
+                        />
+                        <span
+                          className="eq-bar eq-bar-2 w-[3px] h-full rounded-full"
+                          style={{
+                            backgroundColor:
+                              'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
+                          }}
+                        />
+                        <span
+                          className="eq-bar eq-bar-3 w-[3px] h-full rounded-full"
+                          style={{
+                            backgroundColor:
+                              'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
+                          }}
+                        />
+                      </div>
+                      <Pause className="hidden h-3.5 w-3.5 fill-white text-white group-hover:block" />
+                    </>
+                  ) : isCurrent ? (
+                    <Play
+                      className="h-3.5 w-3.5 fill-current"
+                      style={{
+                        color: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
+                      }}
                     />
                   ) : (
-                    <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#FF5500]/25 to-[#1DB954]/20">
-                      {track.source_url && !track.file_path ? (
-                        <Globe className="h-4 w-4 text-zinc-300" />
-                      ) : (
-                        <Disc3 className="h-5 w-5 text-zinc-400" />
-                      )}
-                    </div>
+                    <>
+                      <span className="group-hover:hidden">{idx + 1}</span>
+                      <Play className="hidden h-3.5 w-3.5 fill-white text-white group-hover:block" />
+                    </>
                   )}
-                </div>
-                <div className="min-w-0">
-                  <div
-                    className={`truncate text-sm font-medium ${isCurrent ? '' : 'text-zinc-100'}`}
-                    style={
-                      isCurrent
-                        ? { color: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))' }
-                        : undefined
-                    }
-                  >
-                    {track.title}
-                  </div>
-                  <div className="flex items-center gap-1.5 truncate text-xs text-zinc-400">
-                    <span className="truncate">{track.artist}</span>
-                    {track.source_url && !track.file_path && (
-                      <span className="shrink-0 rounded bg-white/[0.07] px-1 py-0.5 text-[9px] text-zinc-400 uppercase">
-                        URL
-                      </span>
+                </button>
+
+                {/* Cover + title + artist */}
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-gradient-to-br from-zinc-800 to-zinc-900 ring-1 ring-white/10">
+                    {coverUrl ? (
+                      <img
+                        src={coverUrl}
+                        alt={track.title}
+                        loading="lazy"
+                        decoding="async"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#FF5500]/25 to-[#1DB954]/20">
+                        {track.source_url && !track.file_path ? (
+                          <Globe className="h-4 w-4 text-zinc-300" />
+                        ) : (
+                          <Disc3 className="h-5 w-5 text-zinc-400" />
+                        )}
+                      </div>
                     )}
                   </div>
+                  <div className="min-w-0">
+                    <div
+                      className={`truncate text-sm font-medium ${isCurrent ? '' : 'text-zinc-100'}`}
+                      style={
+                        isCurrent
+                          ? { color: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))' }
+                          : undefined
+                      }
+                    >
+                      {track.title}
+                    </div>
+                    <div className="flex items-center gap-1.5 truncate text-xs text-zinc-400">
+                      <span className="truncate">{track.artist}</span>
+                      {track.source_url && !track.file_path && (
+                        <span className="shrink-0 rounded bg-white/[0.07] px-1 py-0.5 text-[9px] text-zinc-400 uppercase">
+                          URL
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Album */}
+                <div className="truncate text-xs text-zinc-400">{track.album}</div>
+
+                {/* Duration */}
+                <div className="text-right font-mono text-xs text-zinc-400">
+                  {track.duration > 0 ? formatDuration(track.duration) : '—'}
+                </div>
+
+                {/* Actions */}
+                <div className="flex items-center justify-end gap-1">
+                  {playlists.length > 0 && !isPlaylistView && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        if (menuState?.trackId === track.id) {
+                          setMenuState(null)
+                          return
+                        }
+                        const rect = e.currentTarget.getBoundingClientRect()
+                        setMenuState({
+                          trackId: track.id,
+                          top: Math.min(window.innerHeight - 190, rect.bottom + 6),
+                          right: Math.max(12, window.innerWidth - rect.right)
+                        })
+                      }}
+                      title="Добавить в плейлист"
+                      className="rounded-md p-1.5 text-zinc-400 opacity-0 transition-all hover:bg-white/10 hover:text-white group-hover:opacity-100"
+                    >
+                      <ListPlus className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+
+                  {isPlaylistView && playlistId !== null ? (
+                    <button
+                      type="button"
+                      onClick={() => void removeTrackFromPlaylist(playlistId, track.id)}
+                      title="Убрать из плейлиста"
+                      className="rounded-md p-1.5 text-zinc-400 opacity-0 transition-all hover:bg-red-500/20 hover:text-red-400 group-hover:opacity-100"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void deleteTrack(track.id)}
+                      title="Удалить трек"
+                      className="rounded-md p-1.5 text-zinc-400 opacity-0 transition-all hover:bg-red-500/20 hover:text-red-400 group-hover:opacity-100"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
-
-              {/* Album */}
-              <div className="truncate text-xs text-zinc-400">{track.album}</div>
-
-              {/* Duration */}
-              <div className="text-right font-mono text-xs text-zinc-400">
-                {track.duration > 0 ? formatDuration(track.duration) : '—'}
-              </div>
-
-              {/* Actions */}
-              <div className="relative flex items-center justify-end gap-1">
-                {playlists.length > 0 && !isPlaylistView && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setOpenMenuTrackId(openMenuTrackId === track.id ? null : track.id)
-                    }
-                    title="Добавить в плейлист"
-                    className="rounded-md p-1.5 text-zinc-400 opacity-0 transition-all hover:bg-white/10 hover:text-white group-hover:opacity-100"
-                  >
-                    <ListPlus className="h-3.5 w-3.5" />
-                  </button>
-                )}
-
-                {isPlaylistView && playlistId !== null ? (
-                  <button
-                    type="button"
-                    onClick={() => void removeTrackFromPlaylist(playlistId, track.id)}
-                    title="Убрать из плейлиста"
-                    className="rounded-md p-1.5 text-zinc-400 opacity-0 transition-all hover:bg-red-500/20 hover:text-red-400 group-hover:opacity-100"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => void deleteTrack(track.id)}
-                    title="Удалить трек"
-                    className="rounded-md p-1.5 text-zinc-400 opacity-0 transition-all hover:bg-red-500/20 hover:text-red-400 group-hover:opacity-100"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                )}
-
-                {openMenuTrackId === track.id && (
-                  <div
-                    className="glass-panel absolute top-8 right-0 z-40 w-48 rounded-xl p-1 shadow-2xl"
-                    onMouseLeave={() => setOpenMenuTrackId(null)}
-                  >
-                    <div className="px-2 py-1 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
-                      Добавить в плейлист
-                    </div>
-                    {playlists.map((pl) => (
-                      <button
-                        key={pl.id}
-                        type="button"
-                        onClick={() => {
-                          void addTrackToPlaylist(pl.id, track.id)
-                          setOpenMenuTrackId(null)
-                        }}
-                        className="flex w-full items-center truncate rounded-lg px-2 py-1.5 text-left text-xs text-zinc-200 transition-colors hover:bg-white/10 hover:text-white"
-                      >
-                        {pl.name}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          )
-        })}
+            )
+          })}
+        </div>
       </div>
+
+      {/* Fixed-position playlist menu so it never clips inside virtualized container */}
+      {menuState && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="glass-panel fixed z-50 w-48 rounded-xl p-1 shadow-2xl"
+          style={{ top: menuState.top, right: menuState.right }}
+        >
+          <div className="px-2 py-1 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+            Добавить в плейлист
+          </div>
+          {playlists.map((pl) => (
+            <button
+              key={pl.id}
+              type="button"
+              onClick={() => {
+                void addTrackToPlaylist(pl.id, menuState.trackId)
+                setMenuState(null)
+              }}
+              className="flex w-full items-center truncate rounded-lg px-2 py-1.5 text-left text-xs text-zinc-200 transition-colors hover:bg-white/10 hover:text-white"
+            >
+              {pl.name}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -491,7 +550,10 @@ function SettingsView(): React.JSX.Element {
   const setAmbientGlowEnabled = usePlayerStore((s) => s.setAmbientGlowEnabled)
 
   const backendOnline = useImportStore((s) => s.backendOnline)
-  const ffmpegAvailable = useImportStore((s) => s.ffmpegAvailable)
+  const dependencies = useImportStore((s) => s.dependencies)
+  const isInstallingDeps = useImportStore((s) => s.isInstallingDeps)
+  const depsInstallStage = useImportStore((s) => s.depsInstallStage)
+  const installMissingDependencies = useImportStore((s) => s.installMissingDependencies)
   const settings = useImportStore((s) => s.settings)
   const saveSettings = useImportStore((s) => s.saveSettings)
   const isSavingSettings = useImportStore((s) => s.isSavingSettings)
@@ -540,7 +602,7 @@ function SettingsView(): React.JSX.Element {
             Папка сохранения музыки, прокси для yt-dlp / spotdl, VK Токен и внешний вид.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span
             className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-medium ${
               backendOnline ? 'bg-[#1DB954]/15 text-[#4ae07f]' : 'bg-white/10 text-zinc-400'
@@ -549,14 +611,53 @@ function SettingsView(): React.JSX.Element {
             <Server className="h-3 w-3" />
             {backendOnline ? 'FastAPI OK' : 'Offline'}
           </span>
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-medium ${
-              ffmpegAvailable ? 'bg-[#1DB954]/15 text-[#4ae07f]' : 'bg-amber-500/15 text-amber-300'
-            }`}
-          >
-            FFmpeg {ffmpegAvailable ? 'OK' : '—'}
-          </span>
+          {(
+            [
+              { key: 'ffmpeg', label: 'FFmpeg', info: dependencies.ffmpeg },
+              { key: 'yt_dlp', label: 'yt-dlp', info: dependencies.yt_dlp },
+              { key: 'spotdl', label: 'spotdl', info: dependencies.spotdl }
+            ] as const
+          ).map((dep) => (
+            <span
+              key={dep.key}
+              title={dep.info.version ? `${dep.label} v${dep.info.version}` : dep.label}
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-medium ${
+                dep.info.available
+                  ? 'bg-[#1DB954]/15 text-[#4ae07f]'
+                  : 'bg-amber-500/15 text-amber-300'
+              }`}
+            >
+              {dep.label} {dep.info.available ? 'OK' : '—'}
+            </span>
+          ))}
         </div>
+      </div>
+
+      {/* Dependencies auto-install card */}
+      <div className="glass-card flex flex-wrap items-center justify-between gap-3 rounded-2xl px-5 py-4">
+        <div className="min-w-0">
+          <div className="text-xs font-semibold text-zinc-100">
+            Движки загрузки и конвертации
+          </div>
+          <div className="mt-0.5 text-[11px] text-zinc-400">
+            {isInstallingDeps && depsInstallStage
+              ? depsInstallStage
+              : 'Проверка наличия FFmpeg, yt-dlp и spotdl выполняется автоматически при запуске.'}
+          </div>
+        </div>
+        <button
+          type="button"
+          disabled={!backendOnline || isInstallingDeps}
+          onClick={() => void installMissingDependencies(['ffmpeg', 'yt_dlp', 'spotdl'])}
+          className="flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.06] px-3.5 py-1.5 text-[11px] font-medium text-zinc-100 transition-colors hover:bg-white/[0.12] disabled:opacity-50"
+        >
+          {isInstallingDeps ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Download className="h-3.5 w-3.5" />
+          )}
+          <span>{isInstallingDeps ? 'Установка...' : 'Установить / обновить'}</span>
+        </button>
       </div>
 
       {/* Python Backend Download Settings */}

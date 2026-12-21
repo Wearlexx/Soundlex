@@ -12,6 +12,7 @@ from services.apple_music_service import download_apple_music_track, inspect_app
 from services.image_utils import download_and_process_cover
 from services.soundcloud_service import download_soundcloud_track, inspect_soundcloud
 from services.spotify_service import download_spotify_track, inspect_spotify
+from services.text_utils import format_user_error
 from services.url_router import detect_url
 from services.vk_service import download_vk_track, inspect_vk
 from services.youtube_service import download_youtube_track, inspect_youtube
@@ -176,11 +177,21 @@ class DownloadQueueManager:
                 {"type": "track_imported", "track_id": track_id, "playlist_id": playlist_id}
             )
         except Exception as exc:
-            self._update_item(
+            clean_err = format_user_error(exc)
+            updated = self._update_item(
                 item_id,
                 status="error",
                 stage="Ошибка загрузки",
-                error=str(exc)[:300],
+                error=clean_err,
+            )
+            broadcaster.broadcast_threadsafe(
+                {
+                    "type": "item_error",
+                    "item_id": item_id,
+                    "title": updated.title if updated else track_meta.get("title") or "Трек",
+                    "message": clean_err,
+                    "playlist_id": playlist_id,
+                }
             )
 
     def submit_import(self, raw_url: str) -> ImportResponse:
@@ -189,7 +200,12 @@ class DownloadQueueManager:
         proxy = settings["proxy"]
         vk_token = settings["vk_token"]
 
-        meta = self._inspect_url(detected.platform, detected.normalized_url, proxy=proxy, vk_token=vk_token)
+        try:
+            meta = self._inspect_url(detected.platform, detected.normalized_url, proxy=proxy, vk_token=vk_token)
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise RuntimeError(format_user_error(exc)) from exc
 
         if meta.get("kind") == "playlist":
             playlist_name = (meta.get("title") or "Новый плейлист").strip()
@@ -212,59 +228,86 @@ class DownloadQueueManager:
 
             for position, track_meta in enumerate(tracks):
                 item_id = uuid.uuid4().hex[:12]
-                t_url = track_meta.get("url") or detected.normalized_url
-                t_title = track_meta.get("title") or "Untitled"
-                t_artist = track_meta.get("artist") or "Unknown Artist"
+                try:
+                    t_url = track_meta.get("url") or detected.normalized_url
+                    t_title = track_meta.get("title") or "Untitled"
+                    t_artist = track_meta.get("artist") or "Unknown Artist"
 
-                existing = find_existing_track(
-                    source_url=t_url,
-                    title=t_title,
-                    artist=t_artist,
-                )
-                if existing:
-                    bind_track_to_playlist(playlist_id, int(existing["id"]), position)
+                    existing = find_existing_track(
+                        source_url=t_url,
+                        title=t_title,
+                        artist=t_artist,
+                    )
+                    if existing:
+                        bind_track_to_playlist(playlist_id, int(existing["id"]), position)
+                        item = QueueItemModel(
+                            id=item_id,
+                            url=t_url,
+                            platform=detected.platform,
+                            title=existing["title"],
+                            artist=existing["artist"],
+                            playlist_id=playlist_id,
+                            playlist_name=playlist_name,
+                            position=position,
+                            status="skipped",
+                            stage="Уже в медиатеке (привязан)",
+                            progress=100.0,
+                            track_id=int(existing["id"]),
+                        )
+                        skipped += 1
+                        self._add_item(item)
+                        queued_items.append(item)
+                        continue
+
                     item = QueueItemModel(
                         id=item_id,
                         url=t_url,
                         platform=detected.platform,
-                        title=existing["title"],
-                        artist=existing["artist"],
+                        title=t_title,
+                        artist=t_artist,
                         playlist_id=playlist_id,
                         playlist_name=playlist_name,
                         position=position,
-                        status="skipped",
-                        stage="Уже в медиатеке (привязан)",
-                        progress=100.0,
-                        track_id=int(existing["id"]),
+                        status="queued",
+                        stage="В очереди...",
+                        progress=0.0,
                     )
-                    skipped += 1
                     self._add_item(item)
                     queued_items.append(item)
-                    continue
-
-                item = QueueItemModel(
-                    id=item_id,
-                    url=t_url,
-                    platform=detected.platform,
-                    title=t_title,
-                    artist=t_artist,
-                    playlist_id=playlist_id,
-                    playlist_name=playlist_name,
-                    position=position,
-                    status="queued",
-                    stage="В очереди...",
-                    progress=0.0,
-                )
-                self._add_item(item)
-                queued_items.append(item)
-                self._executor.submit(
-                    self._run_download,
-                    item_id,
-                    detected.platform,
-                    track_meta,
-                    playlist_id,
-                    position,
-                )
+                    self._executor.submit(
+                        self._run_download,
+                        item_id,
+                        detected.platform,
+                        track_meta,
+                        playlist_id,
+                        position,
+                    )
+                except Exception as exc:
+                    clean_err = format_user_error(exc)
+                    err_item = QueueItemModel(
+                        id=item_id,
+                        url=detected.normalized_url,
+                        platform=detected.platform,
+                        title=str((track_meta or {}).get("title") or "Трек"),
+                        artist=str((track_meta or {}).get("artist") or ""),
+                        playlist_id=playlist_id,
+                        playlist_name=playlist_name,
+                        position=position,
+                        status="error",
+                        stage="Ошибка загрузки",
+                        error=clean_err,
+                    )
+                    self._add_item(err_item)
+                    queued_items.append(err_item)
+                    broadcaster.broadcast_threadsafe(
+                        {
+                            "type": "item_error",
+                            "item_id": item_id,
+                            "title": err_item.title,
+                            "message": clean_err,
+                            "playlist_id": playlist_id,
+                        }
+                    )
 
             return ImportResponse(
                 kind="playlist",

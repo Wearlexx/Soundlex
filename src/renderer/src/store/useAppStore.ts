@@ -20,6 +20,7 @@ interface AppState {
   isMaximized: boolean
   isImporting: boolean
   toast: ToastMessage | null
+  toasts: ToastMessage[]
   appInfo: AppInfo | null
 
   initialize: () => Promise<void>
@@ -39,10 +40,12 @@ interface AppState {
   setSearchQuery: (query: string) => Promise<void>
   setIsMaximized: (maximized: boolean) => void
   showToast: (message: string, type?: ToastMessage['type']) => void
+  dismissToast: (id: number) => void
   clearToast: () => void
 }
 
-let toastTimer: ReturnType<typeof setTimeout> | null = null
+const toastTimers = new Map<number, ReturnType<typeof setTimeout>>()
+let nextToastSeq = 1
 
 export const useAppStore = create<AppState>((set, get) => ({
   tracks: [],
@@ -54,22 +57,38 @@ export const useAppStore = create<AppState>((set, get) => ({
   isMaximized: false,
   isImporting: false,
   toast: null,
+  toasts: [],
   appInfo: null,
 
   showToast: (message, type = 'info') => {
-    if (toastTimer) clearTimeout(toastTimer)
-    const id = Date.now()
-    set({ toast: { id, message, type } })
-    toastTimer = setTimeout(() => {
-      if (get().toast?.id === id) {
-        set({ toast: null })
-      }
-    }, 3500)
+    const id = Date.now() * 100 + (nextToastSeq++ % 100)
+    const entry: ToastMessage = { id, message, type }
+    set((state) => {
+      const next = [...state.toasts.slice(-2), entry]
+      return { toasts: next, toast: next[next.length - 1] ?? null }
+    })
+    const timer = setTimeout(() => {
+      get().dismissToast(id)
+    }, type === 'error' ? 5000 : 3500)
+    toastTimers.set(id, timer)
+  },
+
+  dismissToast: (id) => {
+    const timer = toastTimers.get(id)
+    if (timer) {
+      clearTimeout(timer)
+      toastTimers.delete(id)
+    }
+    set((state) => {
+      const next = state.toasts.filter((t) => t.id !== id)
+      return { toasts: next, toast: next[next.length - 1] ?? null }
+    })
   },
 
   clearToast: () => {
-    if (toastTimer) clearTimeout(toastTimer)
-    set({ toast: null })
+    for (const timer of toastTimers.values()) clearTimeout(timer)
+    toastTimers.clear()
+    set({ toasts: [], toast: null })
   },
 
   initialize: async () => {

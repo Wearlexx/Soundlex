@@ -65,6 +65,23 @@ class ImportResponse(BaseModel):
     queued_items: list[QueueItemModel]
 
 
+class DependencyInfo(BaseModel):
+    name: str
+    available: bool
+    version: str | None = None
+    path: str | None = None
+
+
+class DependenciesStatus(BaseModel):
+    all_ok: bool
+    missing: list[str]
+    dependencies: dict[str, DependencyInfo]
+
+
+class InstallDepsRequest(BaseModel):
+    packages: list[str] | None = None
+
+
 class HealthResponse(BaseModel):
     status: str = "ok"
     port: int
@@ -72,3 +89,5 @@ class HealthResponse(BaseModel):
     music_dir: str
     ffmpeg_available: bool
     ffmpeg_path: str | None = None
+    missing_dependencies: list[str] = Field(default_factory=list)
+    dependencies: dict[str, DependencyInfo] = Field(default_factory=dict)

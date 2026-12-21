@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react'
 import { TitleBar } from '@renderer/components/TitleBar'
+import { DependencyBanner } from '@renderer/components/DependencyBanner'
 import { Sidebar } from '@renderer/components/Sidebar'
 import { MainContent } from '@renderer/components/MainContent'
 import { PlayerBar } from '@renderer/components/PlayerBar'
@@ -18,8 +19,9 @@ export function App(): React.JSX.Element {
   const isMaximized = useAppStore((s) => s.isMaximized)
   const setIsMaximized = useAppStore((s) => s.setIsMaximized)
   const importDroppedPaths = useAppStore((s) => s.importDroppedPaths)
-  const toast = useAppStore((s) => s.toast)
-  const clearToast = useAppStore((s) => s.clearToast)
+  const toasts = useAppStore((s) => s.toasts)
+  const dismissToast = useAppStore((s) => s.dismissToast)
+  const showToast = useAppStore((s) => s.showToast)
 
   const initBackend = useImportStore((s) => s.initBackend)
   const queueItems = useImportStore((s) => s.items)
@@ -69,6 +71,10 @@ export function App(): React.JSX.Element {
     publish()
 
     const unsubStore = usePlayerStore.subscribe((next, prev) => {
+      if (next.lastError && next.lastError !== prev.lastError) {
+        showToast(next.lastError, 'error')
+      }
+
       const importantChanged =
         next.currentTrack?.id !== prev.currentTrack?.id ||
         next.queue !== prev.queue ||
@@ -86,7 +92,8 @@ export function App(): React.JSX.Element {
         return
       }
 
-      if (next.currentTime !== prev.currentTime && Date.now() - lastTimeSentAt > 1000) {
+      const jumped = Math.abs(next.currentTime - prev.currentTime) > 1.0
+      if (next.currentTime !== prev.currentTime && (jumped || Date.now() - lastTimeSentAt >= 250)) {
         lastTimeSentAt = Date.now()
         publish()
       }
@@ -100,25 +107,47 @@ export function App(): React.JSX.Element {
 
     const unsubCmd = window.api.playerSync.onCommand((cmd) => {
       const player = usePlayerStore.getState()
+      const libraryTracks = useAppStore.getState().tracks
+      const ensureQueue = (): void => {
+        if (player.queue.length === 0 && libraryTracks.length > 0) {
+          player.playQueue(libraryTracks, 0)
+        }
+      }
+
       switch (cmd.type) {
         case 'togglePlay':
-          player.togglePlay()
+          if (!player.currentTrack && player.queue.length === 0 && libraryTracks.length > 0) {
+            ensureQueue()
+          } else {
+            player.togglePlay()
+          }
           break
         case 'play':
-          player.play()
+          if (!player.currentTrack && player.queue.length === 0 && libraryTracks.length > 0) {
+            ensureQueue()
+          } else {
+            player.play()
+          }
           break
         case 'pause':
           player.pause()
           break
         case 'next':
-          player.nextTrack(false)
+          if (player.queue.length === 0 && libraryTracks.length > 0) {
+            ensureQueue()
+          } else {
+            player.nextTrack(false)
+          }
           break
         case 'prev':
-          player.prevTrack()
+          if (player.queue.length === 0 && libraryTracks.length > 0) {
+            ensureQueue()
+          } else {
+            player.prevTrack()
+          }
           break
         case 'playTrackById': {
-          const pool =
-            player.queue.length > 0 ? player.queue : useAppStore.getState().tracks
+          const pool = player.queue.length > 0 ? player.queue : libraryTracks
           const target = pool.find((t) => t.id === cmd.trackId)
           if (target) player.playTrack(target, pool)
           break
@@ -154,7 +183,7 @@ export function App(): React.JSX.Element {
       unsubApp()
       unsubCmd()
     }
-  }, [])
+  }, [showToast])
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -265,6 +294,7 @@ export function App(): React.JSX.Element {
       )}
 
       <TitleBar />
+      <DependencyBanner />
       <div className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
         <Sidebar />
         <MainContent />
@@ -296,36 +326,41 @@ export function App(): React.JSX.Element {
         )}
       </AnimatePresence>
 
-      {/* Toast Notifications */}
-      <AnimatePresence>
-        {toast && (
-          <motion.div
-            key={toast.id}
-            initial={{ opacity: 0, y: 16, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 10, scale: 0.96 }}
-            transition={{ duration: 0.2 }}
-            className="glass-panel fixed right-5 bottom-[98px] z-50 flex items-center gap-2.5 rounded-xl px-4 py-2.5 text-xs font-medium text-zinc-100 shadow-2xl"
-          >
-            {toast.type === 'success' ? (
-              <CheckCircle2 className="h-4 w-4 text-[#1DB954]" />
-            ) : toast.type === 'error' ? (
-              <AlertCircle className="h-4 w-4 text-red-400" />
-            ) : (
-              <Info className="h-4 w-4 text-zinc-300" />
-            )}
-            <span>{toast.message}</span>
-            <button
-              type="button"
-              onClick={clearToast}
-              aria-label="Закрыть уведомление"
-              className="ml-1 rounded p-0.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+      {/* Stacked Toast Notifications */}
+      <div className="pointer-events-none fixed right-5 bottom-[98px] z-50 flex flex-col items-end gap-2">
+        <AnimatePresence>
+          {toasts.map((t) => (
+            <motion.div
+              key={t.id}
+              layout
+              initial={{ opacity: 0, y: 16, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 10, scale: 0.96 }}
+              transition={{ duration: 0.2 }}
+              className={`glass-panel pointer-events-auto flex max-w-sm items-center gap-2.5 rounded-xl px-4 py-2.5 text-xs font-medium text-zinc-100 shadow-2xl ${
+                t.type === 'error' ? 'border-red-500/35 bg-red-950/60' : ''
+              }`}
             >
-              <X className="h-3 w-3" />
-            </button>
-          </motion.div>
-        )}
-      </AnimatePresence>
+              {t.type === 'success' ? (
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-[#1DB954]" />
+              ) : t.type === 'error' ? (
+                <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
+              ) : (
+                <Info className="h-4 w-4 shrink-0 text-zinc-300" />
+              )}
+              <span className="leading-snug">{t.message}</span>
+              <button
+                type="button"
+                onClick={() => dismissToast(t.id)}
+                aria-label="Закрыть уведомление"
+                className="ml-1 shrink-0 rounded p-0.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </motion.div>
+          ))}
+        </AnimatePresence>
+      </div>
     </div>
   )
 }

@@ -1,5 +1,6 @@
 import { BrowserWindow } from 'electron'
 import path from 'path'
+import { getLatestPlayerState } from './ipc'
 import { getWidgetWindow } from './widget'
 
 let screensaverWindow: BrowserWindow | null = null
@@ -41,6 +42,7 @@ export function openScreensaverWindow(): BrowserWindow {
     existing.setFullScreen(true)
     existing.show()
     existing.focus()
+    existing.webContents.send('player:state-updated', getLatestPlayerState())
     existing.webContents.send('screensaver:visibility', true)
     return existing
   }
@@ -73,6 +75,7 @@ export function openScreensaverWindow(): BrowserWindow {
       win.setFullScreen(true)
       win.show()
       win.focus()
+      win.webContents.send('player:state-updated', getLatestPlayerState())
       win.webContents.send('screensaver:visibility', true)
     }
   })

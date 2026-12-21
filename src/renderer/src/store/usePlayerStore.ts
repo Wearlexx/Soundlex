@@ -90,6 +90,7 @@ interface PlayerState {
 
 let engineInitialized = false
 let lastPositionSyncAt = 0
+let lastNonZeroVolume = readStoredVolume() > 0 ? readStoredVolume() : 0.75
 
 export const usePlayerStore = create<PlayerState>((set, get) => {
   const activateTrack = (track: Track, autoPlay: boolean): void => {
@@ -347,7 +348,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     setVolume: (volume) => {
       ensureEngineInitialized()
       const clamped = Math.max(0, Math.min(1, volume))
-      set({ volume: clamped, isMuted: clamped === 0 ? true : false })
+      if (clamped > 0) {
+        lastNonZeroVolume = clamped
+      }
+      set({ volume: clamped, isMuted: clamped === 0 })
       audioEngine.setVolume(clamped)
       audioEngine.setMuted(clamped === 0)
       try {
@@ -361,7 +365,22 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
 
     toggleMute: () => {
       ensureEngineInitialized()
-      const nextMuted = !get().isMuted
+      const state = get()
+      const nextMuted = !state.isMuted
+      if (!nextMuted && state.volume === 0) {
+        const restored = lastNonZeroVolume > 0 ? lastNonZeroVolume : 0.75
+        set({ volume: restored, isMuted: false })
+        audioEngine.setVolume(restored)
+        audioEngine.setMuted(false)
+        try {
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(VOLUME_STORAGE_KEY, String(restored))
+          }
+        } catch {
+          // Ignore storage error
+        }
+        return
+      }
       set({ isMuted: nextMuted })
       audioEngine.setMuted(nextMuted)
     },

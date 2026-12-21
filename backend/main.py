@@ -12,15 +12,19 @@ from fastapi.responses import StreamingResponse
 from config import DB_PATH, DEFAULT_PORT, ensure_dirs, load_settings, save_settings
 from database import init_db
 from models import (
+    DependenciesStatus,
     HealthResponse,
     ImportRequest,
     ImportResponse,
+    InstallDepsRequest,
     QueueItemModel,
     SettingsModel,
     SettingsUpdate,
 )
 from queue_manager import queue_manager
+from services.deps_checker import check_dependencies, install_dependencies
 from services.ffmpeg_utils import find_ffmpeg
+from services.text_utils import format_user_error
 from ws_manager import broadcaster
 
 
@@ -50,6 +54,7 @@ app.add_middleware(
 async def health() -> HealthResponse:
     settings = load_settings()
     ffmpeg = find_ffmpeg()
+    deps_status = check_dependencies()
     return HealthResponse(
         status="ok",
         port=DEFAULT_PORT,
@@ -57,7 +62,43 @@ async def health() -> HealthResponse:
         music_dir=settings["music_dir"],
         ffmpeg_available=ffmpeg is not None,
         ffmpeg_path=ffmpeg,
+        missing_dependencies=deps_status["missing"],
+        dependencies=deps_status["dependencies"],
     )
+
+
+@app.get("/api/dependencies", response_model=DependenciesStatus)
+async def get_dependencies() -> DependenciesStatus:
+    return DependenciesStatus(**check_dependencies())
+
+
+@app.post("/api/dependencies/install", response_model=DependenciesStatus)
+async def install_missing_dependencies(
+    payload: InstallDepsRequest | None = None,
+) -> DependenciesStatus:
+    settings = load_settings()
+    proxy = settings.get("proxy") or None
+    packages = payload.packages if payload else None
+
+    def _progress(status: str, message: str) -> None:
+        broadcaster.broadcast_threadsafe(
+            {"type": "deps_install_status", "status": status, "message": message}
+        )
+
+    try:
+        updated = await asyncio.to_thread(
+            install_dependencies,
+            packages=packages,
+            proxy=proxy,
+            progress_cb=_progress,
+        )
+        return DependenciesStatus(**updated)
+    except Exception as exc:
+        msg = format_user_error(exc)
+        broadcaster.broadcast_threadsafe(
+            {"type": "deps_install_status", "status": "error", "message": msg}
+        )
+        raise HTTPException(status_code=500, detail=msg) from exc
 
 
 @app.get("/api/settings", response_model=SettingsModel)

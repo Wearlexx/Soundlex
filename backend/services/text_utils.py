@@ -64,6 +64,65 @@ _TRAILING_NOISE_RE = re.compile(
 
 _WHITESPACE_RE = re.compile(r"\s{2,}")
 _INVALID_FILENAME_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def strip_ansi(text: str) -> str:
+    return _ANSI_ESCAPE_RE.sub("", text or "")
+
+
+def format_user_error(exc: Exception | str) -> str:
+    raw = strip_ansi(str(exc)).strip()
+    lower = raw.lower()
+
+    if any(
+        tok in lower
+        for tok in (
+            "connection",
+            "timed out",
+            "timeout",
+            "name or service not known",
+            "getaddrinfo failed",
+            "network is unreachable",
+            "proxy",
+            "unable to connect",
+            "failed to establish",
+        )
+    ):
+        return "Нет подключения к сети или прокси недоступен"
+
+    if any(
+        tok in lower
+        for tok in (
+            "private video",
+            "video unavailable",
+            "not available",
+            "unavailable",
+            "removed",
+            "deleted",
+            "copyright",
+            "404",
+            "sign in to confirm",
+            "age-restricted",
+            "geo-restricted",
+        )
+    ):
+        return "Трек недоступен, удалён или ограничен на площадке"
+
+    if any(tok in lower for tok in ("ffmpeg", "no such file", "ffprobe")):
+        return "Не найден ffmpeg — установите зависимости в настройках"
+
+    if any(tok in lower for tok in ("неподдерживаемая платформа", "некорректный url", "пустая ссылка")):
+        return raw
+
+    if "unsupported url" in lower or "is not a valid url" in lower:
+        return "Некорректная или неподдерживаемая ссылка"
+
+    if "vk токен" in lower or "token" in lower:
+        return "Ошибка авторизации VK — проверьте VK Токен в настройках"
+
+    cleaned = re.sub(r"\s+", " ", raw)
+    return cleaned[:220] if cleaned else "Неизвестная ошибка загрузки"
 
 
 def clean_artist_name(artist: str | None) -> str:

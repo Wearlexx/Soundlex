@@ -40,6 +40,19 @@ export interface BackendSettings {
   vk_token: string
 }
 
+export interface DependencyInfo {
+  name: string
+  available: boolean
+  version: string | null
+  path: string | null
+}
+
+export interface DependenciesMap {
+  ffmpeg: DependencyInfo
+  yt_dlp: DependencyInfo
+  spotdl: DependencyInfo
+}
+
 interface ImportResultPayload {
   kind: 'track' | 'playlist'
   platform: ImportPlatform
@@ -50,11 +63,22 @@ interface ImportResultPayload {
   queued_items: QueueItem[]
 }
 
+const DEFAULT_DEPS: DependenciesMap = {
+  ffmpeg: { name: 'ffmpeg', available: false, version: null, path: null },
+  yt_dlp: { name: 'yt_dlp', available: false, version: null, path: null },
+  spotdl: { name: 'spotdl', available: false, version: null, path: null }
+}
+
 interface ImportState {
   backendUrl: string
   backendOnline: boolean
   ffmpegAvailable: boolean
   ffmpegPath: string | null
+  dependencies: DependenciesMap
+  missingDependencies: string[]
+  isInstallingDeps: boolean
+  depsInstallStage: string
+  depsBannerDismissed: boolean
   settings: BackendSettings
   items: QueueItem[]
   isSubmitting: boolean
@@ -63,6 +87,9 @@ interface ImportState {
 
   initBackend: () => Promise<void>
   checkHealth: () => Promise<boolean>
+  checkDependencies: () => Promise<void>
+  installMissingDependencies: (packages?: string[]) => Promise<void>
+  dismissDepsBanner: () => void
   loadSettings: () => Promise<void>
   saveSettings: (updates: Partial<BackendSettings>) => Promise<void>
   importUrl: (url: string) => Promise<ImportResultPayload>
@@ -72,8 +99,31 @@ interface ImportState {
 let ws: WebSocket | null = null
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 let healthPollTimer: ReturnType<typeof setTimeout> | null = null
+const notifiedErrorIds = new Set<string>()
 
 export const useImportStore = create<ImportState>((set, get) => {
+  const applyDepsPayload = (payload: {
+    missing?: string[]
+    dependencies?: Partial<DependenciesMap>
+  }): void => {
+    const deps: DependenciesMap = {
+      ffmpeg: payload.dependencies?.ffmpeg ?? get().dependencies.ffmpeg,
+      yt_dlp: payload.dependencies?.yt_dlp ?? get().dependencies.yt_dlp,
+      spotdl: payload.dependencies?.spotdl ?? get().dependencies.spotdl
+    }
+    const missing = Array.isArray(payload.missing)
+      ? payload.missing
+      : Object.values(deps)
+          .filter((d) => !d.available)
+          .map((d) => d.name)
+    set({
+      dependencies: deps,
+      missingDependencies: missing,
+      ffmpegAvailable: deps.ffmpeg.available,
+      ffmpegPath: deps.ffmpeg.path
+    })
+  }
+
   const connectWebSocket = (baseUrl: string): void => {
     if (typeof WebSocket === 'undefined') return
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
@@ -103,6 +153,25 @@ export const useImportStore = create<ImportState>((set, get) => {
               next[idx] = incoming
               return { items: next }
             })
+            if (incoming.status === 'error' && !notifiedErrorIds.has(incoming.id)) {
+              notifiedErrorIds.add(incoming.id)
+              const reason = incoming.error || 'Не удалось загрузить трек'
+              useAppStore
+                .getState()
+                .showToast(`Ошибка «${incoming.title}»: ${reason}. Переходим дальше.`, 'error')
+            }
+          } else if (data.type === 'item_error') {
+            const id = String(data.item_id ?? '')
+            if (id && !notifiedErrorIds.has(id)) {
+              notifiedErrorIds.add(id)
+              const title = String(data.title ?? 'Трек')
+              const msg = String(data.message ?? 'Ошибка загрузки')
+              useAppStore
+                .getState()
+                .showToast(`Ошибка «${title}»: ${msg}. Переходим дальше.`, 'error')
+            }
+          } else if (data.type === 'deps_install_status') {
+            set({ depsInstallStage: String(data.message ?? '') })
           } else if (data.type === 'track_imported') {
             void useAppStore.getState().refreshTracks()
             void useAppStore.getState().refreshPlaylists()
@@ -146,6 +215,11 @@ export const useImportStore = create<ImportState>((set, get) => {
     backendOnline: false,
     ffmpegAvailable: false,
     ffmpegPath: null,
+    dependencies: DEFAULT_DEPS,
+    missingDependencies: [],
+    isInstallingDeps: false,
+    depsInstallStage: '',
+    depsBannerDismissed: false,
     settings: {
       music_dir: '',
       proxy: '',
@@ -173,6 +247,7 @@ export const useImportStore = create<ImportState>((set, get) => {
         const online = await get().checkHealth()
         if (online) {
           await get().loadSettings()
+          await get().checkDependencies()
           connectWebSocket(get().backendUrl)
           return
         }
@@ -200,6 +275,8 @@ export const useImportStore = create<ImportState>((set, get) => {
           ffmpeg_available?: boolean
           ffmpeg_path?: string | null
           music_dir?: string
+          missing_dependencies?: string[]
+          dependencies?: Partial<DependenciesMap>
         }
         set((state) => ({
           backendOnline: true,
@@ -209,11 +286,70 @@ export const useImportStore = create<ImportState>((set, get) => {
             ? state.settings
             : { ...state.settings, music_dir: data.music_dir ?? '' }
         }))
+        if (data.dependencies) {
+          applyDepsPayload({
+            missing: data.missing_dependencies,
+            dependencies: data.dependencies
+          })
+        }
         return true
       } catch {
         set({ backendOnline: false })
         return false
       }
+    },
+
+    checkDependencies: async () => {
+      try {
+        const res = await fetch(`${get().backendUrl}/api/dependencies`)
+        if (!res.ok) return
+        const data = (await res.json()) as {
+          missing?: string[]
+          dependencies?: Partial<DependenciesMap>
+        }
+        applyDepsPayload(data)
+      } catch {
+        // Backend offline
+      }
+    },
+
+    installMissingDependencies: async (packages) => {
+      if (get().isInstallingDeps) return
+      set({ isInstallingDeps: true, depsInstallStage: 'Установка зависимостей...' })
+      try {
+        const res = await fetch(`${get().backendUrl}/api/dependencies/install`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ packages: packages ?? null })
+        })
+        const data = (await res.json().catch(() => ({}))) as {
+          all_ok?: boolean
+          missing?: string[]
+          dependencies?: Partial<DependenciesMap>
+          detail?: string
+        }
+        if (!res.ok) {
+          throw new Error(data.detail || 'Не удалось установить зависимости')
+        }
+        applyDepsPayload(data)
+        if (data.all_ok) {
+          set({ depsBannerDismissed: true })
+          useAppStore.getState().showToast('Все зависимости (ffmpeg, yt-dlp, spotdl) установлены!', 'success')
+        } else {
+          useAppStore
+            .getState()
+            .showToast(`Не удалось установить: ${(data.missing ?? []).join(', ')}`, 'error')
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Ошибка установки зависимостей'
+        useAppStore.getState().showToast(msg, 'error')
+      } finally {
+        set({ isInstallingDeps: false, depsInstallStage: '' })
+      }
+    },
+
+    dismissDepsBanner: () => {
+      set({ depsBannerDismissed: true })
     },
 
     loadSettings: async () => {
@@ -259,7 +395,9 @@ export const useImportStore = create<ImportState>((set, get) => {
           detail?: string
         }
         if (!res.ok) {
-          throw new Error(data.detail || 'Ошибка импорта ссылки')
+          const message = data.detail || 'Ошибка импорта ссылки'
+          useAppStore.getState().showToast(message, 'error')
+          throw new Error(message)
         }
 
         if (Array.isArray(data.queued_items) && data.queued_items.length > 0) {
@@ -286,6 +424,13 @@ export const useImportStore = create<ImportState>((set, get) => {
         }
 
         return data
+      } catch (err) {
+        if (err instanceof TypeError) {
+          const msg = 'Нет соединения с локальным сервером загрузки (FastAPI)'
+          useAppStore.getState().showToast(msg, 'error')
+          throw new Error(msg)
+        }
+        throw err
       } finally {
         set({ isSubmitting: false })
       }
@@ -297,6 +442,7 @@ export const useImportStore = create<ImportState>((set, get) => {
       } catch {
         // Fallback local cleanup
       }
+      notifiedErrorIds.clear()
       set((state) => ({
         items: state.items.filter(
           (i) => i.status !== 'done' && i.status !== 'skipped' && i.status !== 'error'

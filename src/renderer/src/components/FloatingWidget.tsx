@@ -46,6 +46,7 @@ export function FloatingWidget(): React.JSX.Element {
     dragging: boolean
     fromPill: boolean
   } | null>(null)
+  const isDraggingVolumeRef = useRef(false)
 
   useEffect(() => {
     let active = true
@@ -54,7 +55,11 @@ export function FloatingWidget(): React.JSX.Element {
     })
 
     const unsubscribe = window.api.playerSync.onStateUpdate((next) => {
-      setState(next)
+      setState((prev) =>
+        isDraggingVolumeRef.current
+          ? { ...next, volume: prev.volume, isMuted: prev.isMuted }
+          : next
+      )
     })
 
     // Ensure transparent outer canvas starts click-through
@@ -217,8 +222,22 @@ export function FloatingWidget(): React.JSX.Element {
               </div>
             </div>
 
+            {/* Synced thin playback progress strip */}
+            <div className="mt-4 h-1 w-full overflow-hidden rounded-full bg-white/10">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-sky-400 to-blue-500 transition-[width] duration-200"
+                style={{
+                  width: `${
+                    state.duration > 0
+                      ? Math.min(100, Math.max(0, (state.currentTime / state.duration) * 100))
+                      : 0
+                  }%`
+                }}
+              />
+            </div>
+
             {/* Playback Controls */}
-            <div className="mt-5 flex items-center justify-center gap-5">
+            <div className="mt-3.5 flex items-center justify-center gap-5">
               <button
                 type="button"
                 onClick={() => window.api.playerSync.sendCommand({ type: 'prev' })}
@@ -283,6 +302,15 @@ export function FloatingWidget(): React.JSX.Element {
                   max={1}
                   step={0.01}
                   value={effectiveVolume}
+                  onPointerDown={() => {
+                    isDraggingVolumeRef.current = true
+                  }}
+                  onPointerUp={() => {
+                    isDraggingVolumeRef.current = false
+                  }}
+                  onPointerCancel={() => {
+                    isDraggingVolumeRef.current = false
+                  }}
                   onChange={(e) => {
                     const nextVol = Number(e.target.value)
                     setState((prev) => ({ ...prev, volume: nextVol, isMuted: nextVol === 0 }))

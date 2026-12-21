@@ -7,9 +7,21 @@ export interface AudioEngineCallbacks {
   onError?: (message: string) => void
 }
 
+function isSecondaryWindow(): boolean {
+  if (typeof window === 'undefined' || !window.location?.search) return false
+  try {
+    const mode = new URLSearchParams(window.location.search).get('mode')
+    return mode === 'widget' || mode === 'screensaver'
+  } catch {
+    return false
+  }
+}
+
 /**
  * Persistent singleton audio engine based on HTML5 Audio + Web Audio API.
  * Lives outside React components so playback never interrupts on tab/view switches.
+ * Refuses to instantiate in secondary windows (widget / screensaver) to guarantee
+ * a single audio source across the entire app.
  */
 class AudioEngine {
   private audio: HTMLAudioElement | null = null
@@ -23,6 +35,7 @@ class AudioEngine {
   private muted = false
 
   private ensureAudio(): HTMLAudioElement | null {
+    if (isSecondaryWindow()) return null
     if (this.audio) return this.audio
     if (typeof Audio === 'undefined') return null
 
@@ -67,6 +80,7 @@ class AudioEngine {
   }
 
   private ensureWebAudioGraph(): void {
+    if (isSecondaryWindow()) return
     const audio = this.ensureAudio()
     if (!audio || this.audioCtx) return
 

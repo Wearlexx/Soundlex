@@ -1,6 +1,7 @@
 import { app, BrowserWindow, screen } from 'electron'
 import fs from 'fs'
 import path from 'path'
+import { getLatestPlayerState } from './ipc'
 
 export const WIDGET_WIDTH = 360
 export const WIDGET_HEIGHT = 340
@@ -128,6 +129,12 @@ export function createWidgetWindow(): BrowserWindow {
 
   // Click-through everywhere outside interactive widget capsule/popover
   win.setIgnoreMouseEvents(true, { forward: true })
+
+  win.webContents.on('did-finish-load', () => {
+    if (!win.isDestroyed()) {
+      win.webContents.send('player:state-updated', getLatestPlayerState())
+    }
+  })
 
   win.once('ready-to-show', () => {
     if (!win.isDestroyed()) {

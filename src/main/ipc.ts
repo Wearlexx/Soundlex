@@ -54,6 +54,10 @@ let latestPlayerState: PlayerSyncState = {
   sourceLabel: 'SoundWave'
 }
 
+export function getLatestPlayerState(): PlayerSyncState {
+  return latestPlayerState
+}
+
 export function dispatchPlayerCommand(
   getWindow: () => BrowserWindow | null,
   command: PlayerCommand

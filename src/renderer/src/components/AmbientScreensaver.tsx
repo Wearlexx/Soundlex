@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Disc3,
@@ -14,7 +15,12 @@ import {
 } from 'lucide-react'
 import type { PlayerSyncState } from '@shared/types'
 import { rgbToCss } from '@renderer/utils/colorExtractor'
-import { formatClockTime, formatRussianDate, toMediaUrl } from '@renderer/utils/format'
+import {
+  formatClockTime,
+  formatDuration,
+  formatRussianDate,
+  toMediaUrl
+} from '@renderer/utils/format'
 
 const INITIAL_STATE: PlayerSyncState = {
   track: null,
@@ -41,6 +47,16 @@ export function AmbientScreensaver(): React.JSX.Element {
   const [state, setState] = useState<PlayerSyncState>(INITIAL_STATE)
   const [now, setNow] = useState<Date>(() => new Date())
   const [visible, setVisible] = useState(true)
+  const [seekDraft, setSeekDraft] = useState<number | null>(null)
+  const queueScrollRef = useRef<HTMLDivElement | null>(null)
+
+  const queueTracks = state.queue.length > 0 ? state.queue : state.track ? [state.track] : []
+  const queueVirtualizer = useVirtualizer({
+    count: queueTracks.length,
+    getScrollElement: () => queueScrollRef.current,
+    estimateSize: () => 68,
+    overscan: 8
+  })
 
   const handleClose = useCallback((): void => {
     setVisible(false)
@@ -99,8 +115,10 @@ export function AmbientScreensaver(): React.JSX.Element {
   }, [handleClose])
 
   const coverUrl = toMediaUrl(state.track?.cover_path)
-  const queueTracks = state.queue.length > 0 ? state.queue : state.track ? [state.track] : []
   const ambient = state.ambientColor ?? { r: 29, g: 185, b: 84 }
+  const displayTime = seekDraft ?? state.currentTime
+  const progressPct =
+    state.duration > 0 ? Math.min(100, (displayTime / state.duration) * 100) : 0
 
   return (
     <motion.div
@@ -192,97 +210,161 @@ export function AmbientScreensaver(): React.JSX.Element {
           )}
         </div>
 
-        <div className="flex-1 space-y-2 overflow-y-auto pr-1.5">
+        <div ref={queueScrollRef} className="flex-1 overflow-y-auto pr-1.5" style={{ contain: 'strict' }}>
           {queueTracks.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-white/15 bg-black/25 px-4 py-6 text-center text-xs text-white/55 backdrop-blur-xl">
               Очередь пуста. Включите трек в основном плеере.
             </div>
           ) : (
-            queueTracks.map((track) => {
-              const isCurrent = state.track?.id === track.id
-              const tCover = toMediaUrl(track.cover_path)
+            <div
+              className="relative w-full"
+              style={{ height: `${queueVirtualizer.getTotalSize()}px` }}
+            >
+              {queueVirtualizer.getVirtualItems().map((vRow) => {
+                const track = queueTracks[vRow.index]
+                if (!track) return null
+                const isCurrent = state.track?.id === track.id
+                const tCover = toMediaUrl(track.cover_path)
 
-              return (
-                <button
-                  key={track.id}
-                  type="button"
-                  onClick={() =>
-                    window.api.playerSync.sendCommand({
-                      type: 'playTrackById',
-                      trackId: track.id
-                    })
-                  }
-                  className={`group flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-all duration-200 ${
-                    isCurrent
-                      ? 'border border-sky-400/75 bg-white/[0.12] shadow-[0_0_26px_rgba(56,189,248,0.22)] backdrop-blur-xl'
-                      : 'border border-white/[0.06] bg-black/20 backdrop-blur-md hover:border-white/[0.16] hover:bg-white/[0.08]'
-                  }`}
-                >
-                  {/* Mini cover */}
-                  <div className="h-10 w-10 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-zinc-900">
-                    {tCover ? (
-                      <img
-                        src={tCover}
-                        alt={track.title}
-                        className="h-full w-full object-cover"
-                        draggable={false}
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-sky-500/25 to-indigo-800/35">
-                        <Disc3 className="h-4 w-4 text-sky-300/80" />
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Title + artist */}
-                  <div className="min-w-0 flex-1">
-                    <div
-                      className={`truncate text-[13px] leading-tight ${
-                        isCurrent ? 'font-bold text-white' : 'font-medium text-white/85 group-hover:text-white'
+                return (
+                  <div
+                    key={track.id}
+                    className="absolute top-0 left-0 w-full pb-2"
+                    style={{
+                      height: `${vRow.size}px`,
+                      transform: `translateY(${vRow.start}px)`
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        window.api.playerSync.sendCommand({
+                          type: 'playTrackById',
+                          trackId: track.id
+                        })
+                      }
+                      className={`group flex h-full w-full items-center gap-3 rounded-2xl px-3 text-left transition-all duration-200 ${
+                        isCurrent
+                          ? 'border border-sky-400/75 bg-white/[0.12] shadow-[0_0_26px_rgba(56,189,248,0.22)] backdrop-blur-xl'
+                          : 'border border-white/[0.06] bg-black/20 backdrop-blur-md hover:border-white/[0.16] hover:bg-white/[0.08]'
                       }`}
                     >
-                      {track.title}
-                    </div>
-                    <div className="mt-0.5 truncate text-[11px] text-white/55">
-                      {track.artist}
-                    </div>
-                  </div>
+                      {/* Mini cover */}
+                      <div className="h-10 w-10 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-zinc-900">
+                        {tCover ? (
+                          <img
+                            src={tCover}
+                            alt={track.title}
+                            loading="lazy"
+                            decoding="async"
+                            className="h-full w-full object-cover"
+                            draggable={false}
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-sky-500/25 to-indigo-800/35">
+                            <Disc3 className="h-4 w-4 text-sky-300/80" />
+                          </div>
+                        )}
+                      </div>
 
-                  {/* Animated 4-bar blue equalizer for active track */}
-                  {isCurrent && (
-                    <div className="flex h-4 shrink-0 items-end gap-[2.5px] pr-1" aria-hidden="true">
-                      {EQ_BARS.map((bar, idx) => (
-                        <motion.span
-                          key={idx}
-                          className="w-[3px] origin-bottom rounded-full bg-gradient-to-t from-blue-500 to-sky-300 shadow-[0_0_8px_rgba(56,189,248,0.65)]"
-                          style={{ height: '100%' }}
-                          animate={
-                            state.isPlaying
-                              ? { scaleY: bar.keyframes }
-                              : { scaleY: 0.24 }
-                          }
-                          transition={
-                            state.isPlaying
-                              ? {
-                                  duration: bar.duration,
-                                  repeat: Infinity,
-                                  ease: 'easeInOut'
-                                }
-                              : { duration: 0.25 }
-                          }
-                        />
-                      ))}
-                    </div>
-                  )}
-                </button>
-              )
-            })
+                      {/* Title + artist */}
+                      <div className="min-w-0 flex-1">
+                        <div
+                          className={`truncate text-[13px] leading-tight ${
+                            isCurrent
+                              ? 'font-bold text-white'
+                              : 'font-medium text-white/85 group-hover:text-white'
+                          }`}
+                        >
+                          {track.title}
+                        </div>
+                        <div className="mt-0.5 truncate text-[11px] text-white/55">
+                          {track.artist}
+                        </div>
+                      </div>
+
+                      {/* Animated 4-bar blue equalizer for active track */}
+                      {isCurrent && (
+                        <div className="flex h-4 shrink-0 items-end gap-[2.5px] pr-1" aria-hidden="true">
+                          {EQ_BARS.map((bar, idx) => (
+                            <motion.span
+                              key={idx}
+                              className="w-[3px] origin-bottom rounded-full bg-gradient-to-t from-blue-500 to-sky-300 shadow-[0_0_8px_rgba(56,189,248,0.65)]"
+                              style={{ height: '100%' }}
+                              animate={
+                                state.isPlaying
+                                  ? { scaleY: bar.keyframes }
+                                  : { scaleY: 0.24 }
+                              }
+                              transition={
+                                state.isPlaying
+                                  ? {
+                                      duration: bar.duration,
+                                      repeat: Infinity,
+                                      ease: 'easeInOut'
+                                    }
+                                  : { duration: 0.25 }
+                              }
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
           )}
         </div>
       </aside>
 
-      {/* BOTTOM CENTER: Floating glass dock bar */}
-      <footer className="fixed right-0 bottom-8 left-0 z-30 flex justify-center px-6">
+      {/* BOTTOM CENTER: Floating glass dock bar with synced progress */}
+      <footer className="fixed right-0 bottom-8 left-0 z-30 flex flex-col items-center gap-2.5 px-6">
+        {state.track && (
+          <div className="flex w-full max-w-md items-center gap-2.5 rounded-full border border-white/[0.1] bg-[rgba(14,16,24,0.58)] px-3.5 py-1.5 backdrop-blur-xl">
+            <span className="w-9 text-right font-mono text-[10px] text-white/60">
+              {formatDuration(displayTime)}
+            </span>
+            <div className="relative flex h-3.5 flex-1 items-center">
+              <div className="h-1 w-full overflow-hidden rounded-full bg-white/15">
+                <div
+                  className="h-full rounded-full"
+                  style={{
+                    width: `${progressPct}%`,
+                    background: `linear-gradient(90deg, ${rgbToCss(ambient, 0.9)}, #38bdf8)`
+                  }}
+                />
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={state.duration || 1}
+                step={0.1}
+                value={Math.min(displayTime, state.duration || 1)}
+                onChange={(e) => {
+                  const val = Number(e.target.value)
+                  setSeekDraft(val)
+                }}
+                onMouseUp={(e) => {
+                  const val = Number(e.currentTarget.value)
+                  window.api.playerSync.sendCommand({ type: 'seek', time: val })
+                  setSeekDraft(null)
+                }}
+                onTouchEnd={() => {
+                  if (seekDraft !== null) {
+                    window.api.playerSync.sendCommand({ type: 'seek', time: seekDraft })
+                  }
+                  setSeekDraft(null)
+                }}
+                aria-label="Перемотка трека"
+                className="sw-range absolute inset-0 h-full w-full"
+              />
+            </div>
+            <span className="w-9 font-mono text-[10px] text-white/60">
+              {formatDuration(state.duration)}
+            </span>
+          </div>
+        )}
         <div className="flex max-w-4xl items-center gap-5 rounded-full border border-white/[0.15] bg-[rgba(14,16,24,0.72)] py-2.5 pr-3 pl-3 shadow-[0_20px_60px_rgba(0,0,0,0.75)] backdrop-blur-2xl">
           {/* Mini cover + current track */}
           <div className="flex min-w-[180px] max-w-[240px] items-center gap-3 pr-1">
