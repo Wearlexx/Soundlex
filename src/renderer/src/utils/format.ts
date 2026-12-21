@@ -32,6 +32,30 @@ export function getTrackAudioUrl(track: { file_path: string | null; source_url: 
   return null
 }
 
+const GENERIC_ALBUM_LABELS = new Set([
+  'unknown album',
+  'youtube',
+  'youtube playlist',
+  'soundcloud',
+  'soundcloud set',
+  'soundcloud playlist',
+  'apple music',
+  'vk музыка',
+  'онлайн-поток'
+])
+
+export function getTrackContextLabel(
+  track: { album?: string | null; file_path?: string | null; source_url?: string | null } | null | undefined,
+  queueLabel?: string | null
+): string {
+  if (queueLabel && queueLabel.trim()) return queueLabel.trim()
+  const album = track?.album?.trim()
+  if (album && !GENERIC_ALBUM_LABELS.has(album.toLowerCase())) {
+    return album
+  }
+  return track ? 'Все треки' : 'SoundWave'
+}
+
 export function getTrackSourceLabel(
   track: { file_path?: string | null; source_url?: string | null } | null | undefined
 ): string {

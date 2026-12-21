@@ -20,6 +20,7 @@ import {
   ListMusic,
   ListPlus,
   Loader2,
+  PanelBottom,
   Pause,
   Play,
   Save,
@@ -43,12 +44,14 @@ function TrackTable({
   items,
   isPlaylistView,
   playlistId,
-  fullHeight = false
+  fullHeight = false,
+  contextLabel = null
 }: {
   items: Track[]
   isPlaylistView: boolean
   playlistId: number | null
   fullHeight?: boolean
+  contextLabel?: string | null
 }): React.JSX.Element {
   const playlists = useAppStore((s) => s.playlists)
   const deleteTrack = useAppStore((s) => s.deleteTrack)
@@ -121,7 +124,7 @@ function TrackTable({
             return (
               <div
                 key={track.id}
-                onDoubleClick={() => playTrack(track, items)}
+                onDoubleClick={() => playTrack(track, items, contextLabel)}
                 className="group absolute top-0 left-0 grid w-full grid-cols-[44px_minmax(0,2fr)_minmax(0,1.2fr)_64px_80px] items-center gap-3 border-b border-white/[0.035] px-4 transition-colors hover:bg-white/[0.05]"
                 style={{
                   height: `${vRow.size}px`,
@@ -137,7 +140,7 @@ function TrackTable({
                 {/* Index / equalizer / play button */}
                 <button
                   type="button"
-                  onClick={() => playTrack(track, items)}
+                  onClick={() => playTrack(track, items, contextLabel)}
                   aria-label={isCurrent && isPlaying ? 'Пауза' : 'Воспроизвести'}
                   className="flex h-7 w-7 items-center justify-center justify-self-center rounded-full text-xs text-zinc-400 transition-colors hover:bg-white/10 hover:text-white"
                 >
@@ -566,6 +569,21 @@ function SettingsView(): React.JSX.Element {
   const [vkToken, setVkToken] = useState(settings.vk_token)
   const [showVkToken, setShowVkToken] = useState(false)
   const [showVkHelp, setShowVkHelp] = useState(false)
+  const [widgetEnabled, setWidgetEnabled] = useState(true)
+
+  useEffect(() => {
+    let active = true
+    void window.api.widget.getEnabled().then((enabled) => {
+      if (active) setWidgetEnabled(enabled)
+    })
+    const unsubscribe = window.api.widget.onEnabledChange((enabled) => {
+      setWidgetEnabled(enabled)
+    })
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [])
 
   useEffect(() => {
     setMusicDir(settings.music_dir)
@@ -816,6 +834,41 @@ function SettingsView(): React.JSX.Element {
         </button>
       </div>
 
+      {/* Taskbar Mini-Widget Toggle */}
+      <div className="glass-card flex items-center justify-between rounded-2xl p-5">
+        <div className="flex items-start gap-3.5">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/[0.06]">
+            <PanelBottom className="h-5 w-5 text-sky-400" />
+          </div>
+          <div>
+            <div className="text-sm font-semibold text-white">Мини-виджет в панели задач</div>
+            <div className="mt-0.5 text-xs text-zinc-400">
+              Компактная капсула управления в трее. Автоматически скрывается вместе с панелью задач Windows.
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={widgetEnabled}
+          aria-label="Мини-виджет в панели задач"
+          onClick={() => {
+            const next = !widgetEnabled
+            setWidgetEnabled(next)
+            void window.api.widget.setEnabled(next)
+          }}
+          className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+            widgetEnabled ? 'bg-sky-500' : 'bg-white/15'
+          }`}
+        >
+          <span
+            className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+              widgetEnabled ? 'translate-x-5' : 'translate-x-0'
+            }`}
+          />
+        </button>
+      </div>
+
       {/* Windows Media Keys */}
       <div className="glass-card flex items-center justify-between rounded-2xl p-5">
         <div className="flex items-start gap-3.5">
@@ -1009,7 +1062,7 @@ export function MainContent(): React.JSX.Element {
                     {tracks.length > 0 && (
                       <button
                         type="button"
-                        onClick={() => playQueue(tracks, 0)}
+                        onClick={() => playQueue(tracks, 0, null)}
                         className="ambient-transition flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold text-black shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98]"
                         style={{
                           backgroundColor:
@@ -1068,7 +1121,7 @@ export function MainContent(): React.JSX.Element {
                 {tracks.length === 0 ? (
                   renderEmptyState(false)
                 ) : (
-                  <TrackTable items={tracks.slice(0, 8)} isPlaylistView={false} playlistId={null} />
+                  <TrackTable items={tracks.slice(0, 8)} isPlaylistView={false} playlistId={null} contextLabel={null} />
                 )}
               </section>
             </div>
@@ -1107,7 +1160,7 @@ export function MainContent(): React.JSX.Element {
               {tracks.length === 0 ? (
                 renderEmptyState(false)
               ) : (
-                <TrackTable items={tracks} isPlaylistView={false} playlistId={null} fullHeight />
+                <TrackTable items={tracks} isPlaylistView={false} playlistId={null} fullHeight contextLabel={null} />
               )}
             </div>
           )}
@@ -1129,7 +1182,7 @@ export function MainContent(): React.JSX.Element {
                 {playlistTracks.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => playQueue(playlistTracks, 0)}
+                    onClick={() => playQueue(playlistTracks, 0, selectedPlaylist?.name ?? 'Плейлист')}
                     className="ambient-transition flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold text-black shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98]"
                     style={{
                       backgroundColor:
@@ -1149,6 +1202,7 @@ export function MainContent(): React.JSX.Element {
                   isPlaylistView={true}
                   playlistId={selectedPlaylistId}
                   fullHeight
+                  contextLabel={selectedPlaylist?.name ?? 'Плейлист'}
                 />
               )}
             </div>

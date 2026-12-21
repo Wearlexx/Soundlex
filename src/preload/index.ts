@@ -29,6 +29,29 @@ const api: ElectronAPI = {
     },
     endDrag: () => {
       ipcRenderer.send('widget:drag-end')
+    },
+    getEnabled: () => ipcRenderer.invoke('widget:get-enabled'),
+    setEnabled: (enabled) => ipcRenderer.invoke('widget:set-enabled', enabled),
+    onEnabledChange: (cb) => {
+      const listener = (_event: Electron.IpcRendererEvent, enabled: boolean) => {
+        cb(enabled)
+      }
+      ipcRenderer.on('widget:enabled-changed', listener)
+      return () => {
+        ipcRenderer.removeListener('widget:enabled-changed', listener)
+      }
+    },
+    setExpanded: (expanded) => {
+      ipcRenderer.send('widget:set-expanded', expanded)
+    },
+    onCollapse: (cb) => {
+      const listener = () => {
+        cb()
+      }
+      ipcRenderer.on('widget:collapse', listener)
+      return () => {
+        ipcRenderer.removeListener('widget:collapse', listener)
+      }
     }
   },
   screensaver: {

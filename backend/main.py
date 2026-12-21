@@ -24,6 +24,7 @@ from models import (
 from queue_manager import queue_manager
 from services.deps_checker import check_dependencies, install_dependencies
 from services.ffmpeg_utils import find_ffmpeg
+from services.taskbar_monitor import get_taskbar_state
 from services.text_utils import format_user_error
 from ws_manager import broadcaster
 
@@ -171,5 +172,42 @@ async def sse_events() -> StreamingResponse:
                     yield ": keepalive\n\n"
         finally:
             broadcaster.unsubscribe_sse(queue)
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
+
+
+@app.get("/api/system/taskbar")
+async def taskbar_state(exclude_pid: int | None = None) -> dict:
+    excluded = {exclude_pid} if exclude_pid and exclude_pid > 0 else set()
+    return await asyncio.to_thread(get_taskbar_state, excluded)
+
+
+@app.get("/api/system/taskbar/stream")
+async def taskbar_stream(exclude_pid: int | None = None) -> StreamingResponse:
+    excluded = {exclude_pid} if exclude_pid and exclude_pid > 0 else set()
+
+    async def event_stream() -> AsyncGenerator[str, None]:
+        last_sig: tuple | None = None
+        idle_ticks = 0
+        while True:
+            state = await asyncio.to_thread(get_taskbar_state, excluded)
+            sig = (
+                state.get("found"),
+                state.get("visible"),
+                state.get("top_dip"),
+                state.get("height_dip"),
+                state.get("fullscreen"),
+            )
+            if sig != last_sig:
+                last_sig = sig
+                idle_ticks = 0
+                yield f"data: {json.dumps(state, ensure_ascii=False)}\n\n"
+            else:
+                idle_ticks += 1
+                # Keepalive every ~15s (250 * 0.06s)
+                if idle_ticks >= 250:
+                    idle_ticks = 0
+                    yield ": keepalive\n\n"
+            await asyncio.sleep(0.06)
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")

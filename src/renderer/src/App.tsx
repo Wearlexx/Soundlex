@@ -10,7 +10,7 @@ import { DropZoneOverlay } from '@renderer/components/DropZoneOverlay'
 import { useAppStore } from '@renderer/store/useAppStore'
 import { useImportStore } from '@renderer/store/useImportStore'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
-import { getTrackSourceLabel } from '@renderer/utils/format'
+import { getTrackContextLabel } from '@renderer/utils/format'
 
 export function App(): React.JSX.Element {
   const initialize = useAppStore((s) => s.initialize)
@@ -64,7 +64,7 @@ export function App(): React.JSX.Element {
         shuffle: s.shuffle,
         repeat: s.repeat,
         ambientColor: s.ambientColor,
-        sourceLabel: getTrackSourceLabel(s.currentTrack)
+        sourceLabel: getTrackContextLabel(s.currentTrack, s.queueLabel)
       })
     }
 
@@ -78,6 +78,7 @@ export function App(): React.JSX.Element {
       const importantChanged =
         next.currentTrack?.id !== prev.currentTrack?.id ||
         next.queue !== prev.queue ||
+        next.queueLabel !== prev.queueLabel ||
         next.isPlaying !== prev.isPlaying ||
         next.volume !== prev.volume ||
         next.isMuted !== prev.isMuted ||

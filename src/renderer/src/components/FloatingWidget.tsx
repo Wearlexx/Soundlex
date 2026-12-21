@@ -74,6 +74,7 @@ export function FloatingWidget(): React.JSX.Element {
 
   useEffect(() => {
     expandedRef.current = expanded
+    window.api.widget.setExpanded(expanded)
   }, [expanded])
 
   useEffect(() => {
@@ -90,6 +91,11 @@ export function FloatingWidget(): React.JSX.Element {
       )
     })
 
+    const unsubCollapse = window.api.widget.onCollapse(() => {
+      setExpanded(false)
+      window.api.widget.setIgnoreMouseEvents(true)
+    })
+
     const onWindowBlur = (): void => {
       if (expandedRef.current && !dragMetaRef.current?.dragging) {
         setExpanded(false)
@@ -104,6 +110,7 @@ export function FloatingWidget(): React.JSX.Element {
     return () => {
       active = false
       unsubscribe()
+      unsubCollapse()
       window.removeEventListener('blur', onWindowBlur)
     }
   }, [])

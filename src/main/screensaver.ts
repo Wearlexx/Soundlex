@@ -1,10 +1,9 @@
 import { BrowserWindow } from 'electron'
 import path from 'path'
 import { getLatestPlayerState } from './ipc'
-import { getWidgetWindow } from './widget'
+import { setWidgetHiddenForScreensaver } from './widget'
 
 let screensaverWindow: BrowserWindow | null = null
-let wasWidgetVisible = false
 let isQuittingApp = false
 
 export function setScreensaverQuitting(quitting: boolean): void {
@@ -16,22 +15,11 @@ export function getScreensaverWindow(): BrowserWindow | null {
 }
 
 function hideWidgetForScreensaver(): void {
-  const widget = getWidgetWindow()
-  if (widget && widget.isVisible()) {
-    wasWidgetVisible = true
-    widget.hide()
-  } else {
-    wasWidgetVisible = false
-  }
+  setWidgetHiddenForScreensaver(true)
 }
 
 function restoreWidgetAfterScreensaver(): void {
-  if (!wasWidgetVisible) return
-  wasWidgetVisible = false
-  const widget = getWidgetWindow()
-  if (widget && !widget.isDestroyed()) {
-    widget.showInactive()
-  }
+  setWidgetHiddenForScreensaver(false)
 }
 
 export function openScreensaverWindow(): BrowserWindow {

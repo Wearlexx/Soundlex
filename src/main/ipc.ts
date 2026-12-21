@@ -26,7 +26,10 @@ import {
 import {
   endWidgetDrag,
   getWidgetWindow,
+  isWidgetEnabled,
   moveWidgetDrag,
+  setWidgetEnabled,
+  setWidgetExpanded,
   setWidgetIgnoreMouseEvents,
   startWidgetDrag
 } from './widget'
@@ -157,6 +160,18 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
 
   ipcMain.on('widget:drag-end', () => {
     endWidgetDrag()
+  })
+
+  ipcMain.handle('widget:get-enabled', (): boolean => {
+    return isWidgetEnabled()
+  })
+
+  ipcMain.handle('widget:set-enabled', (_event, enabled: unknown): boolean => {
+    return setWidgetEnabled(Boolean(enabled), getWindow())
+  })
+
+  ipcMain.on('widget:set-expanded', (_event, expanded: unknown) => {
+    setWidgetExpanded(Boolean(expanded))
   })
 
   // Screensaver window controls

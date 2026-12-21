@@ -95,6 +95,11 @@ export interface ElectronAPI {
     startDrag: (screenX: number, screenY: number) => void
     moveDrag: (screenX: number, screenY: number) => void
     endDrag: () => void
+    getEnabled: () => Promise<boolean>
+    setEnabled: (enabled: boolean) => Promise<boolean>
+    onEnabledChange: (cb: (enabled: boolean) => void) => () => void
+    setExpanded: (expanded: boolean) => void
+    onCollapse: (cb: () => void) => () => void
   }
   screensaver: {
     open: () => Promise<void>

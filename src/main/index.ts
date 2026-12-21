@@ -11,7 +11,12 @@ import {
   toggleScreensaverWindow
 } from './screensaver'
 import { createAppTray } from './tray'
-import { createWidgetWindow, destroyWidgetWindow, toggleWidgetVisibility } from './widget'
+import {
+  createWidgetWindow,
+  destroyWidgetWindow,
+  isWidgetEnabled,
+  toggleWidgetVisibility
+} from './widget'
 
 // Register custom privileged protocol for safe local audio/cover playback under sandbox: true
 protocol.registerSchemesAsPrivileged([
@@ -383,7 +388,9 @@ app.whenReady().then(async () => {
 
   mainWindow = createMainWindow()
   if (!isSmokeTest) {
-    createWidgetWindow()
+    if (isWidgetEnabled()) {
+      createWidgetWindow()
+    }
     globalShortcut.register('Alt+S', () => {
       toggleScreensaverWindow()
     })
@@ -393,7 +400,7 @@ app.whenReady().then(async () => {
     onTogglePlay: () => dispatchPlayerCommand(() => mainWindow, { type: 'togglePlay' }),
     onOpenScreensaver: () => openScreensaverWindow(),
     onToggleWidget: () => {
-      toggleWidgetVisibility()
+      toggleWidgetVisibility(mainWindow)
     },
     onQuit: () => {
       isQuitting = true

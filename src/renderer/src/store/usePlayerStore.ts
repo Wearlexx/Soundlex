@@ -56,6 +56,7 @@ function buildShuffledIndices(length: number, anchorIndex: number): number[] {
 
 interface PlayerState {
   queue: Track[]
+  queueLabel: string | null
   shuffledOrder: number[]
   currentIndex: number
   currentTrack: Track | null
@@ -71,8 +72,8 @@ interface PlayerState {
   ambientGlowEnabled: boolean
   lastError: string | null
 
-  playTrack: (track: Track, contextQueue?: Track[]) => void
-  playQueue: (tracks: Track[], startIndex?: number) => void
+  playTrack: (track: Track, contextQueue?: Track[], contextLabel?: string | null) => void
+  playQueue: (tracks: Track[], startIndex?: number, contextLabel?: string | null) => void
   togglePlay: () => void
   play: () => void
   pause: () => void
@@ -169,6 +170,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
 
   return {
     queue: [],
+    queueLabel: null,
     shuffledOrder: [],
     currentIndex: -1,
     currentTrack: null,
@@ -184,7 +186,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     ambientGlowEnabled: readStoredAmbientEnabled(),
     lastError: null,
 
-    playTrack: (track, contextQueue) => {
+    playTrack: (track, contextQueue, contextLabel) => {
       ensureEngineInitialized()
       const state = get()
 
@@ -193,9 +195,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
           const idx = contextQueue.findIndex((t) => t.id === track.id)
           set({
             queue: contextQueue,
+            queueLabel: contextLabel !== undefined ? contextLabel : state.queueLabel,
             currentIndex: idx,
             shuffledOrder: state.shuffle ? buildShuffledIndices(contextQueue.length, idx) : []
           })
+        } else if (contextLabel !== undefined) {
+          set({ queueLabel: contextLabel })
         }
         state.togglePlay()
         return
@@ -208,6 +213,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
 
       set({
         queue: resolvedQueue,
+        queueLabel: contextLabel !== undefined ? contextLabel : state.queueLabel,
         currentIndex: idx,
         shuffledOrder: state.shuffle ? buildShuffledIndices(resolvedQueue.length, idx) : []
       })
@@ -215,13 +221,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       activateTrack(track, true)
     },
 
-    playQueue: (tracks, startIndex = 0) => {
+    playQueue: (tracks, startIndex = 0, contextLabel = null) => {
       ensureEngineInitialized()
       if (tracks.length === 0) return
       const safeIndex = Math.max(0, Math.min(tracks.length - 1, startIndex))
       const shuffle = get().shuffle
       set({
         queue: tracks,
+        queueLabel: contextLabel ?? null,
         currentIndex: safeIndex,
         shuffledOrder: shuffle ? buildShuffledIndices(tracks.length, safeIndex) : []
       })
@@ -428,6 +435,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
         applyAmbientCssVars(DEFAULT_AMBIENT_COLOR)
         set({
           queue: filteredQueue,
+          queueLabel: null,
           currentIndex: -1,
           currentTrack: null,
           isPlaying: false,
