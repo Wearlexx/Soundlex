@@ -378,4 +378,4 @@ class DownloadQueueManager:
         self._executor.shutdown(wait=False, cancel_futures=True)
 
 
-queue_manager = DownloadQueueManager(max_workers=3)
+queue_manager = DownloadQueueManager(max_workers=2)

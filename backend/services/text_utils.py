@@ -118,6 +118,9 @@ def format_user_error(exc: Exception | str) -> str:
     if "unsupported url" in lower or "is not a valid url" in lower:
         return "Некорректная или неподдерживаемая ссылка"
 
+    if "403" in lower or "forbidden" in lower:
+        return "YouTube отклонил загрузку (HTTP 403). Попробуйте повторить или указать прокси в настройках"
+
     if "vk токен" in lower or "token" in lower:
         return "Ошибка авторизации VK — проверьте VK Токен в настройках"
 

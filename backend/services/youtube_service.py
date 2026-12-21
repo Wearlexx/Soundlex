@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import shutil
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -30,13 +31,59 @@ def _pick_best_thumbnail(info: dict[str, Any]) -> str | None:
     return None
 
 
+def _detect_js_runtimes() -> dict[str, dict[str, str]]:
+    runtimes: dict[str, dict[str, str]] = {}
+    for runtime_name, binary_name in (
+        ("deno", "deno"),
+        ("node", "node"),
+        ("bun", "bun"),
+        ("quickjs", "qjs"),
+    ):
+        found = shutil.which(binary_name)
+        if found:
+            runtimes[runtime_name] = {"path": found}
+    return runtimes
+
+
+def _is_youtube_url(url: str) -> bool:
+    lower = (url or "").lower()
+    return lower.startswith("ytsearch") or "youtube.com" in lower or "youtu.be" in lower
+
+
+def _is_permanent_unavailable_error(exc: Exception) -> bool:
+    lower = str(exc).lower()
+    return any(
+        tok in lower
+        for tok in (
+            "private video",
+            "video unavailable",
+            "has been removed",
+            "copyright",
+            "account associated",
+            "sign in to confirm your age",
+            "age-restricted",
+            "members-only",
+            "unsupported url",
+        )
+    )
+
+
 def _base_ydl_opts(proxy: str | None = None) -> dict[str, Any]:
     opts: dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
         "nocheckcertificate": False,
         "geo_bypass": True,
+        "socket_timeout": 15,
+        "retries": 2,
+        "fragment_retries": 3,
+        "extractor_retries": 2,
+        "concurrent_fragment_downloads": 1,
+        "noprogress": True,
     }
+    js_runtimes = _detect_js_runtimes()
+    if js_runtimes:
+        opts["js_runtimes"] = js_runtimes
     ffmpeg = find_ffmpeg()
     if ffmpeg:
         opts["ffmpeg_location"] = ffmpeg
@@ -125,37 +172,96 @@ def download_youtube_track(
         if status == "downloading":
             total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
             downloaded = d.get("downloaded_bytes") or 0
-            pct = (downloaded / total * 80.0) if total > 0 else 15.0
+            frag_idx = d.get("fragment_index") or 0
+            frag_cnt = d.get("fragment_count") or 0
+            if total > 0:
+                pct = downloaded / total * 80.0
+            elif frag_cnt > 0:
+                pct = frag_idx / frag_cnt * 80.0
+            else:
+                pct = 15.0
             progress_cb("Извлечение аудио...", min(80.0, max(5.0, pct)))
         elif status == "finished":
             progress_cb("Конвертация в MP3...", 85.0)
 
+    def _clear_tmp_dir() -> None:
+        for entry in tmp_dir.iterdir():
+            try:
+                if entry.is_dir():
+                    shutil.rmtree(entry, ignore_errors=True)
+                else:
+                    entry.unlink(missing_ok=True)
+            except Exception:
+                pass
+
     try:
-        opts = _base_ydl_opts(proxy)
-        opts.update(
-            {
-                "format": "bestaudio/best",
-                "outtmpl": str(tmp_dir / "%(id)s.%(ext)s"),
-                "noplaylist": True,
-                "progress_hooks": [_hook],
-                "postprocessors": [
-                    {
-                        "key": "FFmpegExtractAudio",
-                        "preferredcodec": "mp3",
-                        "preferredquality": "320",
-                    }
-                ],
-                "postprocessor_args": {"FFmpegExtractAudio": ["-b:a", "320k", "-ar", "44100", "-ac", "2"]},
-            }
-        )
+        common_opts = {
+            "outtmpl": str(tmp_dir / "%(id)s.%(ext)s"),
+            "noplaylist": True,
+            "progress_hooks": [_hook],
+            "postprocessors": [
+                {
+                    "key": "FFmpegExtractAudio",
+                    "preferredcodec": "mp3",
+                    "preferredquality": "320",
+                }
+            ],
+            "postprocessor_args": {"FFmpegExtractAudio": ["-b:a", "320k", "-ar", "44100", "-ac", "2"]},
+        }
+
+        if _is_youtube_url(url):
+            strategies: list[dict[str, Any]] = [
+                # 1. Primary (fast DASH + JS runtime; fail fast on 403 into HLS fallback)
+                {"format": "bestaudio/best", "retries": 1},
+                # 2. HLS m3u8 audio fallback (403-proof, bypasses stale yt-dlp cache)
+                {
+                    "format": "bestaudio[protocol*=m3u8]/bestaudio[protocol=m3u8_native]/bestaudio/best",
+                    "cachedir": False,
+                },
+                # 3. Alternate client + m4a/HLS fallback
+                {
+                    "format": "bestaudio[ext=m4a]/bestaudio[protocol*=m3u8]/best[protocol*=m3u8]/bestaudio/best",
+                    "extractor_args": {"youtube": {"player_client": ["visionos", "mweb", "android_vr"]}},
+                    "cachedir": False,
+                },
+                # 4. Last-resort muxed HLS/progressive fallback
+                {"format": "best[protocol*=m3u8]/best", "cachedir": False},
+            ]
+        else:
+            strategies = [{"format": "bestaudio/best"}]
 
         if progress_cb:
             progress_cb("Извлечение аудио...", 5.0)
 
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=True)
+        info: dict[str, Any] | None = None
+        last_exc: Exception | None = None
+
+        for attempt_idx, strategy in enumerate(strategies):
+            if attempt_idx > 0:
+                _clear_tmp_dir()
+                if progress_cb:
+                    progress_cb("Повторная попытка (обход 403)...", 10.0)
+
+            opts = _base_ydl_opts(proxy)
+            opts.update(common_opts)
+            opts.update(strategy)
+
+            try:
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    extracted = ydl.extract_info(url, download=True)
+                if not extracted:
+                    raise RuntimeError("yt-dlp не вернул данные о треке")
+                info = extracted
+                break
+            except Exception as exc:
+                last_exc = exc
+                if _is_permanent_unavailable_error(exc) or attempt_idx >= len(strategies) - 1:
+                    raise
+                time.sleep(0.8)
 
         if not info:
+            if last_exc:
+                raise last_exc
             raise RuntimeError("yt-dlp не вернул данные о треке")
 
         # Handle ytsearch1: returning a playlist wrapper with 1 entry
