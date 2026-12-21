@@ -8,3 +8,7 @@ dist/
 *.db-wal
 .DS_Store
 Thumbs.db
+backend/.venv/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/

@@ -20,6 +20,12 @@ const api: ElectronAPI = {
   files: {
     getPathForFile: (file: File) => webUtils.getPathForFile(file)
   },
+  dialog: {
+    selectDirectory: () => ipcRenderer.invoke('dialog:select-directory')
+  },
+  backend: {
+    getUrl: () => ipcRenderer.invoke('backend:get-url')
+  },
   tracks: {
     getAll: () => ipcRenderer.invoke('tracks:get-all'),
     search: (query) => ipcRenderer.invoke('tracks:search', query),

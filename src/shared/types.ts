@@ -63,6 +63,12 @@ export interface ElectronAPI {
   files: {
     getPathForFile: (file: File) => string
   }
+  dialog: {
+    selectDirectory: () => Promise<string | null>
+  }
+  backend: {
+    getUrl: () => Promise<string>
+  }
   tracks: {
     getAll: () => Promise<Track[]>
     search: (query: string) => Promise<Track[]>

@@ -14,6 +14,7 @@ import {
   upsertTrack
 } from './db'
 import { collectAudioFiles, extractTrackMetadata } from './metadata'
+import { getBackendUrl } from './backend'
 import type { AddUrlTrackInput, AppInfo, ImportResult, Playlist, Track } from '@shared/types'
 
 async function importAudioPaths(inputPaths: string[]): Promise<ImportResult> {
@@ -188,7 +189,24 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
     }
   )
 
-  // App info
+  // App info & backend
+  ipcMain.handle('backend:get-url', (): string => {
+    return getBackendUrl()
+  })
+
+  ipcMain.handle('dialog:select-directory', async (): Promise<string | null> => {
+    const win = getWindow()
+    const options: Electron.OpenDialogOptions = {
+      title: 'Выберите папку сохранения музыки',
+      properties: ['openDirectory', 'createDirectory']
+    }
+    const result = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options)
+    if (result.canceled || result.filePaths.length === 0) return null
+    return result.filePaths[0]
+  })
+
   ipcMain.handle('app:get-info', (): AppInfo => {
     return {
       version: app.getVersion(),

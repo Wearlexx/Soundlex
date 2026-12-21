@@ -3,6 +3,7 @@ import fs from 'fs'
 import path from 'path'
 import { pathToFileURL } from 'url'
 import { closeDatabase, getDbPath, getTableNames, initDatabase } from './db'
+import { startPythonBackend, stopPythonBackend } from './backend'
 import { registerIpcHandlers } from './ipc'
 import { createAppTray } from './tray'
 
@@ -193,9 +194,12 @@ function createMainWindow(): BrowserWindow {
   return win
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   initDatabase()
   registerMediaProtocol()
+  if (!isSmokeTest) {
+    await startPythonBackend()
+  }
   registerIpcHandlers(() => mainWindow)
 
   mainWindow = createMainWindow()
@@ -219,9 +223,11 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   isQuitting = true
+  stopPythonBackend()
 })
 
 app.on('will-quit', () => {
+  stopPythonBackend()
   closeDatabase()
   if (tray) {
     tray.destroy()

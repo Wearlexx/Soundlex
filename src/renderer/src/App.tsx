@@ -8,15 +8,24 @@ import { PlayerBar } from '@renderer/components/PlayerBar'
 import { AmbientScreensaver } from '@renderer/components/AmbientScreensaver'
 import { DropZoneOverlay } from '@renderer/components/DropZoneOverlay'
 import { useAppStore } from '@renderer/store/useAppStore'
+import { useImportStore } from '@renderer/store/useImportStore'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
 
 export function App(): React.JSX.Element {
   const initialize = useAppStore((s) => s.initialize)
+  const activeView = useAppStore((s) => s.activeView)
+  const setActiveView = useAppStore((s) => s.setActiveView)
   const isMaximized = useAppStore((s) => s.isMaximized)
   const setIsMaximized = useAppStore((s) => s.setIsMaximized)
   const importDroppedPaths = useAppStore((s) => s.importDroppedPaths)
   const toast = useAppStore((s) => s.toast)
   const clearToast = useAppStore((s) => s.clearToast)
+
+  const initBackend = useImportStore((s) => s.initBackend)
+  const queueItems = useImportStore((s) => s.items)
+  const activeDownloads = queueItems.filter(
+    (i) => i.status === 'queued' || i.status === 'inspecting' || i.status === 'downloading' || i.status === 'converting'
+  )
 
   const ambientGlowEnabled = usePlayerStore((s) => s.ambientGlowEnabled)
   const togglePlay = usePlayerStore((s) => s.togglePlay)
@@ -28,11 +37,12 @@ export function App(): React.JSX.Element {
 
   useEffect(() => {
     void initialize()
+    void initBackend()
     const unsubscribe = window.api.window.onMaximizedChange((maximized) => {
       setIsMaximized(maximized)
     })
     return unsubscribe
-  }, [initialize, setIsMaximized])
+  }, [initialize, initBackend, setIsMaximized])
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -157,6 +167,29 @@ export function App(): React.JSX.Element {
 
       <DropZoneOverlay visible={isDragging} />
       <AmbientScreensaver />
+
+      {/* Compact floating active queue badge when user is on another tab */}
+      <AnimatePresence>
+        {activeDownloads.length > 0 && activeView !== 'import-url' && (
+          <motion.button
+            type="button"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 12 }}
+            onClick={() => setActiveView('import-url')}
+            className="glass-panel fixed bottom-[98px] left-[272px] z-40 flex items-center gap-2 rounded-full px-3.5 py-2 text-[11px] font-medium text-zinc-100 shadow-xl hover:bg-white/10"
+          >
+            <span
+              className="h-2 w-2 animate-pulse rounded-full"
+              style={{ backgroundColor: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))' }}
+            />
+            <span>
+              Загрузка: {activeDownloads.length} трек(ов) •{' '}
+              {Math.round(activeDownloads[0]?.progress ?? 0)}%
+            </span>
+          </motion.button>
+        )}
+      </AnimatePresence>
 
       {/* Toast Notifications */}
       <AnimatePresence>

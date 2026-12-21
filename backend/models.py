@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+from typing import Literal
+from pydantic import BaseModel, Field
+
+PlatformType = Literal[
+    "youtube",
+    "youtube_music",
+    "soundcloud",
+    "spotify",
+    "apple_music",
+    "vk",
+]
+
+ItemStatus = Literal[
+    "queued",
+    "inspecting",
+    "downloading",
+    "converting",
+    "done",
+    "skipped",
+    "error",
+]
+
+
+class SettingsModel(BaseModel):
+    music_dir: str
+    proxy: str = ""
+    vk_token: str = ""
+
+
+class SettingsUpdate(BaseModel):
+    music_dir: str | None = None
+    proxy: str | None = None
+    vk_token: str | None = None
+
+
+class ImportRequest(BaseModel):
+    url: str = Field(..., min_length=1)
+
+
+class QueueItemModel(BaseModel):
+    id: str
+    url: str
+    platform: PlatformType
+    title: str
+    artist: str = ""
+    playlist_id: int | None = None
+    playlist_name: str | None = None
+    position: int | None = None
+    status: ItemStatus = "queued"
+    stage: str = "В очереди..."
+    progress: float = 0.0
+    error: str | None = None
+    track_id: int | None = None
+
+
+class ImportResponse(BaseModel):
+    kind: Literal["track", "playlist"]
+    platform: PlatformType
+    playlist_id: int | None = None
+    playlist_name: str | None = None
+    total_tracks: int
+    skipped_tracks: int = 0
+    queued_items: list[QueueItemModel]
+
+
+class HealthResponse(BaseModel):
+    status: str = "ok"
+    port: int
+    db_path: str
+    music_dir: str
+    ffmpeg_available: bool
+    ffmpeg_path: str | None = None

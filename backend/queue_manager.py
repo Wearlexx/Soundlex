@@ -1,0 +1,338 @@
+from __future__ import annotations
+
+import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any
+
+from config import COVERS_DIR, load_settings
+from database import bind_track_to_playlist, create_playlist, find_existing_track, upsert_track
+from models import ImportResponse, PlatformType, QueueItemModel
+from services.apple_music_service import download_apple_music_track, inspect_apple_music
+from services.image_utils import download_and_process_cover
+from services.soundcloud_service import download_soundcloud_track, inspect_soundcloud
+from services.spotify_service import download_spotify_track, inspect_spotify
+from services.url_router import detect_url
+from services.vk_service import download_vk_track, inspect_vk
+from services.youtube_service import download_youtube_track, inspect_youtube
+from ws_manager import broadcaster
+
+
+class DownloadQueueManager:
+    def __init__(self, max_workers: int = 3) -> None:
+        self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="sw-dl")
+        self._items: dict[str, QueueItemModel] = {}
+        self._lock = threading.Lock()
+
+    def get_items(self) -> list[QueueItemModel]:
+        with self._lock:
+            return [item.model_copy() for item in self._items.values()]
+
+    def clear_completed(self) -> int:
+        with self._lock:
+            to_remove = [
+                k for k, v in self._items.items() if v.status in ("done", "skipped", "error")
+            ]
+            for k in to_remove:
+                del self._items[k]
+        broadcaster.broadcast_threadsafe({"type": "queue_snapshot", "items": [i.model_dump() for i in self.get_items()]})
+        return len(to_remove)
+
+    def _update_item(self, item_id: str, **changes: Any) -> QueueItemModel | None:
+        with self._lock:
+            item = self._items.get(item_id)
+            if not item:
+                return None
+            updated = item.model_copy(update=changes)
+            self._items[item_id] = updated
+        broadcaster.broadcast_threadsafe({"type": "item_update", "item": updated.model_dump()})
+        return updated
+
+    def _add_item(self, item: QueueItemModel) -> None:
+        with self._lock:
+            self._items[item.id] = item
+        broadcaster.broadcast_threadsafe({"type": "item_update", "item": item.model_dump()})
+
+    def _inspect_url(
+        self,
+        platform: PlatformType,
+        url: str,
+        proxy: str,
+        vk_token: str,
+    ) -> dict[str, Any]:
+        if platform in ("youtube", "youtube_music"):
+            return inspect_youtube(url, proxy=proxy)
+        if platform == "soundcloud":
+            return inspect_soundcloud(url, proxy=proxy)
+        if platform == "spotify":
+            return inspect_spotify(url, proxy=proxy)
+        if platform == "apple_music":
+            return inspect_apple_music(url, proxy=proxy)
+        if platform == "vk":
+            return inspect_vk(url, vk_token=vk_token, proxy=proxy)
+        raise ValueError(f"Неподдерживаемая платформа: {platform}")
+
+    def _run_download(
+        self,
+        item_id: str,
+        platform: PlatformType,
+        track_meta: dict[str, Any],
+        playlist_id: int | None,
+        position: int | None,
+    ) -> None:
+        settings = load_settings()
+        music_dir = settings["music_dir"]
+        proxy = settings["proxy"]
+        covers_dir = str(COVERS_DIR)
+
+        def progress_cb(stage: str, pct: float) -> None:
+            status = "converting" if "конверт" in stage.lower() or "облож" in stage.lower() else "downloading"
+            self._update_item(item_id, status=status, stage=stage, progress=round(pct, 1))
+
+        try:
+            self._update_item(item_id, status="downloading", stage="Извлечение аудио...", progress=5.0)
+            url = track_meta.get("url") or ""
+
+            if platform in ("youtube", "youtube_music"):
+                result = download_youtube_track(
+                    url=url,
+                    music_dir=music_dir,
+                    covers_dir=covers_dir,
+                    proxy=proxy,
+                    progress_cb=progress_cb,
+                    override_title=track_meta.get("title"),
+                    override_artist=track_meta.get("artist"),
+                    override_album=track_meta.get("album"),
+                    override_cover_url=track_meta.get("thumbnail"),
+                    crop_cover_square=True,
+                )
+            elif platform == "soundcloud":
+                result = download_soundcloud_track(
+                    url=url,
+                    music_dir=music_dir,
+                    covers_dir=covers_dir,
+                    proxy=proxy,
+                    progress_cb=progress_cb,
+                    override_title=track_meta.get("title"),
+                    override_artist=track_meta.get("artist"),
+                    override_album=track_meta.get("album"),
+                    override_cover_url=track_meta.get("thumbnail"),
+                )
+            elif platform == "spotify":
+                result = download_spotify_track(
+                    url=url,
+                    music_dir=music_dir,
+                    covers_dir=covers_dir,
+                    proxy=proxy,
+                    progress_cb=progress_cb,
+                    override_title=track_meta.get("title"),
+                    override_artist=track_meta.get("artist"),
+                    override_album=track_meta.get("album"),
+                    override_cover_url=track_meta.get("thumbnail"),
+                )
+            elif platform == "apple_music":
+                result = download_apple_music_track(
+                    track_meta=track_meta,
+                    music_dir=music_dir,
+                    covers_dir=covers_dir,
+                    proxy=proxy,
+                    progress_cb=progress_cb,
+                )
+            elif platform == "vk":
+                result = download_vk_track(
+                    track_meta=track_meta,
+                    music_dir=music_dir,
+                    covers_dir=covers_dir,
+                    proxy=proxy,
+                    progress_cb=progress_cb,
+                )
+            else:
+                raise ValueError(f"Неподдерживаемая платформа: {platform}")
+
+            saved = upsert_track(
+                title=result["title"],
+                artist=result["artist"],
+                album=result["album"],
+                duration=result["duration"],
+                file_path=result["file_path"],
+                cover_path=result["cover_path"],
+                source_url=result["source_url"],
+            )
+            track_id = int(saved["id"])
+
+            if playlist_id is not None and position is not None:
+                bind_track_to_playlist(playlist_id, track_id, position)
+
+            self._update_item(
+                item_id,
+                title=saved["title"],
+                artist=saved["artist"],
+                status="done",
+                stage="Готово",
+                progress=100.0,
+                track_id=track_id,
+            )
+            broadcaster.broadcast_threadsafe(
+                {"type": "track_imported", "track_id": track_id, "playlist_id": playlist_id}
+            )
+        except Exception as exc:
+            self._update_item(
+                item_id,
+                status="error",
+                stage="Ошибка загрузки",
+                error=str(exc)[:300],
+            )
+
+    def submit_import(self, raw_url: str) -> ImportResponse:
+        detected = detect_url(raw_url)
+        settings = load_settings()
+        proxy = settings["proxy"]
+        vk_token = settings["vk_token"]
+
+        meta = self._inspect_url(detected.platform, detected.normalized_url, proxy=proxy, vk_token=vk_token)
+
+        if meta.get("kind") == "playlist":
+            playlist_name = (meta.get("title") or "Новый плейлист").strip()
+            playlist_cover = download_and_process_cover(
+                meta.get("thumbnail"),
+                cache_key=f"playlist:{detected.normalized_url}",
+                covers_dir=str(COVERS_DIR),
+                crop_square=detected.platform in ("youtube", "youtube_music"),
+                proxy=proxy,
+            )
+            playlist = create_playlist(playlist_name, cover_path=playlist_cover)
+            playlist_id = int(playlist["id"])
+            broadcaster.broadcast_threadsafe(
+                {"type": "playlist_created", "playlist_id": playlist_id, "name": playlist_name}
+            )
+
+            tracks = meta.get("tracks") or []
+            queued_items: list[QueueItemModel] = []
+            skipped = 0
+
+            for position, track_meta in enumerate(tracks):
+                item_id = uuid.uuid4().hex[:12]
+                t_url = track_meta.get("url") or detected.normalized_url
+                t_title = track_meta.get("title") or "Untitled"
+                t_artist = track_meta.get("artist") or "Unknown Artist"
+
+                existing = find_existing_track(
+                    source_url=t_url,
+                    title=t_title,
+                    artist=t_artist,
+                )
+                if existing:
+                    bind_track_to_playlist(playlist_id, int(existing["id"]), position)
+                    item = QueueItemModel(
+                        id=item_id,
+                        url=t_url,
+                        platform=detected.platform,
+                        title=existing["title"],
+                        artist=existing["artist"],
+                        playlist_id=playlist_id,
+                        playlist_name=playlist_name,
+                        position=position,
+                        status="skipped",
+                        stage="Уже в медиатеке (привязан)",
+                        progress=100.0,
+                        track_id=int(existing["id"]),
+                    )
+                    skipped += 1
+                    self._add_item(item)
+                    queued_items.append(item)
+                    continue
+
+                item = QueueItemModel(
+                    id=item_id,
+                    url=t_url,
+                    platform=detected.platform,
+                    title=t_title,
+                    artist=t_artist,
+                    playlist_id=playlist_id,
+                    playlist_name=playlist_name,
+                    position=position,
+                    status="queued",
+                    stage="В очереди...",
+                    progress=0.0,
+                )
+                self._add_item(item)
+                queued_items.append(item)
+                self._executor.submit(
+                    self._run_download,
+                    item_id,
+                    detected.platform,
+                    track_meta,
+                    playlist_id,
+                    position,
+                )
+
+            return ImportResponse(
+                kind="playlist",
+                platform=detected.platform,
+                playlist_id=playlist_id,
+                playlist_name=playlist_name,
+                total_tracks=len(tracks),
+                skipped_tracks=skipped,
+                queued_items=queued_items,
+            )
+
+        # Single track
+        item_id = uuid.uuid4().hex[:12]
+        t_url = meta.get("url") or detected.normalized_url
+        t_title = meta.get("title") or "Untitled"
+        t_artist = meta.get("artist") or "Unknown Artist"
+
+        existing = find_existing_track(source_url=t_url, title=t_title, artist=t_artist)
+        if existing:
+            item = QueueItemModel(
+                id=item_id,
+                url=t_url,
+                platform=detected.platform,
+                title=existing["title"],
+                artist=existing["artist"],
+                status="skipped",
+                stage="Уже в медиатеке",
+                progress=100.0,
+                track_id=int(existing["id"]),
+            )
+            self._add_item(item)
+            return ImportResponse(
+                kind="track",
+                platform=detected.platform,
+                total_tracks=1,
+                skipped_tracks=1,
+                queued_items=[item],
+            )
+
+        item = QueueItemModel(
+            id=item_id,
+            url=t_url,
+            platform=detected.platform,
+            title=t_title,
+            artist=t_artist,
+            status="queued",
+            stage="В очереди...",
+            progress=0.0,
+        )
+        self._add_item(item)
+        self._executor.submit(
+            self._run_download,
+            item_id,
+            detected.platform,
+            meta,
+            None,
+            None,
+        )
+        return ImportResponse(
+            kind="track",
+            platform=detected.platform,
+            total_tracks=1,
+            skipped_tracks=0,
+            queued_items=[item],
+        )
+
+    def shutdown(self) -> None:
+        self._executor.shutdown(wait=False, cancel_futures=True)
+
+
+queue_manager = DownloadQueueManager(max_workers=3)

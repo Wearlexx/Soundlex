@@ -1,9 +1,14 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
+  ChevronDown,
+  ChevronUp,
   Clock,
   Database,
   Disc3,
+  Download,
+  Eye,
+  EyeOff,
   FolderOpen,
   FolderPlus,
   Globe,
@@ -13,15 +18,21 @@ import {
   Link2,
   ListMusic,
   ListPlus,
+  Loader2,
   Pause,
   Play,
+  Save,
+  Server,
+  Shield,
   Sparkles,
   Trash2,
   Upload,
   X
 } from 'lucide-react'
 import type { Track } from '@shared/types'
+import { ImportQueuePanel } from '@renderer/components/ImportQueuePanel'
 import { useAppStore } from '@renderer/store/useAppStore'
+import { useImportStore } from '@renderer/store/useImportStore'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
 import { formatDuration, formatTotalDuration, toMediaUrl } from '@renderer/utils/format'
 
@@ -241,138 +252,427 @@ function TrackTable({
   )
 }
 
+function detectPlatformBadge(url: string): string | null {
+  const lower = url.toLowerCase()
+  if (!lower.trim()) return null
+  if (lower.includes('music.youtube.com')) return 'YouTube Music'
+  if (lower.includes('youtube.com') || lower.includes('youtu.be')) return 'YouTube'
+  if (lower.includes('soundcloud.com')) return 'SoundCloud'
+  if (lower.includes('open.spotify.com')) return 'Spotify'
+  if (lower.includes('music.apple.com')) return 'Apple Music'
+  if (lower.includes('vk.com') || lower.includes('vk.ru') || lower.startsWith('vk://')) return 'VK Музыка'
+  return null
+}
+
 function ImportUrlView(): React.JSX.Element {
   const addTrackFromUrl = useAppStore((s) => s.addTrackFromUrl)
   const setActiveView = useAppStore((s) => s.setActiveView)
+  const backendOnline = useImportStore((s) => s.backendOnline)
+  const isSubmitting = useImportStore((s) => s.isSubmitting)
+  const importUrl = useImportStore((s) => s.importUrl)
+
   const [url, setUrl] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [showDirect, setShowDirect] = useState(false)
+  const [directUrl, setDirectUrl] = useState('')
   const [title, setTitle] = useState('')
   const [artist, setArtist] = useState('')
   const [album, setAlbum] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const [submitting, setSubmitting] = useState(false)
 
-  const handleSubmit = async (e: React.FormEvent): Promise<void> => {
+  const detectedPlatform = detectPlatformBadge(url)
+
+  const handleUniversalImport = async (targetUrl?: string): Promise<void> => {
+    const value = (targetUrl ?? url).trim()
+    setError(null)
+    if (!value) {
+      setError('Вставьте ссылку на трек, клип, альбом или плейлист')
+      return
+    }
+    try {
+      await importUrl(value)
+      if (!targetUrl) setUrl('')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось импортировать ссылку')
+    }
+  }
+
+  const handleDirectStreamSubmit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
     setError(null)
-    if (!url.trim()) {
+    if (!directUrl.trim()) {
       setError('Введите прямую ссылку http:// или https:// на аудиофайл или поток')
       return
     }
-    setSubmitting(true)
     try {
-      await addTrackFromUrl({ url, title, artist, album })
-      setUrl('')
+      await addTrackFromUrl({ url: directUrl, title, artist, album })
+      setDirectUrl('')
       setTitle('')
       setArtist('')
       setAlbum('')
       setActiveView('tracks')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось добавить ссылку')
-    } finally {
-      setSubmitting(false)
     }
   }
 
   return (
-    <div className="mx-auto max-w-2xl">
-      <div className="mb-6">
-        <div className="mb-1.5 inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-medium tracking-wide text-zinc-400 uppercase">
-          <Link2 className="h-3 w-3" />
-          Онлайн-источник
+    <div className="mx-auto max-w-3xl">
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <div className="mb-1.5 inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-medium tracking-wide text-zinc-400 uppercase">
+            <Link2 className="h-3 w-3" />
+            Универсальный импорт (MP3 320 kbps)
+          </div>
+          <h1 className="text-2xl font-bold tracking-tight text-white">Импорт по ссылке</h1>
+          <p className="mt-1 text-xs text-zinc-400">
+            Автоматическое распознавание YouTube, YouTube Music, Shorts, SoundCloud, Spotify, Apple Music и VK Музыки.
+          </p>
         </div>
-        <h1 className="text-2xl font-bold tracking-tight text-white">Импорт по ссылке</h1>
-        <p className="mt-1 text-xs text-zinc-400">
-          Добавьте прямую ссылку на аудиофайл или радиопоток (MP3, AAC, OGG, M4A) в локальную базу SQLite.
-        </p>
+
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium ${
+            backendOnline
+              ? 'bg-[#1DB954]/15 text-[#4ae07f]'
+              : 'bg-amber-500/15 text-amber-300'
+          }`}
+        >
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              backendOnline ? 'bg-[#1DB954]' : 'bg-amber-400'
+            }`}
+          />
+          {backendOnline ? 'FastAPI Онлайн' : 'Ожидание бэкенда...'}
+        </span>
       </div>
 
-      <form onSubmit={(e) => void handleSubmit(e)} className="glass-card space-y-4 rounded-2xl p-6">
-        <div>
-          <label className="mb-1.5 block text-xs font-medium text-zinc-300">
-            URL аудиофайла или потока *
-          </label>
-          <input
-            type="url"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            placeholder="https://example.com/audio/track.mp3"
-            className="w-full rounded-xl border border-white/10 bg-black/30 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 outline-none transition-colors focus:border-white/30"
-          />
-        </div>
-
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label className="mb-1.5 block text-xs font-medium text-zinc-300">Название</label>
+      {/* Main universal URL import form */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          void handleUniversalImport()
+        }}
+        className="glass-card rounded-2xl p-5"
+      >
+        <div className="flex flex-wrap gap-2">
+          <div className="relative min-w-[240px] flex-1">
             <input
               type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Автоматически из URL"
-              className="w-full rounded-xl border border-white/10 bg-black/30 px-3.5 py-2 text-sm text-white placeholder-zinc-500 outline-none focus:border-white/30"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder="Вставьте ссылку YouTube, SoundCloud, Spotify, Apple Music или VK..."
+              className="w-full rounded-xl border border-white/10 bg-black/35 px-4 py-3 pr-28 text-sm text-white placeholder-zinc-500 outline-none transition-colors focus:border-white/30"
             />
+            {detectedPlatform && (
+              <span className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-full border border-white/15 bg-white/10 px-2.5 py-0.5 text-[10px] font-semibold text-zinc-100">
+                {detectedPlatform}
+              </span>
+            )}
           </div>
-          <div>
-            <label className="mb-1.5 block text-xs font-medium text-zinc-300">Исполнитель</label>
-            <input
-              type="text"
-              value={artist}
-              onChange={(e) => setArtist(e.target.value)}
-              placeholder="Неизвестный исполнитель"
-              className="w-full rounded-xl border border-white/10 bg-black/30 px-3.5 py-2 text-sm text-white placeholder-zinc-500 outline-none focus:border-white/30"
-            />
-          </div>
-        </div>
-
-        <div>
-          <label className="mb-1.5 block text-xs font-medium text-zinc-300">Альбом</label>
-          <input
-            type="text"
-            value={album}
-            onChange={(e) => setAlbum(e.target.value)}
-            placeholder="Онлайн-поток"
-            className="w-full rounded-xl border border-white/10 bg-black/30 px-3.5 py-2 text-sm text-white placeholder-zinc-500 outline-none focus:border-white/30"
-          />
-        </div>
-
-        {error && (
-          <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs text-red-300">
-            {error}
-          </div>
-        )}
-
-        <div className="flex justify-end pt-1">
           <button
             type="submit"
-            disabled={submitting}
-            className="ambient-transition flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold text-black shadow-lg transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-60"
+            disabled={isSubmitting || !backendOnline}
+            className="ambient-transition flex items-center gap-2 rounded-xl px-5 py-3 text-xs font-semibold text-black shadow-lg transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
             style={{
               backgroundColor: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
             }}
           >
-            <Link2 className="h-3.5 w-3.5" />
-            <span>{submitting ? 'Сохранение...' : 'Добавить в медиатеку'}</span>
+            {isSubmitting ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Download className="h-4 w-4" />
+            )}
+            <span>{isSubmitting ? 'Анализ...' : 'Скачать'}</span>
           </button>
         </div>
+
+        {/* Supported platforms pills + quick VK My Music button */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-1.5">
+            {['YouTube', 'YT Music', 'SoundCloud', 'Spotify', 'Apple Music', 'VK'].map((p) => (
+              <span
+                key={p}
+                className="rounded-full border border-white/[0.07] bg-white/[0.03] px-2.5 py-0.5 text-[10px] text-zinc-400"
+              >
+                {p}
+              </span>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            disabled={isSubmitting || !backendOnline}
+            onClick={() => void handleUniversalImport('vk://my-music')}
+            className="rounded-full border border-sky-500/30 bg-sky-500/15 px-3 py-1 text-[11px] font-medium text-sky-300 transition-colors hover:bg-sky-500/25 disabled:opacity-50"
+          >
+            Импортировать «Мою музыку» VK
+          </button>
+        </div>
+
+        {error && (
+          <div className="mt-3 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs text-red-300">
+            {error}
+          </div>
+        )}
       </form>
+
+      {/* Live WebSocket Download Queue */}
+      <ImportQueuePanel />
+
+      {/* Collapsible direct stream URL fallback */}
+      <div className="mt-5">
+        <button
+          type="button"
+          onClick={() => setShowDirect((v) => !v)}
+          className="flex items-center gap-1.5 text-xs font-medium text-zinc-400 transition-colors hover:text-zinc-200"
+        >
+          {showDirect ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+          <span>Добавить прямой аудиопоток без скачивания</span>
+        </button>
+
+        <AnimatePresence>
+          {showDirect && (
+            <motion.form
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              onSubmit={(e) => void handleDirectStreamSubmit(e)}
+              className="glass-card mt-3 space-y-3 overflow-hidden rounded-2xl p-5"
+            >
+              <input
+                type="url"
+                value={directUrl}
+                onChange={(e) => setDirectUrl(e.target.value)}
+                placeholder="https://example.com/stream.mp3"
+                className="w-full rounded-xl border border-white/10 bg-black/30 px-3.5 py-2 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/30"
+              />
+              <div className="grid gap-3 sm:grid-cols-3">
+                <input
+                  type="text"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="Название"
+                  className="rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-xs text-white placeholder-zinc-500 outline-none"
+                />
+                <input
+                  type="text"
+                  value={artist}
+                  onChange={(e) => setArtist(e.target.value)}
+                  placeholder="Исполнитель"
+                  className="rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-xs text-white placeholder-zinc-500 outline-none"
+                />
+                <input
+                  type="text"
+                  value={album}
+                  onChange={(e) => setAlbum(e.target.value)}
+                  placeholder="Альбом"
+                  className="rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-xs text-white placeholder-zinc-500 outline-none"
+                />
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  className="rounded-full border border-white/15 bg-white/10 px-4 py-1.5 text-xs font-medium text-white hover:bg-white/15"
+                >
+                  Сохранить поток
+                </button>
+              </div>
+            </motion.form>
+          )}
+        </AnimatePresence>
+      </div>
     </div>
   )
 }
 
 function SettingsView(): React.JSX.Element {
   const appInfo = useAppStore((s) => s.appInfo)
+  const showToast = useAppStore((s) => s.showToast)
   const ambientGlowEnabled = usePlayerStore((s) => s.ambientGlowEnabled)
   const setAmbientGlowEnabled = usePlayerStore((s) => s.setAmbientGlowEnabled)
+
+  const backendOnline = useImportStore((s) => s.backendOnline)
+  const ffmpegAvailable = useImportStore((s) => s.ffmpegAvailable)
+  const settings = useImportStore((s) => s.settings)
+  const saveSettings = useImportStore((s) => s.saveSettings)
+  const isSavingSettings = useImportStore((s) => s.isSavingSettings)
+
+  const [musicDir, setMusicDir] = useState(settings.music_dir)
+  const [proxy, setProxy] = useState(settings.proxy)
+  const [vkToken, setVkToken] = useState(settings.vk_token)
+  const [showVkToken, setShowVkToken] = useState(false)
+  const [showVkHelp, setShowVkHelp] = useState(false)
+
+  useEffect(() => {
+    setMusicDir(settings.music_dir)
+    setProxy(settings.proxy)
+    setVkToken(settings.vk_token)
+  }, [settings.music_dir, settings.proxy, settings.vk_token])
+
   const mediaSessionSupported =
     typeof navigator !== 'undefined' && 'mediaSession' in navigator
 
+  const handleBrowseMusicDir = async (): Promise<void> => {
+    const selected = await window.api.dialog.selectDirectory()
+    if (selected) {
+      setMusicDir(selected)
+    }
+  }
+
+  const handleSaveBackendSettings = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault()
+    try {
+      await saveSettings({
+        music_dir: musicDir.trim() || settings.music_dir,
+        proxy: proxy.trim(),
+        vk_token: vkToken.trim()
+      })
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Ошибка сохранения настроек', 'error')
+    }
+  }
+
   return (
-    <div className="mx-auto max-w-2xl space-y-4">
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold tracking-tight text-white">Настройки</h1>
-        <p className="mt-1 text-xs text-zinc-400">
-          Внешний вид, системная интеграция и информация о хранилище SoundWave.
-        </p>
+    <div className="mx-auto max-w-2xl space-y-4 pb-6">
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-white">Настройки</h1>
+          <p className="mt-1 text-xs text-zinc-400">
+            Папка сохранения музыки, прокси для yt-dlp / spotdl, VK Токен и внешний вид.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-medium ${
+              backendOnline ? 'bg-[#1DB954]/15 text-[#4ae07f]' : 'bg-white/10 text-zinc-400'
+            }`}
+          >
+            <Server className="h-3 w-3" />
+            {backendOnline ? 'FastAPI OK' : 'Offline'}
+          </span>
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-medium ${
+              ffmpegAvailable ? 'bg-[#1DB954]/15 text-[#4ae07f]' : 'bg-amber-500/15 text-amber-300'
+            }`}
+          >
+            FFmpeg {ffmpegAvailable ? 'OK' : '—'}
+          </span>
+        </div>
       </div>
+
+      {/* Python Backend Download Settings */}
+      <form
+        onSubmit={(e) => void handleSaveBackendSettings(e)}
+        className="glass-card space-y-4 rounded-2xl p-5"
+      >
+        <div>
+          <label className="mb-1.5 block text-xs font-semibold text-zinc-200">
+            Папка сохранения музыки
+          </label>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={musicDir}
+              onChange={(e) => setMusicDir(e.target.value)}
+              placeholder={settings.music_dir || 'Music/LocalWave'}
+              className="flex-1 rounded-xl border border-white/10 bg-black/35 px-3.5 py-2 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/30"
+            />
+            <button
+              type="button"
+              onClick={() => void handleBrowseMusicDir()}
+              className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.06] px-3.5 py-2 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/[0.12] hover:text-white"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              <span>Обзор...</span>
+            </button>
+          </div>
+          <p className="mt-1 text-[11px] text-zinc-500">
+            Все скачанные MP3 (320 kbps) сохраняются в эту папку. По умолчанию: <code>Music/LocalWave</code>.
+          </p>
+        </div>
+
+        <div>
+          <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+            <Shield className="h-3.5 w-3.5 text-zinc-400" />
+            HTTP / SOCKS5 Прокси
+          </label>
+          <input
+            type="text"
+            value={proxy}
+            onChange={(e) => setProxy(e.target.value)}
+            placeholder="http://127.0.0.1:7890 или socks5://127.0.0.1:1080"
+            className="w-full rounded-xl border border-white/10 bg-black/35 px-3.5 py-2 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/30"
+          />
+          <p className="mt-1 text-[11px] text-zinc-500">
+            Автоматически пробрасывается в <code>yt-dlp</code>, <code>spotdl</code>, парсер Apple Music и загрузчик обложек.
+          </p>
+        </div>
+
+        <div>
+          <div className="mb-1.5 flex items-center justify-between">
+            <label className="text-xs font-semibold text-zinc-200">VK Токен</label>
+            <button
+              type="button"
+              onClick={() => setShowVkHelp((v) => !v)}
+              className="text-[11px] font-medium text-sky-400 hover:underline"
+            >
+              {showVkHelp ? 'Скрыть инструкцию' : 'Как получить токен?'}
+            </button>
+          </div>
+          <div className="relative">
+            <input
+              type={showVkToken ? 'text' : 'password'}
+              value={vkToken}
+              onChange={(e) => setVkToken(e.target.value)}
+              placeholder="vk1.a.xxxx..."
+              className="w-full rounded-xl border border-white/10 bg-black/35 py-2 pr-10 pl-3.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/30"
+            />
+            <button
+              type="button"
+              onClick={() => setShowVkToken((v) => !v)}
+              aria-label={showVkToken ? 'Скрыть токен' : 'Показать токен'}
+              className="absolute top-1/2 right-2.5 -translate-y-1/2 text-zinc-400 hover:text-white"
+            >
+              {showVkToken ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+            </button>
+          </div>
+
+          <AnimatePresence>
+            {showVkHelp && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                className="mt-2 overflow-hidden rounded-xl border border-sky-500/20 bg-sky-500/10 p-3 text-[11px] leading-relaxed text-sky-100/90"
+              >
+                <p className="font-semibold text-sky-200">Как получить VK токен для аудио:</p>
+                <ol className="mt-1 list-decimal space-y-1 pl-4">
+                  <li>Авторизуйтесь в VK в браузере и получите токен приложения с доступом к разделу <code>audio</code> (например, через утилиту <code>vkpymusic</code> / Kate Mobile OAuth).</li>
+                  <li>Скопируйте значение параметра <code>access_token=...</code> из адресной строки редиректа (начинается с <code>vk1.a.</code>).</li>
+                  <li>Вставьте токен в поле выше и нажмите «Сохранить настройки» — токен хранится только локально в папке <code>userData/settings.json</code>.</li>
+                </ol>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        <div className="flex justify-end pt-1">
+          <button
+            type="submit"
+            disabled={isSavingSettings || !backendOnline}
+            className="ambient-transition flex items-center gap-2 rounded-full px-5 py-2 text-xs font-semibold text-black shadow-lg transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
+            style={{
+              backgroundColor: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
+            }}
+          >
+            {isSavingSettings ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Save className="h-3.5 w-3.5" />
+            )}
+            <span>Сохранить настройки</span>
+          </button>
+        </div>
+      </form>
 
       {/* Ambient Glow Toggle */}
       <div className="glass-card flex items-center justify-between rounded-2xl p-5">

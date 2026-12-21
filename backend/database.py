@@ -1,0 +1,216 @@
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+from config import DB_PATH
+
+
+def _connect(db_path: Path | None = None) -> sqlite3.Connection:
+    target = db_path or DB_PATH
+    target.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(target), timeout=10.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 10000")
+    return conn
+
+
+def init_db(db_path: Path | None = None) -> None:
+    with _connect(db_path) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS tracks (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              title TEXT NOT NULL,
+              artist TEXT NOT NULL DEFAULT 'Unknown Artist',
+              album TEXT NOT NULL DEFAULT 'Unknown Album',
+              duration REAL NOT NULL DEFAULT 0,
+              file_path TEXT UNIQUE,
+              cover_path TEXT,
+              source_url TEXT,
+              created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE TABLE IF NOT EXISTS playlists (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              name TEXT NOT NULL,
+              cover_path TEXT,
+              created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE TABLE IF NOT EXISTS playlist_tracks (
+              playlist_id INTEGER NOT NULL,
+              track_id INTEGER NOT NULL,
+              position INTEGER NOT NULL DEFAULT 0,
+              PRIMARY KEY (playlist_id, track_id),
+              FOREIGN KEY (playlist_id) REFERENCES playlists(id) ON DELETE CASCADE,
+              FOREIGN KEY (track_id) REFERENCES tracks(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_playlist_tracks_playlist_position
+              ON playlist_tracks (playlist_id, position);
+            """
+        )
+
+
+def _row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
+    return dict(row) if row is not None else None
+
+
+def get_track(track_id: int, db_path: Path | None = None) -> dict[str, Any] | None:
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT id, title, artist, album, duration, file_path, cover_path, source_url, created_at
+            FROM tracks WHERE id = ?
+            """,
+            (track_id,),
+        ).fetchone()
+        return _row_to_dict(row)
+
+
+def find_existing_track(
+    source_url: str | None = None,
+    title: str | None = None,
+    artist: str | None = None,
+    file_path: str | None = None,
+    db_path: Path | None = None,
+) -> dict[str, Any] | None:
+    with _connect(db_path) as conn:
+        if file_path:
+            row = conn.execute(
+                "SELECT * FROM tracks WHERE file_path = ? LIMIT 1",
+                (file_path,),
+            ).fetchone()
+            if row:
+                return dict(row)
+
+        if source_url and source_url.strip():
+            row = conn.execute(
+                "SELECT * FROM tracks WHERE source_url = ? LIMIT 1",
+                (source_url.strip(),),
+            ).fetchone()
+            if row:
+                return dict(row)
+
+        if title and artist:
+            t = title.strip()
+            a = artist.strip()
+            if t and a and a.lower() != "unknown artist":
+                row = conn.execute(
+                    """
+                    SELECT * FROM tracks
+                    WHERE lower(trim(title)) = lower(?) AND lower(trim(artist)) = lower(?)
+                    LIMIT 1
+                    """,
+                    (t, a),
+                ).fetchone()
+                if row:
+                    return dict(row)
+
+    return None
+
+
+def upsert_track(
+    *,
+    title: str,
+    artist: str = "Unknown Artist",
+    album: str = "Unknown Album",
+    duration: float = 0.0,
+    file_path: str | None = None,
+    cover_path: str | None = None,
+    source_url: str | None = None,
+    db_path: Path | None = None,
+) -> dict[str, Any]:
+    clean_title = (title or "Untitled").strip() or "Untitled"
+    clean_artist = (artist or "Unknown Artist").strip() or "Unknown Artist"
+    clean_album = (album or "Unknown Album").strip() or "Unknown Album"
+    clean_duration = max(0.0, float(duration or 0.0))
+
+    with _connect(db_path) as conn:
+        if file_path:
+            conn.execute(
+                """
+                INSERT INTO tracks (title, artist, album, duration, file_path, cover_path, source_url)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(file_path) DO UPDATE SET
+                  title = excluded.title,
+                  artist = excluded.artist,
+                  album = excluded.album,
+                  duration = excluded.duration,
+                  cover_path = COALESCE(excluded.cover_path, tracks.cover_path),
+                  source_url = COALESCE(excluded.source_url, tracks.source_url)
+                """,
+                (clean_title, clean_artist, clean_album, clean_duration, file_path, cover_path, source_url),
+            )
+            row = conn.execute(
+                "SELECT * FROM tracks WHERE file_path = ?",
+                (file_path,),
+            ).fetchone()
+            return dict(row)
+
+        cur = conn.execute(
+            """
+            INSERT INTO tracks (title, artist, album, duration, file_path, cover_path, source_url)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (clean_title, clean_artist, clean_album, clean_duration, None, cover_path, source_url),
+        )
+        row = conn.execute(
+            "SELECT * FROM tracks WHERE id = ?",
+            (cur.lastrowid,),
+        ).fetchone()
+        return dict(row)
+
+
+def create_playlist(
+    name: str,
+    cover_path: str | None = None,
+    db_path: Path | None = None,
+) -> dict[str, Any]:
+    clean_name = (name or "Новый плейлист").strip() or "Новый плейлист"
+    with _connect(db_path) as conn:
+        cur = conn.execute(
+            "INSERT INTO playlists (name, cover_path) VALUES (?, ?)",
+            (clean_name, cover_path),
+        )
+        row = conn.execute(
+            "SELECT id, name, cover_path, created_at FROM playlists WHERE id = ?",
+            (cur.lastrowid,),
+        ).fetchone()
+        return dict(row)
+
+
+def bind_track_to_playlist(
+    playlist_id: int,
+    track_id: int,
+    position: int,
+    db_path: Path | None = None,
+) -> None:
+    with _connect(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO playlist_tracks (playlist_id, track_id, position)
+            VALUES (?, ?, ?)
+            ON CONFLICT(playlist_id, track_id) DO UPDATE SET position = excluded.position
+            """,
+            (playlist_id, track_id, int(position)),
+        )
+
+
+def get_playlist_tracks(playlist_id: int, db_path: Path | None = None) -> list[dict[str, Any]]:
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT t.*, pt.position
+            FROM playlist_tracks pt
+            INNER JOIN tracks t ON t.id = pt.track_id
+            WHERE pt.playlist_id = ?
+            ORDER BY pt.position ASC, t.id ASC
+            """,
+            (playlist_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
