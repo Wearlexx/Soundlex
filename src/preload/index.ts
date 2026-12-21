@@ -52,6 +52,15 @@ const api: ElectronAPI = {
       return () => {
         ipcRenderer.removeListener('widget:collapse', listener)
       }
+    },
+    onTaskbarVisibilityChange: (cb) => {
+      const listener = (_event: Electron.IpcRendererEvent, visible: boolean) => {
+        cb(visible)
+      }
+      ipcRenderer.on('widget:taskbar-visibility', listener)
+      return () => {
+        ipcRenderer.removeListener('widget:taskbar-visibility', listener)
+      }
     }
   },
   screensaver: {

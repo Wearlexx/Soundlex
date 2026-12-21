@@ -61,6 +61,7 @@ function BlueEqualizer({ isPlaying }: { isPlaying: boolean }): React.JSX.Element
 export function FloatingWidget(): React.JSX.Element {
   const [state, setState] = useState<PlayerSyncState>(INITIAL_STATE)
   const [expanded, setExpanded] = useState(false)
+  const [taskbarVisible, setTaskbarVisible] = useState(true)
 
   const dragMetaRef = useRef<{
     pointerId: number
@@ -96,6 +97,14 @@ export function FloatingWidget(): React.JSX.Element {
       window.api.widget.setIgnoreMouseEvents(true)
     })
 
+    const unsubTaskbarVis = window.api.widget.onTaskbarVisibilityChange((visible) => {
+      setTaskbarVisible(visible)
+      if (!visible) {
+        setExpanded(false)
+        window.api.widget.setIgnoreMouseEvents(true)
+      }
+    })
+
     const onWindowBlur = (): void => {
       if (expandedRef.current && !dragMetaRef.current?.dragging) {
         setExpanded(false)
@@ -111,6 +120,7 @@ export function FloatingWidget(): React.JSX.Element {
       active = false
       unsubscribe()
       unsubCollapse()
+      unsubTaskbarVis()
       window.removeEventListener('blur', onWindowBlur)
     }
   }, [])
@@ -388,16 +398,21 @@ export function FloatingWidget(): React.JSX.Element {
         )}
       </AnimatePresence>
 
-      {/* Always-visible taskbar-docked pill capsule (Image 2 & bottom of Image 3) */}
-      <div
+      {/* Always-visible taskbar-docked pill capsule anchored left of WIN button */}
+      <motion.div
         data-widget-part="pill"
+        initial={false}
+        animate={taskbarVisible ? { opacity: 1, y: 0 } : { opacity: 0, y: 18 }}
+        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
         onMouseEnter={handleMouseEnterSurface}
         onMouseLeave={handleMouseLeaveSurface}
         onPointerDown={(e) => handlePointerDown(e, true)}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        className="pointer-events-auto flex h-[40px] w-[248px] shrink-0 cursor-pointer items-center gap-2.5 rounded-full border border-white/[0.22] bg-[rgba(12,15,24,0.9)] py-1.5 pr-3.5 pl-1.5 text-zinc-100 shadow-[0_8px_24px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-2xl transition-colors hover:border-white/[0.3] hover:bg-[rgba(18,22,34,0.95)]"
+        className={`flex h-[40px] w-[248px] shrink-0 cursor-pointer items-center gap-2.5 rounded-full border border-white/[0.22] bg-[rgba(12,15,24,0.9)] py-1.5 pr-3.5 pl-1.5 text-zinc-100 shadow-[0_8px_24px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-2xl transition-colors hover:border-white/[0.3] hover:bg-[rgba(18,22,34,0.95)] ${
+          taskbarVisible ? 'pointer-events-auto' : 'pointer-events-none'
+        }`}
       >
         <div className="h-7 w-7 shrink-0 overflow-hidden rounded-lg border border-white/10 bg-zinc-900">
           {coverUrl ? (
@@ -424,7 +439,7 @@ export function FloatingWidget(): React.JSX.Element {
         </div>
 
         <BlueEqualizer isPlaying={state.isPlaying} />
-      </div>
+      </motion.div>
     </div>
   )
 }

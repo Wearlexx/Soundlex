@@ -100,6 +100,7 @@ export interface ElectronAPI {
     onEnabledChange: (cb: (enabled: boolean) => void) => () => void
     setExpanded: (expanded: boolean) => void
     onCollapse: (cb: () => void) => () => void
+    onTaskbarVisibilityChange: (cb: (visible: boolean) => void) => () => void
   }
   screensaver: {
     open: () => Promise<void>

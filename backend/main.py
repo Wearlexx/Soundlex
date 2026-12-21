@@ -8,6 +8,7 @@ from typing import AsyncGenerator
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 
 from config import DB_PATH, DEFAULT_PORT, ensure_dirs, load_settings, save_settings
 from database import init_db
@@ -24,7 +25,7 @@ from models import (
 from queue_manager import queue_manager
 from services.deps_checker import check_dependencies, install_dependencies
 from services.ffmpeg_utils import find_ffmpeg
-from services.taskbar_monitor import get_taskbar_state
+from services.taskbar_monitor import get_taskbar_state, sync_widget_zorder
 from services.text_utils import format_user_error
 from ws_manager import broadcaster
 
@@ -176,38 +177,74 @@ async def sse_events() -> StreamingResponse:
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 
 
+class ZOrderRequest(BaseModel):
+    widget_hwnd: int
+    expanded: bool = False
+
+
 @app.get("/api/system/taskbar")
 async def taskbar_state(exclude_pid: int | None = None) -> dict:
     excluded = {exclude_pid} if exclude_pid and exclude_pid > 0 else set()
     return await asyncio.to_thread(get_taskbar_state, excluded)
 
 
+@app.post("/api/system/taskbar/zorder")
+async def taskbar_zorder(payload: ZOrderRequest) -> dict[str, bool]:
+    await asyncio.to_thread(sync_widget_zorder, payload.widget_hwnd, payload.expanded)
+    return {"ok": True}
+
+
 @app.get("/api/system/taskbar/stream")
-async def taskbar_stream(exclude_pid: int | None = None) -> StreamingResponse:
+async def taskbar_stream(
+    exclude_pid: int | None = None,
+    widget_hwnd: int | None = None,
+) -> StreamingResponse:
     excluded = {exclude_pid} if exclude_pid and exclude_pid > 0 else set()
 
     async def event_stream() -> AsyncGenerator[str, None]:
         last_sig: tuple | None = None
+        last_visible: bool | None = None
+        stable_start_left: int | None = None
         idle_ticks = 0
+        zorder_ticks = 0
         while True:
-            state = await asyncio.to_thread(get_taskbar_state, excluded)
+            state = await asyncio.to_thread(get_taskbar_state, excluded, last_visible)
+            last_visible = bool(state.get("visible", True))
+
+            raw_start = state.get("start_left_dip")
+            if raw_start is None:
+                stable_start_left = None
+            elif stable_start_left is None or abs(raw_start - stable_start_left) >= 2:
+                stable_start_left = int(raw_start)
+
             sig = (
                 state.get("found"),
                 state.get("visible"),
-                state.get("top_dip"),
+                stable_start_left,
+                state.get("mon_bottom_dip"),
                 state.get("height_dip"),
                 state.get("fullscreen"),
             )
             if sig != last_sig:
                 last_sig = sig
                 idle_ticks = 0
-                yield f"data: {json.dumps(state, ensure_ascii=False)}\n\n"
+                emit_state = {**state, "start_left_dip": stable_start_left}
+                yield f"data: {json.dumps(emit_state, ensure_ascii=False)}\n\n"
             else:
                 idle_ticks += 1
                 # Keepalive every ~15s (250 * 0.06s)
                 if idle_ticks >= 250:
                     idle_ticks = 0
                     yield ": keepalive\n\n"
+
+            if widget_hwnd and state.get("found") and state.get("visible"):
+                zorder_ticks += 1
+                if zorder_ticks >= 5:
+                    zorder_ticks = 0
+                    await asyncio.to_thread(sync_widget_zorder, widget_hwnd, None)
+            else:
+                zorder_ticks = 0
+
             await asyncio.sleep(0.06)
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
