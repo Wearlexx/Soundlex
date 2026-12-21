@@ -72,7 +72,15 @@ function registerMediaProtocol(): void {
   })
 }
 
+function resolveWindowIcon(): string | undefined {
+  const candidates = app.isPackaged
+    ? [path.join(process.resourcesPath, 'icon.png')]
+    : [path.resolve(app.getAppPath(), 'build', 'icon.png')]
+  return candidates.find((p) => fs.existsSync(p))
+}
+
 function createMainWindow(): BrowserWindow {
+  const iconPath = resolveWindowIcon()
   const win = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -83,6 +91,7 @@ function createMainWindow(): BrowserWindow {
     backgroundColor: '#00000000',
     hasShadow: true,
     show: false,
+    ...(iconPath ? { icon: iconPath } : {}),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       contextIsolation: true,
