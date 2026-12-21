@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Disc3,
   Maximize2,
@@ -32,8 +33,43 @@ export function PlayerBar(): React.JSX.Element {
   const toggleShuffle = usePlayerStore((s) => s.toggleShuffle)
   const cycleRepeat = usePlayerStore((s) => s.cycleRepeat)
 
+  const [scrubTime, setScrubTime] = useState<number | null>(null)
+  const isScrubbingRef = useRef(false)
+  const scrubValueRef = useRef<number | null>(null)
+
+  const commitScrub = useCallback(
+    (fallbackValue?: number) => {
+      if (!isScrubbingRef.current && scrubValueRef.current === null) return
+      const target = scrubValueRef.current ?? fallbackValue
+      isScrubbingRef.current = false
+      scrubValueRef.current = null
+      setScrubTime(null)
+      if (target !== undefined && Number.isFinite(target)) {
+        seek(target)
+      }
+    },
+    [seek]
+  )
+
+  useEffect(() => {
+    isScrubbingRef.current = false
+    scrubValueRef.current = null
+    setScrubTime(null)
+  }, [currentTrack?.id])
+
+  useEffect(() => {
+    const onPointerFinish = (): void => commitScrub()
+    window.addEventListener('pointerup', onPointerFinish)
+    window.addEventListener('pointercancel', onPointerFinish)
+    return () => {
+      window.removeEventListener('pointerup', onPointerFinish)
+      window.removeEventListener('pointercancel', onPointerFinish)
+    }
+  }, [commitScrub])
+
   const coverUrl = toMediaUrl(currentTrack?.cover_path)
-  const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0
+  const displayTime = scrubTime ?? currentTime
+  const progressPct = duration > 0 ? Math.min(100, (displayTime / duration) * 100) : 0
   const volumePct = (isMuted ? 0 : volume) * 100
 
   return (
@@ -162,12 +198,12 @@ export function PlayerBar(): React.JSX.Element {
 
         <div className="flex w-full items-center gap-2.5">
           <span className="w-9 text-right font-mono text-[10px] text-zinc-500">
-            {formatDuration(currentTime)}
+            {formatDuration(displayTime)}
           </span>
           <div className="relative flex h-4 flex-1 items-center">
             <div className="h-1 w-full overflow-hidden rounded-full bg-white/15">
               <div
-                className="ambient-transition h-full rounded-full"
+                className="h-full rounded-full"
                 style={{
                   width: `${progressPct}%`,
                   background:
@@ -180,8 +216,25 @@ export function PlayerBar(): React.JSX.Element {
               min={0}
               max={duration || 1}
               step={0.1}
-              value={Math.min(currentTime, duration || 1)}
-              onChange={(e) => seek(Number(e.target.value))}
+              value={Math.min(displayTime, duration || 1)}
+              onPointerDown={() => {
+                isScrubbingRef.current = true
+              }}
+              onChange={(e) => {
+                const val = Number(e.target.value)
+                if (isScrubbingRef.current) {
+                  scrubValueRef.current = val
+                  setScrubTime(val)
+                } else {
+                  seek(val)
+                }
+              }}
+              onPointerUp={(e) => {
+                commitScrub(Number(e.currentTarget.value))
+              }}
+              onPointerCancel={(e) => {
+                commitScrub(Number(e.currentTarget.value))
+              }}
               disabled={!currentTrack}
               aria-label="Позиция воспроизведения"
               className="sw-range absolute inset-0 h-full w-full"

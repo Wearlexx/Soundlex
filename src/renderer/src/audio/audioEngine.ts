@@ -31,6 +31,7 @@ class AudioEngine {
   private analyser: AnalyserNode | null = null
   private callbacks: AudioEngineCallbacks = {}
   private currentSrc: string | null = null
+  private pendingSeek: number | null = null
   private volume = 0.75
   private muted = false
 
@@ -40,16 +41,24 @@ class AudioEngine {
     if (typeof Audio === 'undefined') return null
 
     const audio = new Audio()
-    audio.preload = 'metadata'
+    audio.preload = 'auto'
     audio.crossOrigin = 'anonymous'
     audio.volume = this.muted ? 0 : this.volume
 
     audio.addEventListener('timeupdate', () => {
       this.callbacks.onTimeUpdate?.(audio.currentTime || 0)
     })
+    audio.addEventListener('seeked', () => {
+      this.callbacks.onTimeUpdate?.(audio.currentTime || 0)
+    })
     audio.addEventListener('loadedmetadata', () => {
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
         this.callbacks.onDurationChange?.(audio.duration)
+      }
+      if (this.pendingSeek !== null) {
+        const target = this.pendingSeek
+        this.pendingSeek = null
+        this.seek(target)
       }
     })
     audio.addEventListener('durationchange', () => {
@@ -134,11 +143,13 @@ class AudioEngine {
       audio.removeAttribute('src')
       audio.load()
       this.currentSrc = null
+      this.pendingSeek = null
       return
     }
 
     if (this.currentSrc !== src) {
       this.currentSrc = src
+      this.pendingSeek = null
       audio.src = src
       audio.currentTime = 0
       audio.load()
@@ -176,11 +187,20 @@ class AudioEngine {
   public seek(seconds: number): void {
     const audio = this.audio
     if (!audio || !Number.isFinite(seconds)) return
-    const clamped = Math.max(0, Number.isFinite(audio.duration) ? Math.min(audio.duration, seconds) : seconds)
+    const nonNegative = Math.max(0, seconds)
+    if (audio.readyState < 1) {
+      this.pendingSeek = nonNegative
+      return
+    }
+    const clamped =
+      Number.isFinite(audio.duration) && audio.duration > 0
+        ? Math.min(audio.duration, nonNegative)
+        : nonNegative
     try {
       audio.currentTime = clamped
+      this.pendingSeek = null
     } catch {
-      // Ignore if media metadata not loaded yet
+      this.pendingSeek = clamped
     }
   }
 

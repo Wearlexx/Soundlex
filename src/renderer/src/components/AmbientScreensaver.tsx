@@ -48,7 +48,36 @@ export function AmbientScreensaver(): React.JSX.Element {
   const [now, setNow] = useState<Date>(() => new Date())
   const [visible, setVisible] = useState(true)
   const [seekDraft, setSeekDraft] = useState<number | null>(null)
+  const isScrubbingRef = useRef(false)
+  const seekDraftRef = useRef<number | null>(null)
   const queueScrollRef = useRef<HTMLDivElement | null>(null)
+
+  const commitSeek = useCallback((fallbackValue?: number): void => {
+    if (!isScrubbingRef.current && seekDraftRef.current === null) return
+    const target = seekDraftRef.current ?? fallbackValue
+    isScrubbingRef.current = false
+    seekDraftRef.current = null
+    setSeekDraft(null)
+    if (target !== undefined && Number.isFinite(target)) {
+      window.api.playerSync.sendCommand({ type: 'seek', time: target })
+    }
+  }, [])
+
+  useEffect(() => {
+    isScrubbingRef.current = false
+    seekDraftRef.current = null
+    setSeekDraft(null)
+  }, [state.track?.id])
+
+  useEffect(() => {
+    const onPointerFinish = (): void => commitSeek()
+    window.addEventListener('pointerup', onPointerFinish)
+    window.addEventListener('pointercancel', onPointerFinish)
+    return () => {
+      window.removeEventListener('pointerup', onPointerFinish)
+      window.removeEventListener('pointercancel', onPointerFinish)
+    }
+  }, [commitSeek])
 
   const queueTracks = state.queue.length > 0 ? state.queue : state.track ? [state.track] : []
   const queueVirtualizer = useVirtualizer({
@@ -210,7 +239,7 @@ export function AmbientScreensaver(): React.JSX.Element {
           )}
         </div>
 
-        <div ref={queueScrollRef} className="flex-1 overflow-y-auto pr-1.5" style={{ contain: 'strict' }}>
+        <div ref={queueScrollRef} className="min-h-0 flex-1 overflow-y-auto pr-1.5">
           {queueTracks.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-white/15 bg-black/25 px-4 py-6 text-center text-xs text-white/55 backdrop-blur-xl">
               Очередь пуста. Включите трек в основном плеере.
@@ -341,20 +370,23 @@ export function AmbientScreensaver(): React.JSX.Element {
                 max={state.duration || 1}
                 step={0.1}
                 value={Math.min(displayTime, state.duration || 1)}
+                onPointerDown={() => {
+                  isScrubbingRef.current = true
+                }}
                 onChange={(e) => {
                   const val = Number(e.target.value)
-                  setSeekDraft(val)
-                }}
-                onMouseUp={(e) => {
-                  const val = Number(e.currentTarget.value)
-                  window.api.playerSync.sendCommand({ type: 'seek', time: val })
-                  setSeekDraft(null)
-                }}
-                onTouchEnd={() => {
-                  if (seekDraft !== null) {
-                    window.api.playerSync.sendCommand({ type: 'seek', time: seekDraft })
+                  if (isScrubbingRef.current) {
+                    seekDraftRef.current = val
+                    setSeekDraft(val)
+                  } else {
+                    window.api.playerSync.sendCommand({ type: 'seek', time: val })
                   }
-                  setSeekDraft(null)
+                }}
+                onPointerUp={(e) => {
+                  commitSeek(Number(e.currentTarget.value))
+                }}
+                onPointerCancel={(e) => {
+                  commitSeek(Number(e.currentTarget.value))
                 }}
                 aria-label="Перемотка трека"
                 className="sw-range absolute inset-0 h-full w-full"

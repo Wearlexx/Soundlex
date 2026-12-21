@@ -101,8 +101,7 @@ function TrackTable({
       {/* Virtualized scroll container for smooth 60+ FPS with 500+ tracks */}
       <div
         ref={scrollContainerRef}
-        className="max-h-[calc(100vh-290px)] min-h-[120px] overflow-y-auto"
-        style={{ contain: 'strict' }}
+        className="max-h-[calc(100vh-275px)] overflow-y-auto"
       >
         <div
           className="relative w-full"
