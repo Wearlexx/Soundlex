@@ -5,7 +5,6 @@ import { TitleBar } from '@renderer/components/TitleBar'
 import { Sidebar } from '@renderer/components/Sidebar'
 import { MainContent } from '@renderer/components/MainContent'
 import { PlayerBar } from '@renderer/components/PlayerBar'
-import { AmbientScreensaver } from '@renderer/components/AmbientScreensaver'
 import { DropZoneOverlay } from '@renderer/components/DropZoneOverlay'
 import { useAppStore } from '@renderer/store/useAppStore'
 import { useImportStore } from '@renderer/store/useImportStore'
@@ -30,8 +29,6 @@ export function App(): React.JSX.Element {
 
   const ambientGlowEnabled = usePlayerStore((s) => s.ambientGlowEnabled)
   const togglePlay = usePlayerStore((s) => s.togglePlay)
-  const isScreensaverOpen = usePlayerStore((s) => s.isScreensaverOpen)
-  const setScreensaverOpen = usePlayerStore((s) => s.setScreensaverOpen)
 
   const [isDragging, setIsDragging] = useState(false)
   const dragDepthRef = useRef(0)
@@ -45,19 +42,26 @@ export function App(): React.JSX.Element {
     return unsubscribe
   }, [initialize, initBackend, setIsMaximized])
 
-  // Real-time player state sync to floating widget & system tray
+  // Real-time player state sync to floating widget, screensaver & system tray
   useEffect(() => {
     let lastTimeSentAt = 0
 
     const publish = (): void => {
       const s = usePlayerStore.getState()
+      const libraryTracks = useAppStore.getState().tracks
+      const queue = s.queue.length > 0 ? s.queue : libraryTracks
+
       window.api.playerSync.publishState({
         track: s.currentTrack,
+        queue,
         isPlaying: s.isPlaying,
         currentTime: s.currentTime,
         duration: s.duration,
         volume: s.volume,
         isMuted: s.isMuted,
+        shuffle: s.shuffle,
+        repeat: s.repeat,
+        ambientColor: s.ambientColor,
         sourceLabel: getTrackSourceLabel(s.currentTrack)
       })
     }
@@ -67,9 +71,13 @@ export function App(): React.JSX.Element {
     const unsubStore = usePlayerStore.subscribe((next, prev) => {
       const importantChanged =
         next.currentTrack?.id !== prev.currentTrack?.id ||
+        next.queue !== prev.queue ||
         next.isPlaying !== prev.isPlaying ||
         next.volume !== prev.volume ||
         next.isMuted !== prev.isMuted ||
+        next.shuffle !== prev.shuffle ||
+        next.repeat !== prev.repeat ||
+        next.ambientColor !== prev.ambientColor ||
         next.duration !== prev.duration
 
       if (importantChanged) {
@@ -80,6 +88,12 @@ export function App(): React.JSX.Element {
 
       if (next.currentTime !== prev.currentTime && Date.now() - lastTimeSentAt > 1000) {
         lastTimeSentAt = Date.now()
+        publish()
+      }
+    })
+
+    const unsubApp = useAppStore.subscribe((next, prev) => {
+      if (next.tracks !== prev.tracks) {
         publish()
       }
     })
@@ -102,6 +116,19 @@ export function App(): React.JSX.Element {
         case 'prev':
           player.prevTrack()
           break
+        case 'playTrackById': {
+          const pool =
+            player.queue.length > 0 ? player.queue : useAppStore.getState().tracks
+          const target = pool.find((t) => t.id === cmd.trackId)
+          if (target) player.playTrack(target, pool)
+          break
+        }
+        case 'toggleShuffle':
+          player.toggleShuffle()
+          break
+        case 'cycleRepeat':
+          player.cycleRepeat()
+          break
         case 'setVolume':
           player.setVolume(cmd.volume)
           break
@@ -112,10 +139,10 @@ export function App(): React.JSX.Element {
           player.seek(cmd.time)
           break
         case 'openScreensaver':
-          player.setScreensaverOpen(true)
+          void window.api.screensaver.open()
           break
         case 'toggleScreensaver':
-          player.setScreensaverOpen(!player.isScreensaverOpen)
+          void window.api.screensaver.toggle()
           break
         default:
           break
@@ -124,6 +151,7 @@ export function App(): React.JSX.Element {
 
     return () => {
       unsubStore()
+      unsubApp()
       unsubCmd()
     }
   }, [])
@@ -137,12 +165,6 @@ export function App(): React.JSX.Element {
         target?.tagName === 'TEXTAREA' ||
         target?.isContentEditable
 
-      if (e.key === 'Escape' && isScreensaverOpen) {
-        e.preventDefault()
-        setScreensaverOpen(false)
-        return
-      }
-
       if (e.code === 'Space' && !isEditable) {
         e.preventDefault()
         togglePlay()
@@ -151,7 +173,7 @@ export function App(): React.JSX.Element {
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [isScreensaverOpen, setScreensaverOpen, togglePlay])
+  }, [togglePlay])
 
   // Global Drag & Drop for files and folders
   useEffect(() => {
@@ -250,7 +272,6 @@ export function App(): React.JSX.Element {
       <PlayerBar />
 
       <DropZoneOverlay visible={isDragging} />
-      <AmbientScreensaver />
 
       {/* Compact floating active queue badge when user is on another tab */}
       <AnimatePresence>

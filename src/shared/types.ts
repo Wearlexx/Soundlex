@@ -54,11 +54,15 @@ export interface AppInfo {
 
 export interface PlayerSyncState {
   track: Track | null
+  queue: Track[]
   isPlaying: boolean
   currentTime: number
   duration: number
   volume: number
   isMuted: boolean
+  shuffle: boolean
+  repeat: 'off' | 'all' | 'one'
+  ambientColor: { r: number; g: number; b: number }
   sourceLabel: string
 }
 
@@ -68,6 +72,9 @@ export type PlayerCommand =
   | { type: 'pause' }
   | { type: 'next' }
   | { type: 'prev' }
+  | { type: 'playTrackById'; trackId: number }
+  | { type: 'toggleShuffle' }
+  | { type: 'cycleRepeat' }
   | { type: 'setVolume'; volume: number }
   | { type: 'toggleMute' }
   | { type: 'seek'; time: number }
@@ -88,6 +95,12 @@ export interface ElectronAPI {
     startDrag: (screenX: number, screenY: number) => void
     moveDrag: (screenX: number, screenY: number) => void
     endDrag: () => void
+  }
+  screensaver: {
+    open: () => Promise<void>
+    close: () => Promise<void>
+    minimize: () => Promise<void>
+    toggle: () => Promise<void>
   }
   playerSync: {
     publishState: (state: PlayerSyncState) => void

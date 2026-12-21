@@ -46,3 +46,32 @@ export function getTrackSourceLabel(
   if (track.file_path) return 'Локальный файл'
   return 'SoundWave'
 }
+
+const RU_WEEKDAYS = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб']
+const RU_MONTHS = [
+  'янв.',
+  'фев.',
+  'мар.',
+  'апр.',
+  'мая',
+  'июн.',
+  'июл.',
+  'авг.',
+  'сен.',
+  'окт.',
+  'ноя.',
+  'дек.'
+]
+
+export function formatRussianDate(date: Date): string {
+  const weekday = RU_WEEKDAYS[date.getDay()] ?? ''
+  const day = date.getDate()
+  const month = RU_MONTHS[date.getMonth()] ?? ''
+  return `${weekday}, ${day} ${month}`
+}
+
+export function formatClockTime(date: Date): string {
+  const hours = date.getHours().toString().padStart(2, '0')
+  const minutes = date.getMinutes().toString().padStart(2, '0')
+  return `${hours}:${minutes}`
+}

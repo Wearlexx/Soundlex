@@ -31,6 +31,12 @@ const api: ElectronAPI = {
       ipcRenderer.send('widget:drag-end')
     }
   },
+  screensaver: {
+    open: () => ipcRenderer.invoke('screensaver:open'),
+    close: () => ipcRenderer.invoke('screensaver:close'),
+    minimize: () => ipcRenderer.invoke('screensaver:minimize'),
+    toggle: () => ipcRenderer.invoke('screensaver:toggle')
+  },
   playerSync: {
     publishState: (state) => {
       ipcRenderer.send('player:publish-state', state)

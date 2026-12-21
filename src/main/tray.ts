@@ -112,7 +112,6 @@ function rebuildTrayMenu(): void {
     {
       label: 'Режим заставки',
       click: () => {
-        showMainWindow()
         activeOptions?.onOpenScreensaver()
       }
     },

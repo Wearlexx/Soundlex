@@ -17,6 +17,13 @@ import { collectAudioFiles, extractTrackMetadata } from './metadata'
 import { getBackendUrl } from './backend'
 import { updateTrayState } from './tray'
 import {
+  closeScreensaverWindow,
+  getScreensaverWindow,
+  minimizeScreensaverWindow,
+  openScreensaverWindow,
+  toggleScreensaverWindow
+} from './screensaver'
+import {
   endWidgetDrag,
   getWidgetWindow,
   moveWidgetDrag,
@@ -35,11 +42,15 @@ import type {
 
 let latestPlayerState: PlayerSyncState = {
   track: null,
+  queue: [],
   isPlaying: false,
   currentTime: 0,
   duration: 0,
   volume: 0.75,
   isMuted: false,
+  shuffle: false,
+  repeat: 'off',
+  ambientColor: { r: 29, g: 185, b: 84 },
   sourceLabel: 'SoundWave'
 }
 
@@ -47,20 +58,25 @@ export function dispatchPlayerCommand(
   getWindow: () => BrowserWindow | null,
   command: PlayerCommand
 ): void {
+  if (command.type === 'openScreensaver') {
+    openScreensaverWindow()
+    return
+  }
+
+  if (command.type === 'toggleScreensaver') {
+    toggleScreensaverWindow()
+    return
+  }
+
   const mainWin = getWindow()
   if (!mainWin || mainWin.isDestroyed()) return
 
   if (command.type === 'openMainWindow') {
+    closeScreensaverWindow()
     if (mainWin.isMinimized()) mainWin.restore()
     mainWin.show()
     mainWin.focus()
     return
-  }
-
-  if (command.type === 'openScreensaver' || command.type === 'toggleScreensaver') {
-    if (mainWin.isMinimized()) mainWin.restore()
-    mainWin.show()
-    mainWin.focus()
   }
 
   mainWin.webContents.send('player:command', command)
@@ -139,7 +155,24 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
     endWidgetDrag()
   })
 
-  // Real-time player sync between main window, widget, and tray
+  // Screensaver window controls
+  ipcMain.handle('screensaver:open', () => {
+    openScreensaverWindow()
+  })
+
+  ipcMain.handle('screensaver:close', () => {
+    closeScreensaverWindow()
+  })
+
+  ipcMain.handle('screensaver:minimize', () => {
+    minimizeScreensaverWindow()
+  })
+
+  ipcMain.handle('screensaver:toggle', () => {
+    toggleScreensaverWindow()
+  })
+
+  // Real-time player sync between main window, widget, screensaver, and tray
   ipcMain.on('player:publish-state', (_event, nextState: PlayerSyncState) => {
     if (!nextState || typeof nextState !== 'object') return
     latestPlayerState = nextState
@@ -147,6 +180,11 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
     const widget = getWidgetWindow()
     if (widget && !widget.isDestroyed()) {
       widget.webContents.send('player:state-updated', latestPlayerState)
+    }
+
+    const screensaver = getScreensaverWindow()
+    if (screensaver && !screensaver.isDestroyed()) {
+      screensaver.webContents.send('player:state-updated', latestPlayerState)
     }
 
     const trackLabel = latestPlayerState.track

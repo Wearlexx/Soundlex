@@ -16,11 +16,15 @@ import { toMediaUrl } from '@renderer/utils/format'
 
 const INITIAL_STATE: PlayerSyncState = {
   track: null,
+  queue: [],
   isPlaying: false,
   currentTime: 0,
   duration: 0,
   volume: 0.75,
   isMuted: false,
+  shuffle: false,
+  repeat: 'off',
+  ambientColor: { r: 29, g: 185, b: 84 },
   sourceLabel: 'SoundWave'
 }
 

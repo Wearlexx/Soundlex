@@ -770,7 +770,13 @@ function SettingsView(): React.JSX.Element {
             </kbd>
           </div>
           <div className="flex items-center justify-between rounded-lg bg-white/[0.03] px-3 py-2">
-            <span>Закрыть Ambient Screensaver</span>
+            <span>Ambient Screensaver (глобальная)</span>
+            <kbd className="rounded bg-white/10 px-2 py-0.5 font-mono text-[10px] text-zinc-200">
+              Alt + S
+            </kbd>
+          </div>
+          <div className="flex items-center justify-between rounded-lg bg-white/[0.03] px-3 py-2 sm:col-span-2">
+            <span>Выйти из Ambient Screensaver</span>
             <kbd className="rounded bg-white/10 px-2 py-0.5 font-mono text-[10px] text-zinc-200">
               Esc
             </kbd>
@@ -793,7 +799,6 @@ export function MainContent(): React.JSX.Element {
   const setActiveView = useAppStore((s) => s.setActiveView)
 
   const playQueue = usePlayerStore((s) => s.playQueue)
-  const setScreensaverOpen = usePlayerStore((s) => s.setScreensaverOpen)
 
   const selectedPlaylist = playlists.find((p) => p.id === selectedPlaylistId) ?? null
   const totalSeconds = tracks.reduce((sum, t) => sum + (Number.isFinite(t.duration) ? t.duration : 0), 0)
@@ -909,7 +914,8 @@ export function MainContent(): React.JSX.Element {
                     )}
                     <button
                       type="button"
-                      onClick={() => setScreensaverOpen(true)}
+                      onClick={() => void window.api.screensaver.open()}
+                      title="Ambient Screensaver (Alt+S)"
                       className="flex items-center gap-2 rounded-full border border-white/15 bg-black/30 px-4 py-2.5 text-xs font-medium text-zinc-100 backdrop-blur transition-colors hover:bg-white/10"
                     >
                       <Sparkles className="h-3.5 w-3.5" />

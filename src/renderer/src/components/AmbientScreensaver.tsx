@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Disc3,
+  Minus,
   Pause,
   Play,
   Repeat,
@@ -11,271 +12,409 @@ import {
   SkipForward,
   X
 } from 'lucide-react'
-import { audioEngine } from '@renderer/audio/audioEngine'
-import { usePlayerStore } from '@renderer/store/usePlayerStore'
+import type { PlayerSyncState } from '@shared/types'
 import { rgbToCss } from '@renderer/utils/colorExtractor'
-import { formatDuration, toMediaUrl } from '@renderer/utils/format'
+import { formatClockTime, formatRussianDate, toMediaUrl } from '@renderer/utils/format'
 
-const BAR_COUNT = 36
+const INITIAL_STATE: PlayerSyncState = {
+  track: null,
+  queue: [],
+  isPlaying: false,
+  currentTime: 0,
+  duration: 0,
+  volume: 0.75,
+  isMuted: false,
+  shuffle: false,
+  repeat: 'off',
+  ambientColor: { r: 29, g: 185, b: 84 },
+  sourceLabel: 'SoundWave'
+}
+
+const EQ_BARS = [
+  { keyframes: [0.28, 0.96, 0.42, 0.8, 0.28], duration: 0.82 },
+  { keyframes: [0.58, 0.3, 1.0, 0.45, 0.58], duration: 0.7 },
+  { keyframes: [0.35, 0.86, 0.3, 0.94, 0.35], duration: 0.92 },
+  { keyframes: [0.7, 0.38, 0.84, 0.26, 0.7], duration: 0.66 }
+]
 
 export function AmbientScreensaver(): React.JSX.Element {
-  const isOpen = usePlayerStore((s) => s.isScreensaverOpen)
-  const currentTrack = usePlayerStore((s) => s.currentTrack)
-  const isPlaying = usePlayerStore((s) => s.isPlaying)
-  const currentTime = usePlayerStore((s) => s.currentTime)
-  const duration = usePlayerStore((s) => s.duration)
-  const shuffle = usePlayerStore((s) => s.shuffle)
-  const repeat = usePlayerStore((s) => s.repeat)
-  const ambientColor = usePlayerStore((s) => s.ambientColor)
-  const setScreensaverOpen = usePlayerStore((s) => s.setScreensaverOpen)
-  const togglePlay = usePlayerStore((s) => s.togglePlay)
-  const nextTrack = usePlayerStore((s) => s.nextTrack)
-  const prevTrack = usePlayerStore((s) => s.prevTrack)
-  const seek = usePlayerStore((s) => s.seek)
-  const toggleShuffle = usePlayerStore((s) => s.toggleShuffle)
-  const cycleRepeat = usePlayerStore((s) => s.cycleRepeat)
+  const [state, setState] = useState<PlayerSyncState>(INITIAL_STATE)
+  const [now, setNow] = useState<Date>(() => new Date())
+  const [visible, setVisible] = useState(true)
 
-  const barsRef = useRef<(HTMLDivElement | null)[]>([])
-  const coverUrl = toMediaUrl(currentTrack?.cover_path)
-  const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0
+  const handleClose = useCallback((): void => {
+    setVisible(false)
+    setTimeout(() => {
+      void window.api.screensaver.close()
+      setVisible(true)
+    }, 220)
+  }, [])
+
+  const handleMinimize = useCallback((): void => {
+    void window.api.screensaver.minimize()
+  }, [])
 
   useEffect(() => {
-    if (!isOpen) return
+    let active = true
+    void window.api.playerSync.getState().then((initial) => {
+      if (active && initial) setState(initial)
+    })
 
-    let rafId = 0
-    const freqData = new Uint8Array(new ArrayBuffer(128))
-    const startTime = performance.now()
+    const unsubState = window.api.playerSync.onStateUpdate((next) => {
+      setState(next)
+    })
 
-    const renderFrame = (now: number): void => {
-      const hasLiveData = isPlaying && audioEngine.getFrequencyData(freqData)
-      const elapsed = (now - startTime) * 0.001
+    return () => {
+      active = false
+      unsubState()
+    }
+  }, [])
 
-      for (let i = 0; i < BAR_COUNT; i++) {
-        const el = barsRef.current[i]
-        if (!el) continue
+  // Live clock tick
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNow(new Date())
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [])
 
-        let level = 0.08
-        if (hasLiveData) {
-          const bin = Math.min(freqData.length - 1, Math.floor((i / BAR_COUNT) * 64))
-          level = Math.max(0.08, freqData[bin] / 255)
-        } else {
-          // Gentle breathing animation when idle/paused
-          const wave = Math.sin(elapsed * 1.4 + i * 0.35) * 0.5 + 0.5
-          level = 0.08 + wave * (isPlaying ? 0.35 : 0.14)
-        }
-
-        el.style.transform = `scaleY(${level.toFixed(3)})`
-        el.style.opacity = (0.35 + level * 0.65).toFixed(2)
+  // Keyboard shortcuts (Esc to exit, Space play/pause, Left/Right skip)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        handleClose()
+      } else if (e.code === 'Space') {
+        e.preventDefault()
+        window.api.playerSync.sendCommand({ type: 'togglePlay' })
+      } else if (e.key === 'ArrowRight') {
+        window.api.playerSync.sendCommand({ type: 'next' })
+      } else if (e.key === 'ArrowLeft') {
+        window.api.playerSync.sendCommand({ type: 'prev' })
       }
-
-      rafId = requestAnimationFrame(renderFrame)
     }
 
-    rafId = requestAnimationFrame(renderFrame)
-    return () => cancelAnimationFrame(rafId)
-  }, [isOpen, isPlaying])
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [handleClose])
+
+  const coverUrl = toMediaUrl(state.track?.cover_path)
+  const queueTracks = state.queue.length > 0 ? state.queue : state.track ? [state.track] : []
+  const ambient = state.ambientColor ?? { r: 29, g: 185, b: 84 }
 
   return (
-    <AnimatePresence>
-      {isOpen && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.32 }}
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center overflow-hidden bg-[#07070c]/95 backdrop-blur-3xl"
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: visible ? 1 : 0 }}
+      transition={{ duration: 0.28, ease: 'easeOut' }}
+      className="relative h-screen w-screen overflow-hidden bg-[#05060a] text-white select-none"
+    >
+      {/* Fullscreen heavily blurred & darkened cover background */}
+      <AnimatePresence mode="sync">
+        {coverUrl ? (
+          <motion.img
+            key={coverUrl}
+            src={coverUrl}
+            alt=""
+            aria-hidden="true"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.9, ease: 'easeOut' }}
+            draggable={false}
+            className="pointer-events-none fixed inset-0 h-full w-full scale-125 object-cover"
+            style={{
+              filter: 'blur(60px) brightness(0.42) saturate(1.35)'
+            }}
+          />
+        ) : (
+          <motion.div
+            key="fallback-bg"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="pointer-events-none fixed inset-0"
+            style={{
+              background:
+                'radial-gradient(ellipse 75% 65% at 50% 45%, rgba(28, 34, 54, 0.95), #05060a 80%)'
+            }}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Dark scrim for crisp typography */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 bg-gradient-to-b from-black/45 via-black/25 to-black/60"
+      />
+
+      {/* Dynamic neon edge glow / vignette tinted by current track's cover color */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 transition-[box-shadow,background] duration-1000"
+        style={{
+          boxShadow: `inset 0 0 150px 28px ${rgbToCss(ambient, 0.42)}, inset 0 0 280px 48px ${rgbToCss(ambient, 0.16)}`,
+          background: [
+            `radial-gradient(circle at 0% 0%, ${rgbToCss(ambient, 0.24)}, transparent 42%)`,
+            `radial-gradient(circle at 100% 0%, ${rgbToCss(ambient, 0.18)}, transparent 40%)`,
+            `radial-gradient(circle at 50% 100%, ${rgbToCss(ambient, 0.22)}, transparent 46%)`
+          ].join(', ')
+        }}
+      />
+
+      {/* TOP CENTER: Date + large stylish gradient clock */}
+      <header className="pointer-events-none fixed top-9 right-0 left-0 z-10 flex flex-col items-center text-center">
+        <div className="text-sm font-medium tracking-wide text-white/85 drop-shadow">
+          {formatRussianDate(now)}
+        </div>
+        <div
+          className="mt-0.5 bg-gradient-to-b from-white via-white/95 to-sky-200/75 bg-clip-text font-semibold tracking-tight text-transparent tabular-nums"
+          style={{
+            fontSize: 'clamp(4.2rem, 8.2vw, 6.8rem)',
+            lineHeight: 1.02,
+            filter: `drop-shadow(0 8px 34px ${rgbToCss(ambient, 0.35)})`
+          }}
         >
-          {/* Blurred cover background */}
-          {coverUrl && (
-            <img
-              src={coverUrl}
-              alt=""
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover opacity-20 blur-3xl"
-            />
+          {formatClockTime(now)}
+        </div>
+      </header>
+
+      {/* LEFT PANEL: "Сейчас играет" queue */}
+      <aside className="fixed top-1/2 left-8 z-20 flex max-h-[60vh] w-[320px] -translate-y-1/2 flex-col">
+        <div className="mb-3 flex items-center justify-between px-2">
+          <h2 className="text-xs font-semibold tracking-[0.14em] text-white/75 uppercase">
+            Сейчас играет
+          </h2>
+          {queueTracks.length > 0 && (
+            <span className="rounded-full bg-white/[0.08] px-2 py-0.5 font-mono text-[10px] text-white/60">
+              {queueTracks.length}
+            </span>
           )}
+        </div>
 
-          {/* Orbiting ambient orbs */}
-          <motion.div
-            animate={{
-              x: [-60, 80, -40, -60],
-              y: [-40, 30, 70, -40],
-              scale: [1, 1.15, 0.95, 1]
-            }}
-            transition={{ duration: 18, repeat: Infinity, ease: 'easeInOut' }}
-            className="pointer-events-none absolute h-[520px] w-[520px] rounded-full blur-[120px]"
-            style={{ background: rgbToCss(ambientColor, 0.32) }}
-          />
-          <motion.div
-            animate={{
-              x: [80, -70, 50, 80],
-              y: [60, -50, -20, 60],
-              scale: [1.1, 0.9, 1.05, 1.1]
-            }}
-            transition={{ duration: 22, repeat: Infinity, ease: 'easeInOut' }}
-            className="pointer-events-none absolute h-[420px] w-[420px] rounded-full bg-[#FF5500]/18 blur-[120px]"
-          />
+        <div className="flex-1 space-y-2 overflow-y-auto pr-1.5">
+          {queueTracks.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-white/15 bg-black/25 px-4 py-6 text-center text-xs text-white/55 backdrop-blur-xl">
+              Очередь пуста. Включите трек в основном плеере.
+            </div>
+          ) : (
+            queueTracks.map((track) => {
+              const isCurrent = state.track?.id === track.id
+              const tCover = toMediaUrl(track.cover_path)
 
-          {/* Close button */}
-          <button
-            type="button"
-            onClick={() => setScreensaverOpen(false)}
-            title="Закрыть (Esc)"
-            aria-label="Закрыть Ambient Screensaver"
-            className="app-no-drag absolute top-6 right-6 z-20 flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-black/35 text-zinc-200 backdrop-blur transition-colors hover:bg-white/15 hover:text-white"
-          >
-            <X className="h-5 w-5" />
-          </button>
+              return (
+                <button
+                  key={track.id}
+                  type="button"
+                  onClick={() =>
+                    window.api.playerSync.sendCommand({
+                      type: 'playTrackById',
+                      trackId: track.id
+                    })
+                  }
+                  className={`group flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-all duration-200 ${
+                    isCurrent
+                      ? 'border border-sky-400/75 bg-white/[0.12] shadow-[0_0_26px_rgba(56,189,248,0.22)] backdrop-blur-xl'
+                      : 'border border-white/[0.06] bg-black/20 backdrop-blur-md hover:border-white/[0.16] hover:bg-white/[0.08]'
+                  }`}
+                >
+                  {/* Mini cover */}
+                  <div className="h-10 w-10 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-zinc-900">
+                    {tCover ? (
+                      <img
+                        src={tCover}
+                        alt={track.title}
+                        className="h-full w-full object-cover"
+                        draggable={false}
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-sky-500/25 to-indigo-800/35">
+                        <Disc3 className="h-4 w-4 text-sky-300/80" />
+                      </div>
+                    )}
+                  </div>
 
-          {/* Main center showcase */}
-          <motion.div
-            initial={{ opacity: 0, scale: 0.92, y: 18 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 12 }}
-            transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
-            className="relative z-10 flex w-full max-w-2xl flex-col items-center px-8 text-center"
-          >
-            {/* Large glowing cover */}
-            <motion.div
-              animate={isPlaying ? { scale: [1, 1.03, 1] } : { scale: 1 }}
-              transition={{ duration: 4, repeat: Infinity, ease: 'easeInOut' }}
-              className="mb-8 h-64 w-64 overflow-hidden rounded-3xl bg-zinc-900 ring-1 ring-white/15 sm:h-72 sm:w-72"
-              style={{
-                boxShadow: `0 30px 90px -15px ${rgbToCss(ambientColor, 0.55)}`
-              }}
-            >
+                  {/* Title + artist */}
+                  <div className="min-w-0 flex-1">
+                    <div
+                      className={`truncate text-[13px] leading-tight ${
+                        isCurrent ? 'font-bold text-white' : 'font-medium text-white/85 group-hover:text-white'
+                      }`}
+                    >
+                      {track.title}
+                    </div>
+                    <div className="mt-0.5 truncate text-[11px] text-white/55">
+                      {track.artist}
+                    </div>
+                  </div>
+
+                  {/* Animated 4-bar blue equalizer for active track */}
+                  {isCurrent && (
+                    <div className="flex h-4 shrink-0 items-end gap-[2.5px] pr-1" aria-hidden="true">
+                      {EQ_BARS.map((bar, idx) => (
+                        <motion.span
+                          key={idx}
+                          className="w-[3px] origin-bottom rounded-full bg-gradient-to-t from-blue-500 to-sky-300 shadow-[0_0_8px_rgba(56,189,248,0.65)]"
+                          style={{ height: '100%' }}
+                          animate={
+                            state.isPlaying
+                              ? { scaleY: bar.keyframes }
+                              : { scaleY: 0.24 }
+                          }
+                          transition={
+                            state.isPlaying
+                              ? {
+                                  duration: bar.duration,
+                                  repeat: Infinity,
+                                  ease: 'easeInOut'
+                                }
+                              : { duration: 0.25 }
+                          }
+                        />
+                      ))}
+                    </div>
+                  )}
+                </button>
+              )
+            })
+          )}
+        </div>
+      </aside>
+
+      {/* BOTTOM CENTER: Floating glass dock bar */}
+      <footer className="fixed right-0 bottom-8 left-0 z-30 flex justify-center px-6">
+        <div className="flex max-w-4xl items-center gap-5 rounded-full border border-white/[0.15] bg-[rgba(14,16,24,0.72)] py-2.5 pr-3 pl-3 shadow-[0_20px_60px_rgba(0,0,0,0.75)] backdrop-blur-2xl">
+          {/* Mini cover + current track */}
+          <div className="flex min-w-[180px] max-w-[240px] items-center gap-3 pr-1">
+            <div className="h-11 w-11 shrink-0 overflow-hidden rounded-full border border-white/15 bg-zinc-900 shadow-md">
               {coverUrl ? (
                 <img
                   src={coverUrl}
-                  alt={currentTrack?.title ?? ''}
+                  alt={state.track?.title ?? ''}
                   className="h-full w-full object-cover"
+                  draggable={false}
                 />
               ) : (
-                <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#FF5500]/30 to-[#1DB954]/25">
+                <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-sky-500/30 to-indigo-800/40">
                   <Disc3
-                    className={`h-24 w-24 text-zinc-200/80 ${isPlaying ? 'animate-spin' : ''}`}
-                    style={{ animationDuration: '8s' }}
+                    className={`h-5 w-5 text-sky-300 ${state.isPlaying ? 'animate-spin' : ''}`}
+                    style={{ animationDuration: '6s' }}
                   />
                 </div>
               )}
-            </motion.div>
-
-            {/* Title / artist */}
-            <h2 className="max-w-full truncate text-3xl font-bold tracking-tight text-white">
-              {currentTrack?.title ?? 'Ambient Mode'}
-            </h2>
-            <p className="mt-1.5 text-sm text-zinc-300/85">
-              {currentTrack ? `${currentTrack.artist} • ${currentTrack.album}` : 'Включите трек для визуализации'}
-            </p>
-
-            {/* Audio spectrum visualizer */}
-            <div className="mt-7 flex h-14 w-full max-w-lg items-end justify-center gap-1.5">
-              {Array.from({ length: BAR_COUNT }).map((_, i) => (
-                <div
-                  key={i}
-                  ref={(el) => {
-                    barsRef.current[i] = el
-                  }}
-                  className="h-full w-1.5 origin-bottom rounded-full will-change-transform"
-                  style={{
-                    background: `linear-gradient(to top, rgba(255, 85, 0, 0.75), ${rgbToCss(ambientColor, 0.95)})`,
-                    transform: 'scaleY(0.1)'
-                  }}
-                />
-              ))}
             </div>
-
-            {/* Seek bar */}
-            <div className="mt-7 flex w-full max-w-md items-center gap-3">
-              <span className="w-10 text-right font-mono text-xs text-zinc-400">
-                {formatDuration(currentTime)}
-              </span>
-              <div className="relative flex h-4 flex-1 items-center">
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15">
-                  <div
-                    className="h-full rounded-full"
-                    style={{
-                      width: `${progressPct}%`,
-                      background: `linear-gradient(90deg, rgba(255,85,0,0.9), ${rgbToCss(ambientColor, 1)})`
-                    }}
-                  />
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={duration || 1}
-                  step={0.1}
-                  value={Math.min(currentTime, duration || 1)}
-                  onChange={(e) => seek(Number(e.target.value))}
-                  disabled={!currentTrack}
-                  aria-label="Позиция воспроизведения"
-                  className="sw-range absolute inset-0 h-full w-full"
-                />
+            <div className="min-w-0">
+              <div className="truncate text-[13px] font-semibold text-white">
+                {state.track?.title ?? 'SoundWave'}
               </div>
-              <span className="w-10 font-mono text-xs text-zinc-400">
-                {formatDuration(duration)}
-              </span>
+              <div className="truncate text-[11px] text-white/60">
+                {state.track?.artist ?? 'Нет активного трека'}
+              </div>
             </div>
+          </div>
 
-            {/* Controls */}
-            <div className="mt-6 flex items-center gap-5 rounded-full border border-white/10 bg-black/35 px-6 py-3 backdrop-blur-xl">
-              <button
-                type="button"
-                onClick={toggleShuffle}
-                aria-label="Перемешать"
-                className={shuffle ? '' : 'text-zinc-400 hover:text-white'}
-                style={shuffle ? { color: rgbToCss(ambientColor, 1) } : undefined}
-              >
-                <Shuffle className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={prevTrack}
-                disabled={!currentTrack}
-                aria-label="Предыдущий трек"
-                className="text-zinc-200 hover:text-white disabled:opacity-35"
-              >
-                <SkipBack className="h-5 w-5 fill-current" />
-              </button>
-              <button
-                type="button"
-                onClick={togglePlay}
-                disabled={!currentTrack}
-                aria-label={isPlaying ? 'Пауза' : 'Воспроизвести'}
-                className="flex h-12 w-12 items-center justify-center rounded-full bg-white text-black shadow-xl transition-transform hover:scale-105 active:scale-95 disabled:opacity-40"
-              >
-                {isPlaying ? (
-                  <Pause className="h-5 w-5 fill-current" />
-                ) : (
-                  <Play className="ml-0.5 h-5 w-5 fill-current" />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => nextTrack(false)}
-                disabled={!currentTrack}
-                aria-label="Следующий трек"
-                className="text-zinc-200 hover:text-white disabled:opacity-35"
-              >
-                <SkipForward className="h-5 w-5 fill-current" />
-              </button>
-              <button
-                type="button"
-                onClick={cycleRepeat}
-                aria-label="Режим повтора"
-                className={repeat !== 'off' ? '' : 'text-zinc-400 hover:text-white'}
-                style={repeat !== 'off' ? { color: rgbToCss(ambientColor, 1) } : undefined}
-              >
-                {repeat === 'one' ? (
-                  <Repeat1 className="h-4 w-4" />
-                ) : (
-                  <Repeat className="h-4 w-4" />
-                )}
-              </button>
-            </div>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+          <div className="h-7 w-px bg-white/10" />
+
+          {/* Playback controls */}
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => window.api.playerSync.sendCommand({ type: 'toggleShuffle' })}
+              title="Перемешать"
+              aria-label="Перемешать"
+              className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
+                state.shuffle
+                  ? 'bg-sky-400/20 text-sky-300'
+                  : 'text-white/65 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              <Shuffle className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => window.api.playerSync.sendCommand({ type: 'prev' })}
+              title="Назад"
+              aria-label="Назад"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-white/85 transition-colors hover:bg-white/10 hover:text-white active:scale-95"
+            >
+              <SkipBack className="h-4 w-4 fill-current" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => window.api.playerSync.sendCommand({ type: 'togglePlay' })}
+              title={state.isPlaying ? 'Пауза' : 'Плей'}
+              aria-label={state.isPlaying ? 'Пауза' : 'Плей'}
+              className="flex h-11 w-11 items-center justify-center rounded-full bg-white text-black shadow-[0_6px_22px_rgba(255,255,255,0.28)] transition-transform hover:scale-105 active:scale-95"
+            >
+              {state.isPlaying ? (
+                <Pause className="h-5 w-5 fill-current" />
+              ) : (
+                <Play className="ml-0.5 h-5 w-5 fill-current" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => window.api.playerSync.sendCommand({ type: 'next' })}
+              title="Вперёд"
+              aria-label="Вперёд"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-white/85 transition-colors hover:bg-white/10 hover:text-white active:scale-95"
+            >
+              <SkipForward className="h-4 w-4 fill-current" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => window.api.playerSync.sendCommand({ type: 'cycleRepeat' })}
+              title={
+                state.repeat === 'off'
+                  ? 'Повтор выключен'
+                  : state.repeat === 'all'
+                    ? 'Повтор очереди'
+                    : 'Повтор трека'
+              }
+              aria-label="Режим повтора"
+              className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
+                state.repeat !== 'off'
+                  ? 'bg-sky-400/20 text-sky-300'
+                  : 'text-white/65 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              {state.repeat === 'one' ? (
+                <Repeat1 className="h-4 w-4" />
+              ) : (
+                <Repeat className="h-4 w-4" />
+              )}
+            </button>
+          </div>
+
+          <div className="h-7 w-px bg-white/10" />
+
+          {/* Minimize & Close buttons */}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleMinimize}
+              title="Свернуть"
+              aria-label="Свернуть"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+            >
+              <Minus className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleClose}
+              title="Закрыть (Esc)"
+              aria-label="Закрыть заставку"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-white/75 transition-colors hover:bg-red-500/85 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      </footer>
+    </motion.div>
   )
 }

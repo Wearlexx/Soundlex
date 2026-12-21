@@ -31,7 +31,6 @@ export function PlayerBar(): React.JSX.Element {
   const toggleMute = usePlayerStore((s) => s.toggleMute)
   const toggleShuffle = usePlayerStore((s) => s.toggleShuffle)
   const cycleRepeat = usePlayerStore((s) => s.cycleRepeat)
-  const setScreensaverOpen = usePlayerStore((s) => s.setScreensaverOpen)
 
   const coverUrl = toMediaUrl(currentTrack?.cover_path)
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0
@@ -43,8 +42,8 @@ export function PlayerBar(): React.JSX.Element {
       <div className="flex w-[260px] min-w-0 items-center gap-3">
         <button
           type="button"
-          onClick={() => setScreensaverOpen(true)}
-          title="Открыть Ambient Screensaver"
+          onClick={() => void window.api.screensaver.open()}
+          title="Открыть Ambient Screensaver (Alt+S)"
           className="group relative h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-white/[0.06] ring-1 ring-white/10 transition-transform hover:scale-105"
         >
           {coverUrl ? (
@@ -234,8 +233,8 @@ export function PlayerBar(): React.JSX.Element {
 
         <button
           type="button"
-          onClick={() => setScreensaverOpen(true)}
-          title="Полноэкранный режим Ambient Screensaver"
+          onClick={() => void window.api.screensaver.open()}
+          title="Полноэкранный режим Ambient Screensaver (Alt+S)"
           aria-label="Ambient Screensaver"
           className="ml-1 flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.05] text-zinc-300 transition-colors hover:bg-white/[0.12] hover:text-white"
         >

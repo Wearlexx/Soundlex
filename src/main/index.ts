@@ -1,10 +1,16 @@
-import { app, BrowserWindow, net, protocol, type Tray } from 'electron'
+import { app, BrowserWindow, globalShortcut, net, protocol, type Tray } from 'electron'
 import fs from 'fs'
 import path from 'path'
 import { pathToFileURL } from 'url'
 import { closeDatabase, getDbPath, getTableNames, initDatabase } from './db'
 import { startPythonBackend, stopPythonBackend } from './backend'
 import { dispatchPlayerCommand, registerIpcHandlers } from './ipc'
+import {
+  destroyScreensaverWindow,
+  openScreensaverWindow,
+  setScreensaverQuitting,
+  toggleScreensaverWindow
+} from './screensaver'
 import { createAppTray } from './tray'
 import { createWidgetWindow, destroyWidgetWindow, toggleWidgetVisibility } from './widget'
 
@@ -206,16 +212,20 @@ app.whenReady().then(async () => {
   mainWindow = createMainWindow()
   if (!isSmokeTest) {
     createWidgetWindow()
+    globalShortcut.register('Alt+S', () => {
+      toggleScreensaverWindow()
+    })
   }
   tray = createAppTray({
     getMainWindow: () => mainWindow,
     onTogglePlay: () => dispatchPlayerCommand(() => mainWindow, { type: 'togglePlay' }),
-    onOpenScreensaver: () => dispatchPlayerCommand(() => mainWindow, { type: 'openScreensaver' }),
+    onOpenScreensaver: () => openScreensaverWindow(),
     onToggleWidget: () => {
       toggleWidgetVisibility()
     },
     onQuit: () => {
       isQuitting = true
+      setScreensaverQuitting(true)
       app.quit()
     }
   })
@@ -232,11 +242,16 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   isQuitting = true
+  setScreensaverQuitting(true)
+  globalShortcut.unregisterAll()
+  destroyScreensaverWindow()
   destroyWidgetWindow()
   stopPythonBackend()
 })
 
 app.on('will-quit', () => {
+  globalShortcut.unregisterAll()
+  destroyScreensaverWindow()
   destroyWidgetWindow()
   stopPythonBackend()
   closeDatabase()
