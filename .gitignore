@@ -1,0 +1,10 @@
+node_modules/
+out/
+dist/
+.vite/
+*.log
+*.db
+*.db-shm
+*.db-wal
+.DS_Store
+Thumbs.db

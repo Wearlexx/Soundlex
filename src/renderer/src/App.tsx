@@ -1,0 +1,195 @@
+import { useEffect, useRef, useState } from 'react'
+import { AnimatePresence, motion } from 'framer-motion'
+import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react'
+import { TitleBar } from '@renderer/components/TitleBar'
+import { Sidebar } from '@renderer/components/Sidebar'
+import { MainContent } from '@renderer/components/MainContent'
+import { PlayerBar } from '@renderer/components/PlayerBar'
+import { AmbientScreensaver } from '@renderer/components/AmbientScreensaver'
+import { DropZoneOverlay } from '@renderer/components/DropZoneOverlay'
+import { useAppStore } from '@renderer/store/useAppStore'
+import { usePlayerStore } from '@renderer/store/usePlayerStore'
+
+export function App(): React.JSX.Element {
+  const initialize = useAppStore((s) => s.initialize)
+  const isMaximized = useAppStore((s) => s.isMaximized)
+  const setIsMaximized = useAppStore((s) => s.setIsMaximized)
+  const importDroppedPaths = useAppStore((s) => s.importDroppedPaths)
+  const toast = useAppStore((s) => s.toast)
+  const clearToast = useAppStore((s) => s.clearToast)
+
+  const ambientGlowEnabled = usePlayerStore((s) => s.ambientGlowEnabled)
+  const togglePlay = usePlayerStore((s) => s.togglePlay)
+  const isScreensaverOpen = usePlayerStore((s) => s.isScreensaverOpen)
+  const setScreensaverOpen = usePlayerStore((s) => s.setScreensaverOpen)
+
+  const [isDragging, setIsDragging] = useState(false)
+  const dragDepthRef = useRef(0)
+
+  useEffect(() => {
+    void initialize()
+    const unsubscribe = window.api.window.onMaximizedChange((maximized) => {
+      setIsMaximized(maximized)
+    })
+    return unsubscribe
+  }, [initialize, setIsMaximized])
+
+  // Global keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent): void => {
+      const target = e.target as HTMLElement | null
+      const isEditable =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.isContentEditable
+
+      if (e.key === 'Escape' && isScreensaverOpen) {
+        e.preventDefault()
+        setScreensaverOpen(false)
+        return
+      }
+
+      if (e.code === 'Space' && !isEditable) {
+        e.preventDefault()
+        togglePlay()
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isScreensaverOpen, setScreensaverOpen, togglePlay])
+
+  // Global Drag & Drop for files and folders
+  useEffect(() => {
+    const hasFiles = (e: DragEvent): boolean =>
+      Boolean(e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files'))
+
+    const onDragEnter = (e: DragEvent): void => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      dragDepthRef.current += 1
+      if (dragDepthRef.current === 1) {
+        setIsDragging(true)
+      }
+    }
+
+    const onDragOver = (e: DragEvent): void => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      if (e.dataTransfer) {
+        e.dataTransfer.dropEffect = 'copy'
+      }
+    }
+
+    const onDragLeave = (e: DragEvent): void => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+      if (dragDepthRef.current === 0) {
+        setIsDragging(false)
+      }
+    }
+
+    const onDrop = (e: DragEvent): void => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      dragDepthRef.current = 0
+      setIsDragging(false)
+
+      const files = e.dataTransfer?.files
+      if (!files || files.length === 0) return
+
+      const paths: string[] = []
+      for (const file of Array.from(files)) {
+        try {
+          const filePath = window.api.files.getPathForFile(file)
+          if (filePath) paths.push(filePath)
+        } catch {
+          // Ignore entries without a filesystem path
+        }
+      }
+
+      if (paths.length > 0) {
+        void importDroppedPaths(paths)
+      }
+    }
+
+    window.addEventListener('dragenter', onDragEnter)
+    window.addEventListener('dragover', onDragOver)
+    window.addEventListener('dragleave', onDragLeave)
+    window.addEventListener('drop', onDrop)
+
+    return () => {
+      window.removeEventListener('dragenter', onDragEnter)
+      window.removeEventListener('dragover', onDragOver)
+      window.removeEventListener('dragleave', onDragLeave)
+      window.removeEventListener('drop', onDrop)
+    }
+  }, [importDroppedPaths])
+
+  return (
+    <div
+      className={`relative flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg-shell)] text-zinc-100 shadow-2xl backdrop-blur-2xl transition-[border-radius] duration-150 ${
+        isMaximized ? 'rounded-none border-0' : 'rounded-2xl border border-white/[0.08]'
+      }`}
+    >
+      {/* Dynamic Ambient Glow backdrop */}
+      {ambientGlowEnabled && (
+        <div
+          aria-hidden="true"
+          className="ambient-transition pointer-events-none fixed inset-0 z-0"
+          style={{
+            background: [
+              'radial-gradient(ellipse 60% 45% at 20% 0%, rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.22), transparent 65%)',
+              'radial-gradient(ellipse 45% 40% at 90% 10%, rgba(255, 85, 0, 0.10), transparent 60%)',
+              'radial-gradient(ellipse 55% 35% at 50% 100%, rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.14), transparent 70%)'
+            ].join(', ')
+          }}
+        />
+      )}
+
+      <TitleBar />
+      <div className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
+        <Sidebar />
+        <MainContent />
+      </div>
+      <PlayerBar />
+
+      <DropZoneOverlay visible={isDragging} />
+      <AmbientScreensaver />
+
+      {/* Toast Notifications */}
+      <AnimatePresence>
+        {toast && (
+          <motion.div
+            key={toast.id}
+            initial={{ opacity: 0, y: 16, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 10, scale: 0.96 }}
+            transition={{ duration: 0.2 }}
+            className="glass-panel fixed right-5 bottom-[98px] z-50 flex items-center gap-2.5 rounded-xl px-4 py-2.5 text-xs font-medium text-zinc-100 shadow-2xl"
+          >
+            {toast.type === 'success' ? (
+              <CheckCircle2 className="h-4 w-4 text-[#1DB954]" />
+            ) : toast.type === 'error' ? (
+              <AlertCircle className="h-4 w-4 text-red-400" />
+            ) : (
+              <Info className="h-4 w-4 text-zinc-300" />
+            )}
+            <span>{toast.message}</span>
+            <button
+              type="button"
+              onClick={clearToast}
+              aria-label="Закрыть уведомление"
+              className="ml-1 rounded p-0.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  )
+}
+
+export default App
