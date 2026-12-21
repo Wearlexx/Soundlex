@@ -42,11 +42,13 @@ const TRACK_ROW_HEIGHT = 60
 function TrackTable({
   items,
   isPlaylistView,
-  playlistId
+  playlistId,
+  fullHeight = false
 }: {
   items: Track[]
   isPlaylistView: boolean
   playlistId: number | null
+  fullHeight?: boolean
 }): React.JSX.Element {
   const playlists = useAppStore((s) => s.playlists)
   const deleteTrack = useAppStore((s) => s.deleteTrack)
@@ -87,8 +89,10 @@ function TrackTable({
   const virtualRows = virtualizer.getVirtualItems()
 
   return (
-    <div className="glass-card overflow-hidden rounded-2xl">
-      <div className="grid grid-cols-[44px_minmax(0,2fr)_minmax(0,1.2fr)_64px_80px] items-center gap-3 border-b border-white/[0.06] px-4 py-2.5 text-[11px] font-medium tracking-wider text-zinc-500 uppercase">
+    <div
+      className={`glass-card overflow-hidden rounded-2xl ${fullHeight ? 'flex min-h-0 flex-1 flex-col' : ''}`}
+    >
+      <div className="grid shrink-0 grid-cols-[44px_minmax(0,2fr)_minmax(0,1.2fr)_64px_80px] items-center gap-3 border-b border-white/[0.06] px-4 py-2.5 text-[11px] font-medium tracking-wider text-zinc-500 uppercase">
         <span className="text-center">#</span>
         <span>Название</span>
         <span>Альбом</span>
@@ -101,7 +105,7 @@ function TrackTable({
       {/* Virtualized scroll container for smooth 60+ FPS with 500+ tracks */}
       <div
         ref={scrollContainerRef}
-        className="max-h-[calc(100vh-275px)] overflow-y-auto"
+        className={fullHeight ? 'min-h-0 flex-1 overflow-y-auto' : ''}
       >
         <div
           className="relative w-full"
@@ -952,8 +956,12 @@ export function MainContent(): React.JSX.Element {
     </div>
   )
 
+  const isFullHeightView = activeView === 'tracks' || activeView === 'playlist'
+
   return (
-    <main className="relative flex-1 overflow-y-auto px-6 py-5">
+    <main
+      className={`relative flex-1 px-6 py-5 ${isFullHeightView ? 'flex flex-col overflow-hidden' : 'overflow-y-auto'}`}
+    >
       <AnimatePresence mode="wait">
         <motion.div
           key={`${activeView}-${selectedPlaylistId ?? 'none'}`}
@@ -961,7 +969,7 @@ export function MainContent(): React.JSX.Element {
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -8 }}
           transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-          className="relative z-10 flex flex-col"
+          className={`relative z-10 flex flex-col ${isFullHeightView ? 'min-h-0 flex-1' : ''}`}
         >
           {activeView === 'import-url' && <ImportUrlView />}
 
@@ -1067,8 +1075,8 @@ export function MainContent(): React.JSX.Element {
           )}
 
           {activeView === 'tracks' && (
-            <div>
-              <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="mb-5 flex shrink-0 flex-wrap items-end justify-between gap-4">
                 <div>
                   <h1 className="text-2xl font-bold tracking-tight text-white">Все треки</h1>
                   <p className="mt-1 text-xs text-zinc-400">
@@ -1099,14 +1107,14 @@ export function MainContent(): React.JSX.Element {
               {tracks.length === 0 ? (
                 renderEmptyState(false)
               ) : (
-                <TrackTable items={tracks} isPlaylistView={false} playlistId={null} />
+                <TrackTable items={tracks} isPlaylistView={false} playlistId={null} fullHeight />
               )}
             </div>
           )}
 
           {activeView === 'playlist' && (
-            <div>
-              <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="mb-5 flex shrink-0 flex-wrap items-end justify-between gap-4">
                 <div>
                   <div className="mb-1 inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-medium tracking-wide text-zinc-400 uppercase">
                     Плейлист
@@ -1140,6 +1148,7 @@ export function MainContent(): React.JSX.Element {
                   items={playlistTracks}
                   isPlaylistView={true}
                   playlistId={selectedPlaylistId}
+                  fullHeight
                 />
               )}
             </div>
