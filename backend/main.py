@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
@@ -25,7 +26,11 @@ from models import (
 from queue_manager import queue_manager
 from services.deps_checker import check_dependencies, install_dependencies
 from services.ffmpeg_utils import find_ffmpeg
-from services.taskbar_monitor import get_taskbar_state, sync_widget_zorder
+from services.taskbar_monitor import (
+    get_taskbar_state,
+    sync_widget_transform,
+    sync_widget_zorder,
+)
 from services.text_utils import format_user_error
 from ws_manager import broadcaster
 
@@ -205,11 +210,33 @@ async def taskbar_stream(
         last_sig: tuple | None = None
         last_visible: bool | None = None
         stable_start_left: int | None = None
-        idle_ticks = 0
-        zorder_ticks = 0
+        prev_top_px: int | None = None
+        anim_hold_ticks = 0
+        last_emit_at = time.monotonic()
+
         while True:
-            state = await asyncio.to_thread(get_taskbar_state, excluded, last_visible)
+            is_animating = anim_hold_ticks > 0
+            state = await asyncio.to_thread(
+                get_taskbar_state, excluded, last_visible, is_animating
+            )
             last_visible = bool(state.get("visible", True))
+
+            top_px = int(state.get("top_px", 0))
+            height_px = int(state.get("height_px", 48))
+            visible_px = int(state.get("visible_px", 0))
+            moved = prev_top_px is not None and top_px != prev_top_px
+            mid_slide = 0 < visible_px < height_px
+            prev_top_px = top_px
+
+            if moved or mid_slide:
+                anim_hold_ticks = 12
+            elif anim_hold_ticks > 0:
+                anim_hold_ticks -= 1
+            active_anim = moved or mid_slide or anim_hold_ticks > 0
+
+            # Direct 125Hz Win32 transform & Z-order sync BEFORE emitting SSE
+            if widget_hwnd and state.get("found") and (state.get("visible") or active_anim):
+                await asyncio.to_thread(sync_widget_transform, widget_hwnd, state)
 
             raw_start = state.get("start_left_dip")
             if raw_start is None:
@@ -225,26 +252,29 @@ async def taskbar_stream(
                 state.get("height_dip"),
                 state.get("fullscreen"),
             )
+            now = time.monotonic()
             if sig != last_sig:
                 last_sig = sig
-                idle_ticks = 0
-                emit_state = {**state, "start_left_dip": stable_start_left}
+                last_emit_at = now
+                emit_state = {
+                    "supported": state.get("supported", True),
+                    "found": state.get("found", False),
+                    "visible": state.get("visible", True),
+                    "auto_hide": state.get("auto_hide", False),
+                    "fullscreen": state.get("fullscreen", False),
+                    "top_dip": state.get("top_dip", 0),
+                    "bottom_dip": state.get("bottom_dip", 0),
+                    "mon_bottom_dip": state.get("mon_bottom_dip", 0),
+                    "height_dip": state.get("height_dip", 48),
+                    "visible_height_dip": state.get("visible_height_dip", 48),
+                    "start_left_dip": stable_start_left,
+                    "scale": state.get("scale", 1.0),
+                }
                 yield f"data: {json.dumps(emit_state, ensure_ascii=False)}\n\n"
-            else:
-                idle_ticks += 1
-                # Keepalive every ~15s (250 * 0.06s)
-                if idle_ticks >= 250:
-                    idle_ticks = 0
-                    yield ": keepalive\n\n"
+            elif now - last_emit_at >= 15.0:
+                last_emit_at = now
+                yield ": keepalive\n\n"
 
-            if widget_hwnd and state.get("found") and state.get("visible"):
-                zorder_ticks += 1
-                if zorder_ticks >= 5:
-                    zorder_ticks = 0
-                    await asyncio.to_thread(sync_widget_zorder, widget_hwnd, None)
-            else:
-                zorder_ticks = 0
-
-            await asyncio.sleep(0.06)
+            await asyncio.sleep(0.008 if active_anim else 0.025)
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
