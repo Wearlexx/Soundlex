@@ -1,4 +1,3 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Disc3,
   Maximize2,
@@ -12,8 +11,10 @@ import {
   Volume2,
   VolumeX
 } from 'lucide-react'
+import { audioEngine } from '@renderer/audio/audioEngine'
+import { SeekBar } from '@renderer/components/SeekBar'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
-import { formatDuration, toMediaUrl } from '@renderer/utils/format'
+import { toMediaUrl } from '@renderer/utils/format'
 
 export function PlayerBar(): React.JSX.Element {
   const currentTrack = usePlayerStore((s) => s.currentTrack)
@@ -33,43 +34,7 @@ export function PlayerBar(): React.JSX.Element {
   const toggleShuffle = usePlayerStore((s) => s.toggleShuffle)
   const cycleRepeat = usePlayerStore((s) => s.cycleRepeat)
 
-  const [scrubTime, setScrubTime] = useState<number | null>(null)
-  const isScrubbingRef = useRef(false)
-  const scrubValueRef = useRef<number | null>(null)
-
-  const commitScrub = useCallback(
-    (fallbackValue?: number) => {
-      if (!isScrubbingRef.current && scrubValueRef.current === null) return
-      const target = scrubValueRef.current ?? fallbackValue
-      isScrubbingRef.current = false
-      scrubValueRef.current = null
-      setScrubTime(null)
-      if (target !== undefined && Number.isFinite(target)) {
-        seek(target)
-      }
-    },
-    [seek]
-  )
-
-  useEffect(() => {
-    isScrubbingRef.current = false
-    scrubValueRef.current = null
-    setScrubTime(null)
-  }, [currentTrack?.id])
-
-  useEffect(() => {
-    const onPointerFinish = (): void => commitScrub()
-    window.addEventListener('pointerup', onPointerFinish)
-    window.addEventListener('pointercancel', onPointerFinish)
-    return () => {
-      window.removeEventListener('pointerup', onPointerFinish)
-      window.removeEventListener('pointercancel', onPointerFinish)
-    }
-  }, [commitScrub])
-
   const coverUrl = toMediaUrl(currentTrack?.cover_path)
-  const displayTime = scrubTime ?? currentTime
-  const progressPct = duration > 0 ? Math.min(100, (displayTime / duration) * 100) : 0
   const volumePct = (isMuted ? 0 : volume) * 100
 
   return (
@@ -196,54 +161,17 @@ export function PlayerBar(): React.JSX.Element {
           </button>
         </div>
 
-        <div className="flex w-full items-center gap-2.5">
-          <span className="w-9 text-right font-mono text-[10px] text-zinc-500">
-            {formatDuration(displayTime)}
-          </span>
-          <div className="relative flex h-4 flex-1 items-center">
-            <div className="h-1 w-full overflow-hidden rounded-full bg-white/15">
-              <div
-                className="h-full rounded-full"
-                style={{
-                  width: `${progressPct}%`,
-                  background:
-                    'linear-gradient(90deg, rgba(255, 85, 0, 0.9), rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b)))'
-                }}
-              />
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={duration || 1}
-              step={0.1}
-              value={Math.min(displayTime, duration || 1)}
-              onPointerDown={() => {
-                isScrubbingRef.current = true
-              }}
-              onChange={(e) => {
-                const val = Number(e.target.value)
-                if (isScrubbingRef.current) {
-                  scrubValueRef.current = val
-                  setScrubTime(val)
-                } else {
-                  seek(val)
-                }
-              }}
-              onPointerUp={(e) => {
-                commitScrub(Number(e.currentTarget.value))
-              }}
-              onPointerCancel={(e) => {
-                commitScrub(Number(e.currentTarget.value))
-              }}
-              disabled={!currentTrack}
-              aria-label="Позиция воспроизведения"
-              className="sw-range absolute inset-0 h-full w-full"
-            />
-          </div>
-          <span className="w-9 font-mono text-[10px] text-zinc-500">
-            {formatDuration(duration)}
-          </span>
-        </div>
+        <SeekBar
+          trackKey={currentTrack?.id ?? null}
+          currentTime={currentTime}
+          duration={duration}
+          disabled={!currentTrack}
+          isPlaying={isPlaying}
+          onSeek={seek}
+          getLiveTime={() => audioEngine.getEffectiveCurrentTime()}
+          fillBackground="linear-gradient(90deg, rgba(255, 85, 0, 0.9), rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b)))"
+          ariaLabel="Позиция воспроизведения"
+        />
       </div>
 
       {/* Volume + Screensaver */}

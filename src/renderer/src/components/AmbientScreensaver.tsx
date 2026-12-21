@@ -14,10 +14,10 @@ import {
   X
 } from 'lucide-react'
 import type { PlayerSyncState } from '@shared/types'
+import { SeekBar } from '@renderer/components/SeekBar'
 import { rgbToCss } from '@renderer/utils/colorExtractor'
 import {
   formatClockTime,
-  formatDuration,
   formatRussianDate,
   toMediaUrl
 } from '@renderer/utils/format'
@@ -47,37 +47,7 @@ export function AmbientScreensaver(): React.JSX.Element {
   const [state, setState] = useState<PlayerSyncState>(INITIAL_STATE)
   const [now, setNow] = useState<Date>(() => new Date())
   const [visible, setVisible] = useState(true)
-  const [seekDraft, setSeekDraft] = useState<number | null>(null)
-  const isScrubbingRef = useRef(false)
-  const seekDraftRef = useRef<number | null>(null)
   const queueScrollRef = useRef<HTMLDivElement | null>(null)
-
-  const commitSeek = useCallback((fallbackValue?: number): void => {
-    if (!isScrubbingRef.current && seekDraftRef.current === null) return
-    const target = seekDraftRef.current ?? fallbackValue
-    isScrubbingRef.current = false
-    seekDraftRef.current = null
-    setSeekDraft(null)
-    if (target !== undefined && Number.isFinite(target)) {
-      window.api.playerSync.sendCommand({ type: 'seek', time: target })
-    }
-  }, [])
-
-  useEffect(() => {
-    isScrubbingRef.current = false
-    seekDraftRef.current = null
-    setSeekDraft(null)
-  }, [state.track?.id])
-
-  useEffect(() => {
-    const onPointerFinish = (): void => commitSeek()
-    window.addEventListener('pointerup', onPointerFinish)
-    window.addEventListener('pointercancel', onPointerFinish)
-    return () => {
-      window.removeEventListener('pointerup', onPointerFinish)
-      window.removeEventListener('pointercancel', onPointerFinish)
-    }
-  }, [commitSeek])
 
   const queueTracks = state.queue.length > 0 ? state.queue : state.track ? [state.track] : []
   const queueVirtualizer = useVirtualizer({
@@ -145,9 +115,6 @@ export function AmbientScreensaver(): React.JSX.Element {
 
   const coverUrl = toMediaUrl(state.track?.cover_path)
   const ambient = state.ambientColor ?? { r: 29, g: 185, b: 84 }
-  const displayTime = seekDraft ?? state.currentTime
-  const progressPct =
-    state.duration > 0 ? Math.min(100, (displayTime / state.duration) * 100) : 0
 
   return (
     <motion.div
@@ -350,51 +317,17 @@ export function AmbientScreensaver(): React.JSX.Element {
       {/* BOTTOM CENTER: Floating glass dock bar with synced progress */}
       <footer className="fixed right-0 bottom-8 left-0 z-30 flex flex-col items-center gap-2.5 px-6">
         {state.track && (
-          <div className="flex w-full max-w-md items-center gap-2.5 rounded-full border border-white/[0.1] bg-[rgba(14,16,24,0.58)] px-3.5 py-1.5 backdrop-blur-xl">
-            <span className="w-9 text-right font-mono text-[10px] text-white/60">
-              {formatDuration(displayTime)}
-            </span>
-            <div className="relative flex h-3.5 flex-1 items-center">
-              <div className="h-1 w-full overflow-hidden rounded-full bg-white/15">
-                <div
-                  className="h-full rounded-full"
-                  style={{
-                    width: `${progressPct}%`,
-                    background: `linear-gradient(90deg, ${rgbToCss(ambient, 0.9)}, #38bdf8)`
-                  }}
-                />
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={state.duration || 1}
-                step={0.1}
-                value={Math.min(displayTime, state.duration || 1)}
-                onPointerDown={() => {
-                  isScrubbingRef.current = true
-                }}
-                onChange={(e) => {
-                  const val = Number(e.target.value)
-                  if (isScrubbingRef.current) {
-                    seekDraftRef.current = val
-                    setSeekDraft(val)
-                  } else {
-                    window.api.playerSync.sendCommand({ type: 'seek', time: val })
-                  }
-                }}
-                onPointerUp={(e) => {
-                  commitSeek(Number(e.currentTarget.value))
-                }}
-                onPointerCancel={(e) => {
-                  commitSeek(Number(e.currentTarget.value))
-                }}
-                aria-label="Перемотка трека"
-                className="sw-range absolute inset-0 h-full w-full"
-              />
-            </div>
-            <span className="w-9 font-mono text-[10px] text-white/60">
-              {formatDuration(state.duration)}
-            </span>
+          <div className="flex w-full max-w-md items-center rounded-full border border-white/[0.1] bg-[rgba(14,16,24,0.58)] px-3.5 py-1 backdrop-blur-xl">
+            <SeekBar
+              trackKey={state.track.id}
+              currentTime={state.currentTime}
+              duration={state.duration}
+              isPlaying={state.isPlaying}
+              onSeek={(time) => window.api.playerSync.sendCommand({ type: 'seek', time })}
+              timeClassName="w-9 font-mono text-[10px] text-white/60"
+              fillBackground={`linear-gradient(90deg, ${rgbToCss(ambient, 0.9)}, #38bdf8)`}
+              ariaLabel="Перемотка трека"
+            />
           </div>
         )}
         <div className="flex max-w-4xl items-center gap-5 rounded-full border border-white/[0.15] bg-[rgba(14,16,24,0.72)] py-2.5 pr-3 pl-3 shadow-[0_20px_60px_rgba(0,0,0,0.75)] backdrop-blur-2xl">

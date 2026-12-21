@@ -32,6 +32,10 @@ class AudioEngine {
   private callbacks: AudioEngineCallbacks = {}
   private currentSrc: string | null = null
   private pendingSeek: number | null = null
+  private isSeeking = false
+  private seekTarget: number | null = null
+  private seekLockUntil = 0
+  private seekRetriesLeft = 0
   private volume = 0.75
   private muted = false
 
@@ -46,10 +50,32 @@ class AudioEngine {
     audio.volume = this.muted ? 0 : this.volume
 
     audio.addEventListener('timeupdate', () => {
+      if (audio.seeking || (this.isSeeking && performance.now() < this.seekLockUntil)) {
+        return
+      }
       this.callbacks.onTimeUpdate?.(audio.currentTime || 0)
     })
     audio.addEventListener('seeked', () => {
-      this.callbacks.onTimeUpdate?.(audio.currentTime || 0)
+      const actual = audio.currentTime || 0
+      if (
+        this.seekTarget !== null &&
+        this.seekRetriesLeft > 0 &&
+        Math.abs(actual - this.seekTarget) > 2.0
+      ) {
+        this.seekRetriesLeft -= 1
+        this.seekLockUntil = performance.now() + 600
+        try {
+          audio.currentTime = this.seekTarget
+          return
+        } catch {
+          // Fall through and release seek lock
+        }
+      }
+      this.isSeeking = false
+      this.seekTarget = null
+      this.seekLockUntil = 0
+      this.seekRetriesLeft = 0
+      this.callbacks.onTimeUpdate?.(actual)
     })
     audio.addEventListener('loadedmetadata', () => {
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
@@ -144,12 +170,20 @@ class AudioEngine {
       audio.load()
       this.currentSrc = null
       this.pendingSeek = null
+      this.isSeeking = false
+      this.seekTarget = null
+      this.seekLockUntil = 0
+      this.seekRetriesLeft = 0
       return
     }
 
     if (this.currentSrc !== src) {
       this.currentSrc = src
       this.pendingSeek = null
+      this.isSeeking = false
+      this.seekTarget = null
+      this.seekLockUntil = 0
+      this.seekRetriesLeft = 0
       audio.src = src
       audio.currentTime = 0
       audio.load()
@@ -190,18 +224,37 @@ class AudioEngine {
     const nonNegative = Math.max(0, seconds)
     if (audio.readyState < 1) {
       this.pendingSeek = nonNegative
+      this.isSeeking = true
+      this.seekTarget = nonNegative
+      this.seekLockUntil = performance.now() + 1500
+      this.seekRetriesLeft = 1
       return
     }
     const clamped =
       Number.isFinite(audio.duration) && audio.duration > 0
         ? Math.min(audio.duration, nonNegative)
         : nonNegative
+    this.isSeeking = true
+    this.seekTarget = clamped
+    this.seekLockUntil = performance.now() + 600
+    this.seekRetriesLeft = 1
     try {
       audio.currentTime = clamped
       this.pendingSeek = null
     } catch {
       this.pendingSeek = clamped
     }
+  }
+
+  public isSeekingActive(): boolean {
+    return Boolean(this.audio?.seeking) || (this.isSeeking && performance.now() < this.seekLockUntil)
+  }
+
+  public getEffectiveCurrentTime(): number {
+    if (this.isSeekingActive() && this.seekTarget !== null) {
+      return this.seekTarget
+    }
+    return this.audio?.currentTime ?? 0
   }
 
   public setVolume(volume: number): void {
