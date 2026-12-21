@@ -320,14 +320,19 @@ export function applyTaskbarState(state: TaskbarState): void {
     return
   }
 
-  // Taskbar is visible: seat cleanly and show immediately (zero delay)
+  // Taskbar is visible: seat cleanly and show immediately (on win32, keep live slide Y untouched)
   const wasHidden = hiddenByTaskbar || !win.isVisible()
   hiddenByTaskbar = false
-  if (wasHidden || !isWidgetExpanded) {
-    moveIfChanged(win, targetX, targetY)
-  }
   if (wasHidden) {
+    moveIfChanged(win, targetX, targetY)
     win.showInactive()
+  } else if (!isWidgetExpanded) {
+    if (process.platform === 'win32') {
+      const [, curY] = win.getPosition()
+      moveIfChanged(win, targetX, curY)
+    } else {
+      moveIfChanged(win, targetX, targetY)
+    }
   }
   sendTaskbarVisibility(win, true)
   if (!isWidgetExpanded) {
