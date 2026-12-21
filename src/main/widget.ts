@@ -1,25 +1,28 @@
-import { app, BrowserWindow, screen } from 'electron'
+import { app, BrowserWindow, screen, type Rectangle } from 'electron'
 import fs from 'fs'
 import path from 'path'
 import { getLatestPlayerState } from './ipc'
 
 export const WIDGET_WIDTH = 360
-export const WIDGET_HEIGHT = 340
+export const WIDGET_HEIGHT = 412
+const BOUNDS_VERSION = 2
+const DEFAULT_TRAY_OFFSET = 180
+const TOPMOST_GUARD_MS = 2500
 
 interface SavedBounds {
+  version: number
   x: number
-  y: number
 }
 
 interface DragState {
   startMouseX: number
-  startMouseY: number
   startWinX: number
-  startWinY: number
 }
 
 let widgetWindow: BrowserWindow | null = null
 let dragState: DragState | null = null
+let topMostGuardTimer: ReturnType<typeof setInterval> | null = null
+let displayMetricsListener: (() => void) | null = null
 
 function getBoundsPath(): string {
   return path.join(app.getPath('userData'), 'widget-bounds.json')
@@ -30,63 +33,108 @@ function readSavedBounds(): SavedBounds | null {
     const file = getBoundsPath()
     if (!fs.existsSync(file)) return null
     const raw = JSON.parse(fs.readFileSync(file, 'utf-8')) as Partial<SavedBounds>
-    if (typeof raw.x === 'number' && typeof raw.y === 'number' && Number.isFinite(raw.x) && Number.isFinite(raw.y)) {
-      return { x: Math.round(raw.x), y: Math.round(raw.y) }
+    if (
+      raw.version === BOUNDS_VERSION &&
+      typeof raw.x === 'number' &&
+      Number.isFinite(raw.x)
+    ) {
+      return { version: BOUNDS_VERSION, x: Math.round(raw.x) }
     }
+    // Ignore legacy v1 floating desktop coordinates
     return null
   } catch {
     return null
   }
 }
 
-function saveBounds(x: number, y: number): void {
+function saveBounds(x: number): void {
   try {
     const file = getBoundsPath()
     fs.mkdirSync(path.dirname(file), { recursive: true })
-    fs.writeFileSync(file, JSON.stringify({ x: Math.round(x), y: Math.round(y) }), 'utf-8')
+    const payload: SavedBounds = { version: BOUNDS_VERSION, x: Math.round(x) }
+    fs.writeFileSync(file, JSON.stringify(payload), 'utf-8')
   } catch {
     // Ignore persistence errors
   }
 }
 
-export function clampPositionToWorkAreas(
-  candidate: SavedBounds | null,
-  workAreas: Array<{ x: number; y: number; width: number; height: number }>,
-  primaryWorkArea: { x: number; y: number; width: number; height: number },
+function getDockedY(displayBounds: Rectangle, winHeight = WIDGET_HEIGHT): number {
+  return Math.round(displayBounds.y + displayBounds.height - winHeight)
+}
+
+export function clampPositionToTaskbar(
+  candidateX: number | null,
+  displayBoundsList: Rectangle[],
+  primaryBounds: Rectangle,
   winWidth = WIDGET_WIDTH,
   winHeight = WIDGET_HEIGHT
-): SavedBounds {
-  const defaultPos: SavedBounds = {
-    x: Math.round(primaryWorkArea.x + (primaryWorkArea.width - winWidth) / 2),
-    y: Math.round(primaryWorkArea.y + primaryWorkArea.height - winHeight - 6)
-  }
-
-  if (!candidate) return defaultPos
-
-  // Ensure the bottom pill anchor strip stays visible on at least one display
-  const pillCenterX = candidate.x + winWidth / 2
-  const pillBottomY = candidate.y + winHeight - 36
-
-  const visibleOnSomeDisplay = workAreas.some(
-    (area) =>
-      pillCenterX >= area.x + 20 &&
-      pillCenterX <= area.x + area.width - 20 &&
-      pillBottomY >= area.y + 20 &&
-      pillBottomY <= area.y + area.height
+): { x: number; y: number } {
+  const defaultX = Math.round(
+    primaryBounds.x + primaryBounds.width - winWidth - DEFAULT_TRAY_OFFSET
   )
 
-  if (!visibleOnSomeDisplay) return defaultPos
+  if (candidateX === null || !Number.isFinite(candidateX)) {
+    return {
+      x: Math.max(
+        primaryBounds.x,
+        Math.min(primaryBounds.x + primaryBounds.width - winWidth, defaultX)
+      ),
+      y: getDockedY(primaryBounds, winHeight)
+    }
+  }
+
+  const pillCenterX = candidateX + winWidth / 2
+  const matchedDisplay =
+    displayBoundsList.find(
+      (b) => pillCenterX >= b.x && pillCenterX <= b.x + b.width
+    ) ?? primaryBounds
+
+  const clampedX = Math.max(
+    matchedDisplay.x,
+    Math.min(matchedDisplay.x + matchedDisplay.width - winWidth, Math.round(candidateX))
+  )
 
   return {
-    x: Math.round(candidate.x),
-    y: Math.round(candidate.y)
+    x: clampedX,
+    y: getDockedY(matchedDisplay, winHeight)
   }
 }
 
-function getInitialPosition(): SavedBounds {
-  const primary = screen.getPrimaryDisplay().workArea
-  const allAreas = screen.getAllDisplays().map((d) => d.workArea)
-  return clampPositionToWorkAreas(readSavedBounds(), allAreas, primary)
+function getInitialPosition(): { x: number; y: number } {
+  const primary = screen.getPrimaryDisplay().bounds
+  const allBounds = screen.getAllDisplays().map((d) => d.bounds)
+  const saved = readSavedBounds()
+  return clampPositionToTaskbar(saved ? saved.x : null, allBounds, primary)
+}
+
+function assertWidgetOnTop(win: BrowserWindow | null): void {
+  if (!win || win.isDestroyed() || !win.isVisible()) return
+  try {
+    win.setAlwaysOnTop(true, 'screen-saver')
+  } catch {
+    // Ignore platform-specific errors
+  }
+}
+
+function redockWidgetToTaskbar(win: BrowserWindow | null): void {
+  if (!win || win.isDestroyed()) return
+  const [currentX] = win.getPosition()
+  const primary = screen.getPrimaryDisplay().bounds
+  const allBounds = screen.getAllDisplays().map((d) => d.bounds)
+  const pos = clampPositionToTaskbar(currentX, allBounds, primary)
+  win.setPosition(pos.x, pos.y)
+  assertWidgetOnTop(win)
+}
+
+function clearGuards(): void {
+  if (topMostGuardTimer) {
+    clearInterval(topMostGuardTimer)
+    topMostGuardTimer = null
+  }
+  if (displayMetricsListener) {
+    screen.removeListener('display-metrics-changed', displayMetricsListener)
+    displayMetricsListener = null
+  }
 }
 
 export function createWidgetWindow(): BrowserWindow {
@@ -121,13 +169,13 @@ export function createWidgetWindow(): BrowserWindow {
   })
 
   try {
-    win.setAlwaysOnTop(true, 'floating')
+    win.setAlwaysOnTop(true, 'screen-saver')
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
   } catch {
     // Ignore platform-specific flags
   }
 
-  // Click-through everywhere outside interactive widget capsule/popover
+  // Click-through everywhere outside interactive widget capsule/card
   win.setIgnoreMouseEvents(true, { forward: true })
 
   win.webContents.on('did-finish-load', () => {
@@ -139,10 +187,22 @@ export function createWidgetWindow(): BrowserWindow {
   win.once('ready-to-show', () => {
     if (!win.isDestroyed()) {
       win.showInactive()
+      assertWidgetOnTop(win)
     }
   })
 
+  win.on('show', () => assertWidgetOnTop(win))
+  win.on('blur', () => assertWidgetOnTop(win))
+
+  clearGuards()
+  displayMetricsListener = () => redockWidgetToTaskbar(win)
+  screen.on('display-metrics-changed', displayMetricsListener)
+  topMostGuardTimer = setInterval(() => {
+    assertWidgetOnTop(win)
+  }, TOPMOST_GUARD_MS)
+
   win.on('closed', () => {
+    clearGuards()
     widgetWindow = null
     dragState = null
   })
@@ -175,7 +235,9 @@ export function toggleWidgetVisibility(): boolean {
     win.hide()
     return false
   }
+  redockWidgetToTaskbar(win)
   win.showInactive()
+  assertWidgetOnTop(win)
   return true
 }
 
@@ -186,41 +248,43 @@ export function setWidgetIgnoreMouseEvents(ignore: boolean): void {
   win.setIgnoreMouseEvents(ignore, { forward: true })
 }
 
-export function startWidgetDrag(screenX: number, screenY: number): void {
+export function startWidgetDrag(screenX: number, _screenY: number): void {
   const win = getWidgetWindow()
   if (!win) return
-  const [x, y] = win.getPosition()
+  const [x] = win.getPosition()
   dragState = {
     startMouseX: screenX,
-    startMouseY: screenY,
-    startWinX: x,
-    startWinY: y
+    startWinX: x
   }
   win.setIgnoreMouseEvents(false, { forward: true })
 }
 
-export function moveWidgetDrag(screenX: number, screenY: number): void {
+export function moveWidgetDrag(screenX: number, _screenY: number): void {
   const win = getWidgetWindow()
   if (!win || !dragState) return
-  const nextX = Math.round(dragState.startWinX + (screenX - dragState.startMouseX))
-  const nextY = Math.round(dragState.startWinY + (screenY - dragState.startMouseY))
-  win.setPosition(nextX, nextY)
+  const rawX = Math.round(dragState.startWinX + (screenX - dragState.startMouseX))
+  const primary = screen.getPrimaryDisplay().bounds
+  const allBounds = screen.getAllDisplays().map((d) => d.bounds)
+  const pos = clampPositionToTaskbar(rawX, allBounds, primary)
+  win.setPosition(pos.x, pos.y)
 }
 
 export function endWidgetDrag(): void {
   const win = getWidgetWindow()
   if (win && dragState) {
-    const [x, y] = win.getPosition()
-    saveBounds(x, y)
+    const [x] = win.getPosition()
+    saveBounds(x)
   }
   dragState = null
+  assertWidgetOnTop(win)
 }
 
 export function destroyWidgetWindow(): void {
+  clearGuards()
   const win = getWidgetWindow()
   if (win) {
-    const [x, y] = win.getPosition()
-    saveBounds(x, y)
+    const [x] = win.getPosition()
+    saveBounds(x)
     win.destroy()
   }
   widgetWindow = null
