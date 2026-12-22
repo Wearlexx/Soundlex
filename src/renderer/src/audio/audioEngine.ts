@@ -79,7 +79,7 @@ class AudioEngine {
     }
   }
 
-  private createWarmReverbIR(ctx: AudioContext, durationSec = 2.8): AudioBuffer {
+  private createWarmReverbIR(ctx: BaseAudioContext, durationSec = 2.8): AudioBuffer {
     const sampleRate = ctx.sampleRate
     const length = Math.max(1, Math.round(sampleRate * durationSec))
     const buffer = ctx.createBuffer(2, length, sampleRate)
@@ -115,10 +115,11 @@ class AudioEngine {
       }
     }
 
-    const rms = Math.sqrt(energySum / (length * 2))
-    if (rms > 1e-6) {
-      const targetRms = 0.08
-      const normGain = targetRms / rms
+    // Per-channel L2 energy norm (NOT per-sample RMS!) keeps convolution gain at ~0 dB regardless of length/SR
+    const l2Norm = Math.sqrt(energySum / 2)
+    if (l2Norm > 1e-6) {
+      const targetL2 = 0.85
+      const normGain = targetL2 / l2Norm
       for (let ch = 0; ch < 2; ch++) {
         const data = buffer.getChannelData(ch)
         for (let i = 0; i < length; i++) {
@@ -128,6 +129,10 @@ class AudioEngine {
     }
 
     return buffer
+  }
+
+  public buildWarmReverbIR(ctx: BaseAudioContext, durationSec = 2.8): AudioBuffer {
+    return this.createWarmReverbIR(ctx, durationSec)
   }
 
   private ensureAudio(): HTMLAudioElement | null {
@@ -234,11 +239,11 @@ class AudioEngine {
       convolver.normalize = false
       convolver.buffer = this.createWarmReverbIR(ctx, 2.8)
 
-      compressor.threshold.value = -10
-      compressor.knee.value = 18
-      compressor.ratio.value = 6
-      compressor.attack.value = 0.005
-      compressor.release.value = 0.18
+      compressor.threshold.value = -2
+      compressor.knee.value = 6
+      compressor.ratio.value = 12
+      compressor.attack.value = 0.003
+      compressor.release.value = 0.15
 
       analyser.fftSize = 256
       analyser.smoothingTimeConstant = 0.82
@@ -288,8 +293,9 @@ class AudioEngine {
   private applyReverbMix(immediate = false): void {
     if (!this.audioCtx || !this.dryGainNode || !this.wetGainNode) return
     const mix = Math.max(0, Math.min(0.8, this.reverbPercent / 100))
-    const targetDry = mix <= 0.001 ? 1.0 : Math.max(0.55, 1.0 - mix * 0.42)
-    const targetWet = mix <= 0.001 ? 0.0 : mix * 1.15
+    // Low-passed IR has higher gain in bass/mids than white noise; keep wet curve balanced so loudness stays flat 0%..80%
+    const targetWet = mix <= 0.001 ? 0.0 : mix * 0.58
+    const targetDry = mix <= 0.001 ? 1.0 : Math.sqrt(Math.max(0.45, 1.0 - Math.pow(mix * 0.7, 2)))
 
     if (immediate) {
       this.dryGainNode.gain.value = targetDry

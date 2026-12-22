@@ -35,13 +35,13 @@ def build_effect_filter(input_sample_rate: int, speed: float, reverb: float) -> 
 
     if safe_reverb > 0.5:
         wet = min(0.80, safe_reverb / 100.0)
-        in_gain = round(max(0.55, 1.0 - wet * 0.35), 3)
-        out_gain = round(min(0.95, 0.85 + wet * 0.10), 3)
+        in_gain = round(max(0.65, 1.0 - wet * 0.30), 3)
+        out_gain = 0.85
         # Prime-spaced echo taps for smooth, non-metallic atmospheric reverb tail
-        d1 = round(min(0.85, 0.55 * wet + 0.08), 3)
-        d2 = round(min(0.75, 0.44 * wet + 0.05), 3)
-        d3 = round(min(0.60, 0.32 * wet + 0.03), 3)
-        d4 = round(min(0.45, 0.22 * wet + 0.02), 3)
+        d1 = round(min(0.60, 0.48 * wet + 0.05), 3)
+        d2 = round(min(0.48, 0.36 * wet + 0.03), 3)
+        d3 = round(min(0.36, 0.25 * wet + 0.02), 3)
+        d4 = round(min(0.24, 0.16 * wet + 0.01), 3)
         filters.append(
             f"aecho={in_gain}:{out_gain}:61|113|197|331:{d1}|{d2}|{d3}|{d4}"
         )
