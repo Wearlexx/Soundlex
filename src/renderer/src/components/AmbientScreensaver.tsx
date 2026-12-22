@@ -4,7 +4,6 @@ import { motion, AnimatePresence } from 'framer-motion'
 import {
   Disc3,
   ListMusic,
-  Minus,
   Pause,
   Play,
   Repeat,
@@ -176,10 +175,6 @@ export function AmbientScreensaver(): React.JSX.Element {
       void window.api.screensaver.close()
       setVisible(true)
     }, 220)
-  }, [])
-
-  const handleMinimize = useCallback((): void => {
-    void window.api.screensaver.minimize()
   }, [])
 
   const handleStageWheel = useCallback((e: React.WheelEvent<HTMLDivElement>): void => {
@@ -426,7 +421,7 @@ export function AmbientScreensaver(): React.JSX.Element {
       initial={{ opacity: 0 }}
       animate={{ opacity: visible ? 1 : 0 }}
       transition={{ duration: 0.28, ease: 'easeOut' }}
-      className="relative h-screen w-screen overflow-hidden bg-[#05060a] text-white select-none"
+      className="fixed inset-0 h-screen w-screen overflow-hidden bg-[#05060a] text-white select-none"
     >
       {/* Fullscreen heavily blurred & darkened cover background (bass-reactive wrapper) */}
       <div
@@ -1044,17 +1039,8 @@ export function AmbientScreensaver(): React.JSX.Element {
 
           <div className="h-7 w-px bg-white/10" />
 
-          {/* Minimize & Close buttons */}
+          {/* Close button */}
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={handleMinimize}
-              title="Свернуть"
-              aria-label="Свернуть"
-              className="flex h-9 w-9 items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/10 hover:text-white"
-            >
-              <Minus className="h-4 w-4" />
-            </button>
             <button
               type="button"
               onClick={handleClose}
