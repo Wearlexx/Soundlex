@@ -72,6 +72,7 @@ const api: ElectronAPI = {
   screensaver: {
     open: () => ipcRenderer.invoke('screensaver:open'),
     openWithVideo: () => ipcRenderer.invoke('screensaver:open-with-video'),
+    openWithKaraoke: () => ipcRenderer.invoke('screensaver:open-with-karaoke'),
     close: () => ipcRenderer.invoke('screensaver:close'),
     minimize: () => ipcRenderer.invoke('screensaver:minimize'),
     toggle: () => ipcRenderer.invoke('screensaver:toggle'),
@@ -92,6 +93,15 @@ const api: ElectronAPI = {
       ipcRenderer.on('screensaver:auto-video', listener)
       return () => {
         ipcRenderer.removeListener('screensaver:auto-video', listener)
+      }
+    },
+    onAutoKaraoke: (cb) => {
+      const listener = () => {
+        cb()
+      }
+      ipcRenderer.on('screensaver:auto-karaoke', listener)
+      return () => {
+        ipcRenderer.removeListener('screensaver:auto-karaoke', listener)
       }
     },
     publishBassLevel: (level) => {

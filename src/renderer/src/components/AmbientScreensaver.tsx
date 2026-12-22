@@ -9,6 +9,7 @@ import {
   Heart,
   ListMusic,
   Loader2,
+  Mic2,
   Pause,
   Play,
   RefreshCw,
@@ -20,7 +21,8 @@ import {
   Sparkles,
   X
 } from 'lucide-react'
-import type { MusicVideoResult, PlayerSyncState, ThemeConfig, Track } from '@shared/types'
+import type { LyricsResult, MusicVideoResult, PlayerSyncState, ThemeConfig, Track } from '@shared/types'
+import { KaraokeOverlay } from '@renderer/components/KaraokeOverlay'
 import { SeekBar } from '@renderer/components/SeekBar'
 import { rgbToCss } from '@renderer/utils/colorExtractor'
 import {
@@ -145,12 +147,18 @@ export function AmbientScreensaver(): React.JSX.Element {
   const [showVinyl, setShowVinyl] = useState(true)
   const [showQueue, setShowQueue] = useState(false)
   const [showVideo, setShowVideo] = useState(false)
+  const [showKaraoke, setShowKaraoke] = useState(false)
   const [cinemaMode, setCinemaMode] = useState(false)
   const [cinemaHintVisible, setCinemaHintVisible] = useState(false)
   const [videoLoading, setVideoLoading] = useState(false)
   const [videoInfo, setVideoInfo] = useState<MusicVideoResult | null>(null)
   const [videoError, setVideoError] = useState<string | null>(null)
   const [excludedVideoIds, setExcludedVideoIds] = useState<string[]>([])
+  const [lyricsLoading, setLyricsLoading] = useState(false)
+  const [lyricsInfo, setLyricsInfo] = useState<LyricsResult | null>(null)
+  const [lyricsError, setLyricsError] = useState<string | null>(null)
+  const [excludedLyricIds, setExcludedLyricIds] = useState<number[]>([])
+  const [lyricOffset, setLyricOffset] = useState(0)
   const [themeConfig, setThemeConfig] = useState<ThemeConfig | null>(null)
   const [videoReady, setVideoReady] = useState(false)
 
@@ -158,6 +166,7 @@ export function AmbientScreensaver(): React.JSX.Element {
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const cinemaHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastVideoTrackIdRef = useRef<number | null>(null)
+  const lastLyricsTrackIdRef = useRef<number | null>(null)
   const bgCoverWrapRef = useRef<HTMLDivElement | null>(null)
   const vignetteRef = useRef<HTMLDivElement | null>(null)
   const dockCoverRef = useRef<HTMLDivElement | null>(null)
@@ -231,13 +240,98 @@ export function AmbientScreensaver(): React.JSX.Element {
       setExcludedVideoIds([])
     })
 
+    const unsubAutoKaraoke = window.api.screensaver.onAutoKaraoke(() => {
+      setShowKaraoke(true)
+      setCinemaMode(false)
+      setExcludedLyricIds([])
+    })
+
     return () => {
       active = false
       unsubState()
       unsubTheme()
       unsubAutoVideo()
+      unsubAutoKaraoke()
     }
   }, [])
+
+  // Reset excluded lyrics candidates & offset when switching tracks
+  useEffect(() => {
+    const tid = state.track?.id ?? null
+    if (tid !== lastLyricsTrackIdRef.current) {
+      lastLyricsTrackIdRef.current = tid
+      setExcludedLyricIds([])
+      setLyricsInfo(null)
+      setLyricsError(null)
+      setLyricOffset(0)
+    }
+  }, [state.track?.id])
+
+  // Fetch synced lyrics when Karaoke mode is enabled
+  useEffect(() => {
+    if (!showKaraoke || !state.track) {
+      setLyricsLoading(false)
+      return
+    }
+
+    const controller = new AbortController()
+    let active = true
+    setLyricsLoading(true)
+    setLyricsError(null)
+
+    const run = async (): Promise<void> => {
+      try {
+        const baseUrl = await window.api.backend.getUrl()
+        const resp = await fetch(`${baseUrl}/api/lyrics/find`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            track_id: state.track?.id ?? null,
+            title: state.track?.title ?? '',
+            artist: state.track?.artist ?? '',
+            album: state.track?.album ?? '',
+            duration: state.track?.duration ?? state.duration ?? 0,
+            file_path: state.track?.file_path ?? null,
+            exclude_ids: excludedLyricIds,
+            force_refresh: excludedLyricIds.length > 0
+          })
+        })
+        if (!active) return
+        if (!resp.ok) {
+          throw new Error(`HTTP ${resp.status}`)
+        }
+        const data = (await resp.json()) as LyricsResult
+        if (!active) return
+        setLyricsInfo(data)
+        setLyricsError(data.found ? null : (data.message ?? 'Текст песни не найден'))
+      } catch (err) {
+        if (!active || (err instanceof Error && err.name === 'AbortError')) return
+        setLyricsInfo({ found: false, synced: false, lines: [], message: 'Не удалось загрузить текст' })
+        setLyricsError('Не удалось загрузить текст песни')
+      } finally {
+        if (active) setLyricsLoading(false)
+      }
+    }
+
+    void run()
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [showKaraoke, state.track?.id, excludedLyricIds])
+
+  const handleNextLyricsVariant = useCallback((): void => {
+    if (typeof lyricsInfo?.lrclib_id === 'number') {
+      setExcludedLyricIds((prev) =>
+        prev.includes(lyricsInfo.lrclib_id as number)
+          ? prev
+          : [...prev, lyricsInfo.lrclib_id as number]
+      )
+    } else {
+      setExcludedLyricIds((prev) => [...prev])
+    }
+  }, [lyricsInfo?.lrclib_id])
 
   // Reset excluded clip candidates when switching tracks
   useEffect(() => {
@@ -357,6 +451,8 @@ export function AmbientScreensaver(): React.JSX.Element {
           if (prev) setCinemaMode(false)
           return !prev
         })
+      } else if (e.key === 'l' || e.key === 'L' || e.key === 'д' || e.key === 'Д') {
+        setShowKaraoke((prev) => !prev)
       } else if (e.key === 'h' || e.key === 'H' || e.key === 'р' || e.key === 'Р') {
         setCinemaMode((prev) => !prev)
       }
@@ -811,6 +907,24 @@ export function AmbientScreensaver(): React.JSX.Element {
 
         <button
           type="button"
+          onClick={() => setShowKaraoke((prev) => !prev)}
+          title="Караоке — синхронный текст песни (L)"
+          className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-medium transition-colors ${
+            showKaraoke
+              ? 'bg-violet-500/30 text-violet-100 ring-1 ring-violet-400/55'
+              : 'text-white/70 hover:bg-white/[0.08] hover:text-white'
+          }`}
+        >
+          {lyricsLoading ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Mic2 className="h-3.5 w-3.5" />
+          )}
+          <span>Караоке</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setCinemaMode((v) => !v)}
           title="Режим кино — скрыть интерфейс (H)"
           aria-label="Режим кино"
@@ -973,14 +1087,33 @@ export function AmbientScreensaver(): React.JSX.Element {
         )}
       </AnimatePresence>
 
-      {/* CENTER STAGE: Orbital / Circular 3D Track Card Carousel */}
+      {/* CENTER STAGE: Orbital / Circular 3D Track Card Carousel OR Synchronized Karaoke */}
       <main
-        onWheel={handleStageWheel}
-        className={`fixed inset-0 z-20 flex flex-col items-center justify-center pt-10 pb-20 transition-all duration-500 ${
+        onWheel={showKaraoke ? undefined : handleStageWheel}
+        className={`fixed inset-0 z-20 flex flex-col items-center justify-center transition-all duration-500 ${
+          showKaraoke ? 'pt-24 pb-28' : 'pt-10 pb-20'
+        } ${
           cinemaMode ? 'pointer-events-none scale-95 opacity-0' : 'scale-100 opacity-100'
         }`}
       >
-        {carouselSlots.length === 0 ? (
+        {showKaraoke ? (
+          <KaraokeOverlay
+            lyrics={lyricsInfo}
+            loading={lyricsLoading}
+            error={lyricsError}
+            currentTime={state.currentTime}
+            duration={state.duration}
+            speed={speed}
+            isPlaying={state.isPlaying}
+            ambientColor={ambient}
+            hasVideoBackground={Boolean(showVideo && videoReady && videoInfo?.stream_url)}
+            syncOffset={lyricOffset}
+            onSyncOffsetChange={setLyricOffset}
+            onNextVariant={handleNextLyricsVariant}
+            onSeek={(time) => window.api.playerSync.sendCommand({ type: 'seek', time })}
+            onClose={() => setShowKaraoke(false)}
+          />
+        ) : carouselSlots.length === 0 ? (
           <div className="rounded-3xl border border-dashed border-white/15 bg-black/30 px-10 py-12 text-center backdrop-blur-xl">
             <Disc3 className="mx-auto mb-3 h-12 w-12 text-sky-300/60" />
             <div className="text-base font-semibold text-white">Soundlex</div>

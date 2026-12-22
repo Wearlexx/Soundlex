@@ -129,6 +129,9 @@ export function initDatabase(): Database.Database {
       is_favorite INTEGER NOT NULL DEFAULT 0,
       music_video_id TEXT,
       music_video_title TEXT,
+      lyrics_lrc TEXT,
+      lyrics_plain TEXT,
+      lyrics_source TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -190,6 +193,15 @@ export function initDatabase(): Database.Database {
   }
   if (!columns.some((c) => c.name === 'music_video_title')) {
     db.exec(`ALTER TABLE tracks ADD COLUMN music_video_title TEXT`)
+  }
+  if (!columns.some((c) => c.name === 'lyrics_lrc')) {
+    db.exec(`ALTER TABLE tracks ADD COLUMN lyrics_lrc TEXT`)
+  }
+  if (!columns.some((c) => c.name === 'lyrics_plain')) {
+    db.exec(`ALTER TABLE tracks ADD COLUMN lyrics_plain TEXT`)
+  }
+  if (!columns.some((c) => c.name === 'lyrics_source')) {
+    db.exec(`ALTER TABLE tracks ADD COLUMN lyrics_source TEXT`)
   }
 
   // Safe idempotent migration for existing databases without playlist sync columns

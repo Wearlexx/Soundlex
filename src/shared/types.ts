@@ -162,6 +162,7 @@ export type PlayerCommand =
   | { type: 'resetEffect' }
   | { type: 'openScreensaver' }
   | { type: 'openScreensaverWithVideo' }
+  | { type: 'openScreensaverWithKaraoke' }
   | { type: 'toggleScreensaver' }
   | { type: 'openMainWindow' }
   | { type: 'toggleFavorite'; trackId: number }
@@ -188,6 +189,23 @@ export interface MusicVideoResult {
   duration?: number
   webpage_url?: string | null
   stream_url?: string | null
+  message?: string | null
+}
+
+export interface LyricLine {
+  time: number
+  text: string
+}
+
+export interface LyricsResult {
+  found: boolean
+  synced: boolean
+  lines: LyricLine[]
+  plain_lyrics?: string | null
+  source?: string | null
+  lrclib_id?: number | null
+  matched_title?: string | null
+  matched_artist?: string | null
   message?: string | null
 }
 
@@ -224,12 +242,14 @@ export interface ElectronAPI {
   screensaver: {
     open: () => Promise<void>
     openWithVideo: () => Promise<void>
+    openWithKaraoke: () => Promise<void>
     close: () => Promise<void>
     minimize: () => Promise<void>
     toggle: () => Promise<void>
     isOpen: () => Promise<boolean>
     onOpenStateChange: (cb: (open: boolean) => void) => () => void
     onAutoVideo: (cb: () => void) => () => void
+    onAutoKaraoke: (cb: () => void) => () => void
     publishBassLevel: (level: number) => void
     onBassLevel: (cb: (level: number) => void) => () => void
   }

@@ -103,6 +103,11 @@ export function dispatchPlayerCommand(
     return
   }
 
+  if (command.type === 'openScreensaverWithKaraoke') {
+    openScreensaverWindow({ autoKaraoke: true })
+    return
+  }
+
   if (command.type === 'toggleScreensaver') {
     toggleScreensaverWindow()
     return
@@ -214,6 +219,10 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
 
   ipcMain.handle('screensaver:open-with-video', () => {
     openScreensaverWindow({ autoVideo: true })
+  })
+
+  ipcMain.handle('screensaver:open-with-karaoke', () => {
+    openScreensaverWindow({ autoKaraoke: true })
   })
 
   ipcMain.handle('screensaver:close', () => {

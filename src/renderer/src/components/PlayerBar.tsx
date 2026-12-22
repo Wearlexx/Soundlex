@@ -3,6 +3,7 @@ import {
   Film,
   Heart,
   Maximize2,
+  Mic2,
   Pause,
   Play,
   Repeat,
@@ -253,6 +254,17 @@ export function PlayerBar(): React.JSX.Element {
           className="ml-1 flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.05] text-zinc-300 transition-colors hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-sky-200 disabled:opacity-40"
         >
           <Film className="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void window.api.screensaver.openWithKaraoke()}
+          disabled={!currentTrack}
+          title="Караоке — синхронный текст песни в полном экране"
+          aria-label="Караоке"
+          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.05] text-zinc-300 transition-colors hover:border-violet-400/45 hover:bg-violet-500/20 hover:text-violet-200 disabled:opacity-40"
+        >
+          <Mic2 className="h-3.5 w-3.5" />
         </button>
 
         <button

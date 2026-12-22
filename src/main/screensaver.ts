@@ -92,8 +92,12 @@ function restoreWidgetAfterScreensaver(): void {
   setWidgetHiddenForScreensaver(false)
 }
 
-export function openScreensaverWindow(options?: { autoVideo?: boolean }): BrowserWindow {
+export function openScreensaverWindow(options?: {
+  autoVideo?: boolean
+  autoKaraoke?: boolean
+}): BrowserWindow {
   const autoVideo = Boolean(options?.autoVideo)
+  const autoKaraoke = Boolean(options?.autoKaraoke)
   const existing = getScreensaverWindow()
   if (existing) {
     hideWidgetForScreensaver()
@@ -107,6 +111,9 @@ export function openScreensaverWindow(options?: { autoVideo?: boolean }): Browse
     existing.webContents.send('screensaver:visibility', true)
     if (autoVideo) {
       existing.webContents.send('screensaver:auto-video')
+    }
+    if (autoKaraoke) {
+      existing.webContents.send('screensaver:auto-karaoke')
     }
     notifyScreensaverOpenState(true)
     return existing
@@ -179,6 +186,9 @@ export function openScreensaverWindow(options?: { autoVideo?: boolean }): Browse
       win.webContents.send('screensaver:visibility', true)
       if (autoVideo) {
         win.webContents.send('screensaver:auto-video')
+      }
+      if (autoKaraoke) {
+        win.webContents.send('screensaver:auto-karaoke')
       }
     }
   })

@@ -32,6 +32,7 @@ from services.deps_checker import check_dependencies, install_dependencies
 from services.effects_service import render_track_effect
 from services.ffmpeg_utils import find_ffmpeg
 from services.loudness_service import loudness_analyzer
+from services.lyrics_service import find_lyrics
 from services.playlist_sync_service import playlist_sync_manager
 from services.taskbar_monitor import (
     get_taskbar_state,
@@ -243,6 +244,40 @@ async def stream_music_video(video_id: str, request: Request) -> StreamingRespon
         media_type=content_type,
         headers=out_headers,
     )
+
+
+class FindLyricsRequest(BaseModel):
+    track_id: int | None = None
+    title: str
+    artist: str = ""
+    album: str = ""
+    duration: float = 0.0
+    file_path: str | None = None
+    exclude_ids: list[int] = []
+    force_refresh: bool = False
+
+
+@app.post("/api/lyrics/find")
+async def find_track_lyrics(payload: FindLyricsRequest) -> dict:
+    try:
+        return await asyncio.to_thread(
+            find_lyrics,
+            track_id=payload.track_id,
+            title=payload.title,
+            artist=payload.artist,
+            album=payload.album,
+            duration=payload.duration,
+            file_path=payload.file_path,
+            exclude_ids=payload.exclude_ids,
+            force_refresh=payload.force_refresh,
+        )
+    except Exception as exc:
+        return {
+            "found": False,
+            "synced": False,
+            "lines": [],
+            "message": format_user_error(exc),
+        }
 
 
 @app.post("/api/render-effect", response_model=RenderEffectResponse)

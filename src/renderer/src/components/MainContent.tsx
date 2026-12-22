@@ -24,6 +24,7 @@ import {
   ListPlus,
   Loader2,
   MessageSquare,
+  Mic2,
   Palette,
   PanelBottom,
   Pause,
@@ -1466,6 +1467,17 @@ export function MainContent(): React.JSX.Element {
                     >
                       <Film className="h-3.5 w-3.5" />
                       <span>Клип</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!currentTrack}
+                      onClick={() => void window.api.screensaver.openWithKaraoke()}
+                      title="Караоке — синхронный текст песни в полном экране"
+                      className="flex items-center gap-1.5 rounded-full border border-violet-400/35 bg-violet-500/15 px-3.5 py-2.5 text-xs font-medium text-violet-100 backdrop-blur transition-colors hover:bg-violet-500/25 disabled:opacity-45"
+                    >
+                      <Mic2 className="h-3.5 w-3.5" />
+                      <span>Караоке</span>
                     </button>
 
                     <button

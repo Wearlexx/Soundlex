@@ -7,6 +7,7 @@ import {
   FolderPlus,
   Heart,
   ListMusic,
+  Mic2,
   Palette,
   Play,
   Search,
@@ -71,6 +72,14 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps): React.JS
         subtitle: 'Найти клип к текущему треку и включить фоном',
         icon: <Film className="h-4 w-4 text-sky-400" />,
         run: () => void window.api.screensaver.openWithVideo()
+      },
+      {
+        id: 'act-karaoke',
+        group: 'Действия',
+        title: 'Караоке — синхронный текст песни',
+        subtitle: 'Вывод текста в такт песне в полном экране (L)',
+        icon: <Mic2 className="h-4 w-4 text-violet-400" />,
+        run: () => void window.api.screensaver.openWithKaraoke()
       },
       {
         id: 'act-ambient',

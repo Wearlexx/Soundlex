@@ -1,0 +1,382 @@
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from config import load_settings
+from database import get_track, update_track_lyrics
+
+_LRCLIB_BASE = "https://lrclib.net/api"
+_USER_AGENT = "Soundlex/0.1.0 (https://github.com/soundlex)"
+
+_TIMESTAMP_RE = re.compile(r"\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]")
+_OFFSET_RE = re.compile(r"^\[offset:\s*([+-]?\d+)\s*\]$", re.IGNORECASE)
+_META_TAG_RE = re.compile(r"^\[(ar|ti|al|au|length|by|re|ve|id|#):", re.IGNORECASE)
+
+_NOISE_PATTERNS = [
+    r"\(\s*slowed\s*(\+|&|and)?\s*reverb\s*\)",
+    r"\[\s*slowed\s*(\+|&|and)?\s*reverb\s*\]",
+    r"\(\s*nightcore\s*\)",
+    r"\[\s*nightcore\s*\]",
+    r"\(\s*bass\s*boosted\s*\)",
+    r"\[\s*bass\s*boosted\s*\]",
+    r"\(\s*official\s*(music\s*)?(video|audio|lyric\s*video|lyrics|visualizer|mv)\s*\)",
+    r"\[\s*official\s*(music\s*)?(video|audio|lyric\s*video|lyrics|visualizer|mv)\s*\]",
+    r"\(\s*(feat\.?|ft\.?)\s*[^)]+\)",
+    r"\[\s*(feat\.?|ft\.?)\s*[^\]]+\]",
+    r"\(\s*(hd|hq|4k|8d|audio|lyrics|lyric|explicit|clean|remastered|remaster|sped\s*up)\s*\)",
+    r"\[\s*(hd|hq|4k|8d|audio|lyrics|lyric|explicit|clean|remastered|remaster|sped\s*up)\s*\]",
+    r"\bslowed\s*\+\s*reverb\b",
+    r"\bslowed\b",
+    r"\bnightcore\b",
+    r"\bsped\s*up\b",
+]
+_COMPILED_NOISE = [re.compile(pat, re.IGNORECASE) for pat in _NOISE_PATTERNS]
+
+
+def _clean_text(raw: str) -> str:
+    text = raw or ""
+    for pat in _COMPILED_NOISE:
+        text = pat.sub(" ", text)
+    text = re.sub(r"\s{2,}", " ", text).strip(" -–—|")
+    return text
+
+
+def _clean_artist(raw: str) -> str:
+    artist = (raw or "").strip()
+    if artist.lower() in ("unknown artist", "неизвестный исполнитель", "various artists"):
+        return ""
+    artist = re.sub(r"\s*-\s*topic$", "", artist, flags=re.IGNORECASE).strip()
+    # Keep primary artist if comma/feat separated
+    artist = re.split(r"\s*(?:,|&|\bfeat\.?|\bft\.?|\bx\b)\s*", artist, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+    return artist
+
+
+def parse_lrc(lrc_text: str | None) -> list[dict[str, Any]]:
+    if not lrc_text or not isinstance(lrc_text, str):
+        return []
+
+    offset_sec = 0.0
+    parsed: list[tuple[float, str]] = []
+
+    for raw_line in lrc_text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+
+        offset_match = _OFFSET_RE.match(line)
+        if offset_match:
+            try:
+                offset_sec = int(offset_match.group(1)) / 1000.0
+            except ValueError:
+                pass
+            continue
+
+        if _META_TAG_RE.match(line):
+            continue
+
+        matches = list(_TIMESTAMP_RE.finditer(line))
+        if not matches:
+            continue
+
+        text = _TIMESTAMP_RE.sub("", line).strip()
+        for m in matches:
+            mins = int(m.group(1))
+            secs = int(m.group(2))
+            frac_raw = m.group(3)
+            if frac_raw:
+                if len(frac_raw) == 1:
+                    frac = int(frac_raw) / 10.0
+                elif len(frac_raw) == 2:
+                    frac = int(frac_raw) / 100.0
+                else:
+                    frac = int(frac_raw[:3]) / 1000.0
+            else:
+                frac = 0.0
+            ts = max(0.0, mins * 60.0 + secs + frac + offset_sec)
+            parsed.append((round(ts, 3), text))
+
+    parsed.sort(key=lambda pair: pair[0])
+
+    # Collapse consecutive empty instrumental markers
+    result: list[dict[str, Any]] = []
+    for ts, text in parsed:
+        if not text and (not result or not result[-1]["text"]):
+            continue
+        result.append({"time": ts, "text": text})
+    return result
+
+
+def _score_lrclib_item(
+    item: dict[str, Any],
+    clean_title: str,
+    clean_artist: str,
+    duration: float,
+) -> float:
+    if item.get("instrumental"):
+        return -100.0
+
+    score = 0.0
+    synced = item.get("syncedLyrics")
+    plain = item.get("plainLyrics")
+
+    if isinstance(synced, str) and synced.strip():
+        score += 100.0
+    elif isinstance(plain, str) and plain.strip():
+        score += 20.0
+    else:
+        return -100.0
+
+    cand_title = str(item.get("trackName") or item.get("name") or "").lower()
+    cand_artist = str(item.get("artistName") or "").lower()
+    cand_dur = float(item.get("duration") or 0)
+
+    t_low = clean_title.lower()
+    a_low = clean_artist.lower()
+
+    if t_low and cand_title == t_low:
+        score += 28.0
+    elif t_low and (t_low in cand_title or cand_title in t_low):
+        score += 14.0
+
+    t_tokens = [tok for tok in re.split(r"[^a-zA-Zа-яА-ЯёЁ0-9]+", t_low) if len(tok) >= 2]
+    for tok in t_tokens[:6]:
+        if tok in cand_title:
+            score += 4.5
+
+    if a_low:
+        if cand_artist == a_low:
+            score += 24.0
+        elif a_low in cand_artist or cand_artist in a_low:
+            score += 14.0
+        a_tokens = [tok for tok in re.split(r"[^a-zA-Zа-яА-ЯёЁ0-9]+", a_low) if len(tok) >= 2]
+        for tok in a_tokens[:4]:
+            if tok in cand_artist:
+                score += 4.0
+
+    if duration > 0 and cand_dur > 0:
+        diff = abs(cand_dur - duration)
+        if diff <= 3:
+            score += 16.0
+        elif diff <= 8:
+            score += 10.0
+        elif diff <= 20:
+            score += 4.0
+        elif diff > 45:
+            score -= 14.0
+
+    return score
+
+
+def _read_sidecar_lrc(file_path: str | None) -> str | None:
+    if not file_path:
+        return None
+    try:
+        lrc_path = Path(file_path).with_suffix(".lrc")
+        if lrc_path.is_file():
+            return lrc_path.read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        return None
+    return None
+
+
+def _build_response(
+    *,
+    lrc_text: str | None,
+    plain_text: str | None,
+    source: str,
+    lrclib_id: int | None = None,
+    matched_title: str | None = None,
+    matched_artist: str | None = None,
+) -> dict[str, Any]:
+    lines = parse_lrc(lrc_text)
+    if lines:
+        return {
+            "found": True,
+            "synced": True,
+            "lines": lines,
+            "plain_lyrics": plain_text,
+            "source": source,
+            "lrclib_id": lrclib_id,
+            "matched_title": matched_title,
+            "matched_artist": matched_artist,
+        }
+    if plain_text and plain_text.strip():
+        return {
+            "found": True,
+            "synced": False,
+            "lines": [],
+            "plain_lyrics": plain_text.strip(),
+            "source": source,
+            "lrclib_id": lrclib_id,
+            "matched_title": matched_title,
+            "matched_artist": matched_artist,
+        }
+    return {
+        "found": False,
+        "synced": False,
+        "lines": [],
+        "message": "Текст песни не найден",
+    }
+
+
+def find_lyrics(
+    *,
+    track_id: int | None,
+    title: str,
+    artist: str = "",
+    album: str = "",
+    duration: float = 0.0,
+    file_path: str | None = None,
+    exclude_ids: list[int] | None = None,
+    force_refresh: bool = False,
+) -> dict[str, Any]:
+    exclude_set = {int(x) for x in (exclude_ids or []) if isinstance(x, int)}
+    db_row: dict[str, Any] | None = None
+
+    if track_id:
+        try:
+            db_row = get_track(int(track_id))
+        except Exception:
+            db_row = None
+
+    effective_file_path = file_path or (db_row or {}).get("file_path")
+
+    # 1. Check cached lyrics in SQLite when not cycling/refreshing
+    if db_row and not force_refresh and not exclude_set:
+        cached_lrc = db_row.get("lyrics_lrc")
+        cached_plain = db_row.get("lyrics_plain")
+        if (cached_lrc and str(cached_lrc).strip()) or (cached_plain and str(cached_plain).strip()):
+            return _build_response(
+                lrc_text=cached_lrc,
+                plain_text=cached_plain,
+                source=db_row.get("lyrics_source") or "cache",
+            )
+
+    # 2. Check sidecar .lrc file next to local audio file
+    if not force_refresh and not exclude_set:
+        sidecar = _read_sidecar_lrc(effective_file_path)
+        if sidecar:
+            parsed = parse_lrc(sidecar)
+            if parsed:
+                if track_id:
+                    try:
+                        update_track_lyrics(int(track_id), sidecar, None, "local-lrc")
+                    except Exception:
+                        pass
+                return _build_response(
+                    lrc_text=sidecar,
+                    plain_text=None,
+                    source="local-lrc",
+                    matched_title=title,
+                    matched_artist=artist,
+                )
+
+    clean_t = _clean_text(title)
+    clean_a = _clean_artist(artist)
+    # Handle titles formatted as "Artist - Title" when artist is generic
+    if not clean_a and " - " in clean_t:
+        parts = clean_t.split(" - ", 1)
+        clean_a = _clean_artist(parts[0])
+        clean_t = _clean_text(parts[1])
+
+    if not clean_t:
+        return {"found": False, "synced": False, "lines": [], "message": "Недостаточно данных для поиска текста"}
+
+    settings = load_settings()
+    proxy = (settings.get("proxy") or "").strip() or None
+
+    candidates: list[dict[str, Any]] = []
+    seen_ids: set[int] = set()
+
+    def _add_candidate(item: dict[str, Any]) -> None:
+        item_id = item.get("id")
+        if isinstance(item_id, int):
+            if item_id in exclude_set or item_id in seen_ids:
+                return
+            seen_ids.add(item_id)
+        candidates.append(item)
+
+    with httpx.Client(
+        proxy=proxy,
+        timeout=httpx.Timeout(10.0, connect=6.0),
+        headers={"User-Agent": _USER_AGENT},
+        follow_redirects=True,
+    ) as client:
+        # 3a. Exact lookup via /api/get when artist is known and not cycling variants
+        if clean_a and not exclude_set:
+            params: dict[str, Any] = {
+                "track_name": clean_t,
+                "artist_name": clean_a,
+            }
+            if album and album.lower() not in ("unknown album", "youtube", "онлайн-поток"):
+                params["album_name"] = album
+            if duration and duration > 0:
+                params["duration"] = int(round(duration))
+            try:
+                resp = client.get(f"{_LRCLIB_BASE}/get", params=params)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    if isinstance(data, dict) and data.get("syncedLyrics"):
+                        _add_candidate(data)
+            except Exception:
+                pass
+
+        # 3b. Search fallback via /api/search
+        has_synced_exact = any(isinstance(c.get("syncedLyrics"), str) and c["syncedLyrics"].strip() for c in candidates)
+        if not has_synced_exact or exclude_set:
+            queries = []
+            if clean_a:
+                queries.append(f"{clean_a} {clean_t}")
+            queries.append(clean_t)
+
+            for q in queries:
+                try:
+                    resp = client.get(f"{_LRCLIB_BASE}/search", params={"q": q})
+                    if resp.status_code == 200:
+                        arr = resp.json()
+                        if isinstance(arr, list):
+                            for entry in arr:
+                                if isinstance(entry, dict):
+                                    _add_candidate(entry)
+                except Exception:
+                    continue
+                if any(isinstance(c.get("syncedLyrics"), str) and c["syncedLyrics"].strip() for c in candidates):
+                    break
+
+    if not candidates:
+        return {"found": False, "synced": False, "lines": [], "message": "Текст песни не найден"}
+
+    scored = sorted(
+        (
+            (_score_lrclib_item(c, clean_t, clean_a, float(duration or 0)), c)
+            for c in candidates
+        ),
+        key=lambda pair: pair[0],
+        reverse=True,
+    )
+    best_score, best = scored[0]
+    if best_score <= 0:
+        return {"found": False, "synced": False, "lines": [], "message": "Текст песни не найден"}
+
+    best_lrc = best.get("syncedLyrics") if isinstance(best.get("syncedLyrics"), str) else None
+    best_plain = best.get("plainLyrics") if isinstance(best.get("plainLyrics"), str) else None
+    best_id = best.get("id") if isinstance(best.get("id"), int) else None
+
+    if track_id:
+        try:
+            update_track_lyrics(int(track_id), best_lrc, best_plain, "lrclib")
+        except Exception:
+            pass
+
+    return _build_response(
+        lrc_text=best_lrc,
+        plain_text=best_plain,
+        source="lrclib",
+        lrclib_id=best_id,
+        matched_title=best.get("trackName") or best.get("name"),
+        matched_artist=best.get("artistName"),
+    )

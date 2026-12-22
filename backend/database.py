@@ -37,6 +37,9 @@ def init_db(db_path: Path | None = None) -> None:
               is_favorite INTEGER NOT NULL DEFAULT 0,
               music_video_id TEXT,
               music_video_title TEXT,
+              lyrics_lrc TEXT,
+              lyrics_plain TEXT,
+              lyrics_source TEXT,
               created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
 
@@ -92,6 +95,12 @@ def init_db(db_path: Path | None = None) -> None:
             conn.execute("ALTER TABLE tracks ADD COLUMN music_video_id TEXT")
         if "music_video_title" not in cols:
             conn.execute("ALTER TABLE tracks ADD COLUMN music_video_title TEXT")
+        if "lyrics_lrc" not in cols:
+            conn.execute("ALTER TABLE tracks ADD COLUMN lyrics_lrc TEXT")
+        if "lyrics_plain" not in cols:
+            conn.execute("ALTER TABLE tracks ADD COLUMN lyrics_plain TEXT")
+        if "lyrics_source" not in cols:
+            conn.execute("ALTER TABLE tracks ADD COLUMN lyrics_source TEXT")
 
         pl_cols = {row["name"] for row in conn.execute("PRAGMA table_info(playlists)").fetchall()}
         if "source_url" not in pl_cols:
@@ -110,12 +119,26 @@ def get_track(track_id: int, db_path: Path | None = None) -> dict[str, Any] | No
     with _connect(db_path) as conn:
         row = conn.execute(
             """
-            SELECT id, title, artist, album, duration, file_path, cover_path, public_cover_url, source_url, lufs, waveform_json, is_favorite, music_video_id, music_video_title, created_at
+            SELECT id, title, artist, album, duration, file_path, cover_path, public_cover_url, source_url, lufs, waveform_json, is_favorite, music_video_id, music_video_title, lyrics_lrc, lyrics_plain, lyrics_source, created_at
             FROM tracks WHERE id = ?
             """,
             (track_id,),
         ).fetchone()
         return _row_to_dict(row)
+
+
+def update_track_lyrics(
+    track_id: int,
+    lyrics_lrc: str | None,
+    lyrics_plain: str | None,
+    lyrics_source: str | None,
+    db_path: Path | None = None,
+) -> None:
+    with _connect(db_path) as conn:
+        conn.execute(
+            "UPDATE tracks SET lyrics_lrc = ?, lyrics_plain = ?, lyrics_source = ? WHERE id = ?",
+            (lyrics_lrc, lyrics_plain, lyrics_source, int(track_id)),
+        )
 
 
 def update_track_music_video(

@@ -261,6 +261,9 @@ export function App(): React.JSX.Element {
         case 'openScreensaverWithVideo':
           void window.api.screensaver.openWithVideo()
           break
+        case 'openScreensaverWithKaraoke':
+          void window.api.screensaver.openWithKaraoke()
+          break
         case 'toggleScreensaver':
           void window.api.screensaver.toggle()
           break
