@@ -379,6 +379,33 @@ function detectPlatformBadge(url: string): string | null {
   return null
 }
 
+const TG_LIMIT_STORAGE_KEY = 'soundlex.telegramLimit'
+const TG_LIMIT_PRESETS: Array<number | null> = [10, 25, 50, 100, 250, null]
+
+function readStoredTelegramLimit(): number | null {
+  try {
+    if (typeof localStorage === 'undefined') return 50
+    const raw = localStorage.getItem(TG_LIMIT_STORAGE_KEY)
+    if (raw === null) return 50
+    if (raw === 'all') return null
+    const parsed = Number.parseInt(raw, 10)
+    if (!Number.isFinite(parsed) || parsed < 1) return 50
+    return Math.min(5000, parsed)
+  } catch {
+    return 50
+  }
+}
+
+function saveStoredTelegramLimit(limit: number | null): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(TG_LIMIT_STORAGE_KEY, limit === null ? 'all' : String(limit))
+    }
+  } catch {
+    // Ignore storage error
+  }
+}
+
 function ImportUrlView(): React.JSX.Element {
   const addTrackFromUrl = useAppStore((s) => s.addTrackFromUrl)
   const setActiveView = useAppStore((s) => s.setActiveView)
@@ -387,7 +414,11 @@ function ImportUrlView(): React.JSX.Element {
   const importUrl = useImportStore((s) => s.importUrl)
 
   const [url, setUrl] = useState('')
-  const [telegramLimit, setTelegramLimit] = useState<number | null>(100)
+  const [telegramLimit, setTelegramLimit] = useState<number | null>(() => readStoredTelegramLimit())
+  const [customLimitInput, setCustomLimitInput] = useState<string>(() => {
+    const initial = readStoredTelegramLimit()
+    return initial !== null && !TG_LIMIT_PRESETS.includes(initial) ? String(initial) : ''
+  })
   const [error, setError] = useState<string | null>(null)
   const [showDirect, setShowDirect] = useState(false)
   const [directUrl, setDirectUrl] = useState('')
@@ -397,6 +428,23 @@ function ImportUrlView(): React.JSX.Element {
 
   const detectedPlatform = detectPlatformBadge(url)
   const isTelegramChannel = detectedPlatform === 'Telegram Канал'
+
+  const selectTelegramPreset = (preset: number | null): void => {
+    setTelegramLimit(preset)
+    setCustomLimitInput('')
+    saveStoredTelegramLimit(preset)
+  }
+
+  const handleCustomLimitChange = (raw: string): void => {
+    const digitsOnly = raw.replace(/[^\d]/g, '')
+    setCustomLimitInput(digitsOnly)
+    if (!digitsOnly) return
+    const parsed = Math.max(1, Math.min(5000, Number.parseInt(digitsOnly, 10)))
+    if (Number.isFinite(parsed)) {
+      setTelegramLimit(parsed)
+      saveStoredTelegramLimit(parsed)
+    }
+  }
 
   const handleUniversalImport = async (targetUrl?: string): Promise<void> => {
     const value = (targetUrl ?? url).trim()
@@ -512,33 +560,53 @@ function ImportUrlView(): React.JSX.Element {
               exit={{ opacity: 0, height: 0 }}
               className="mt-3 overflow-hidden"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cyan-400/25 bg-cyan-500/10 px-3.5 py-2.5 text-xs">
-                <span className="text-cyan-100">
-                  Сколько треков загрузить из Telegram-канала?
-                </span>
-                <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-black/30 p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setTelegramLimit(100)}
-                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                      telegramLimit === 100
-                        ? 'bg-cyan-500/30 text-cyan-100'
-                        : 'text-zinc-400 hover:text-white'
+              <div className="space-y-2.5 rounded-xl border border-cyan-400/25 bg-cyan-500/10 px-3.5 py-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium text-cyan-100">
+                    Сколько последних треков загрузить из Telegram:
+                  </span>
+                  <span className="rounded-full border border-cyan-400/35 bg-cyan-500/20 px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-cyan-100">
+                    {telegramLimit === null ? 'Все треки' : `Последние ${telegramLimit}`}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1 rounded-lg border border-white/10 bg-black/30 p-0.5">
+                    {TG_LIMIT_PRESETS.map((preset) => {
+                      const isActive =
+                        customLimitInput === '' && telegramLimit === preset
+                      return (
+                        <button
+                          key={preset === null ? 'all' : preset}
+                          type="button"
+                          onClick={() => selectTelegramPreset(preset)}
+                          className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                            isActive
+                              ? 'bg-cyan-500/35 text-white shadow-sm'
+                              : 'text-zinc-400 hover:bg-white/[0.06] hover:text-white'
+                          }`}
+                        >
+                          {preset === null ? 'Все' : preset}
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  <input
+                    type="number"
+                    min={1}
+                    max={5000}
+                    inputMode="numeric"
+                    value={customLimitInput}
+                    onChange={(e) => handleCustomLimitChange(e.target.value)}
+                    placeholder="Своё"
+                    aria-label="Своё количество последних треков"
+                    className={`h-[30px] w-20 rounded-lg border bg-black/35 px-2.5 text-center font-mono text-[11px] text-white placeholder-zinc-500 outline-none transition-colors ${
+                      customLimitInput !== ''
+                        ? 'border-cyan-400/60 bg-cyan-500/15'
+                        : 'border-white/10 focus:border-cyan-400/45'
                     }`}
-                  >
-                    Последние 100 треков
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTelegramLimit(null)}
-                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                      telegramLimit === null
-                        ? 'bg-cyan-500/30 text-cyan-100'
-                        : 'text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    Все треки
-                  </button>
+                  />
                 </div>
               </div>
             </motion.div>
