@@ -2,9 +2,12 @@ import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   BarChart3,
+  Clock,
+  Flame,
   FolderOpen,
   FolderPlus,
   Heart,
+  History,
   Home,
   Link2,
   ListMusic,
@@ -14,11 +17,13 @@ import {
   Settings,
   Trash2
 } from 'lucide-react'
+import type { SmartPlaylistKind } from '@shared/types'
 import { useAppStore } from '@renderer/store/useAppStore'
 
 export function Sidebar(): React.JSX.Element {
   const activeView = useAppStore((s) => s.activeView)
   const selectedPlaylistId = useAppStore((s) => s.selectedPlaylistId)
+  const selectedSmartPlaylist = useAppStore((s) => s.selectedSmartPlaylist)
   const playlists = useAppStore((s) => s.playlists)
   const tracks = useAppStore((s) => s.tracks)
   const tracksCount = tracks.length
@@ -26,10 +31,17 @@ export function Sidebar(): React.JSX.Element {
   const isImporting = useAppStore((s) => s.isImporting)
   const setActiveView = useAppStore((s) => s.setActiveView)
   const selectPlaylist = useAppStore((s) => s.selectPlaylist)
+  const openSmartPlaylist = useAppStore((s) => s.openSmartPlaylist)
   const createPlaylist = useAppStore((s) => s.createPlaylist)
   const deletePlaylist = useAppStore((s) => s.deletePlaylist)
   const importFiles = useAppStore((s) => s.importFiles)
   const importFolder = useAppStore((s) => s.importFolder)
+
+  const smartItems: Array<{ id: SmartPlaylistKind; label: string; icon: typeof Clock }> = [
+    { id: 'recent', label: 'Недавно добавленные', icon: Clock },
+    { id: 'most-played', label: 'Часто слушаешь', icon: Flame },
+    { id: 'forgotten', label: 'Забытые треки', icon: History }
+  ]
 
   const [isCreating, setIsCreating] = useState(false)
   const [newPlaylistName, setNewPlaylistName] = useState('')
@@ -136,8 +148,53 @@ export function Sidebar(): React.JSX.Element {
         </button>
       </div>
 
+      {/* Smart Playlists */}
+      <div className="mt-5 px-2">
+        <span className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+          Умные подборки
+        </span>
+      </div>
+      <div className="mt-1.5 flex flex-col gap-0.5">
+        {smartItems.map((item) => {
+          const isActive = activeView === 'smart-playlist' && selectedSmartPlaylist === item.id
+          const Icon = item.icon
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => void openSmartPlaylist(item.id)}
+              className={`relative flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium transition-colors ${
+                isActive ? 'text-white' : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
+              }`}
+            >
+              {isActive && (
+                <motion.div
+                  layoutId="activeNav"
+                  transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                  className="ambient-transition absolute inset-0 rounded-xl"
+                  style={{
+                    background:
+                      'linear-gradient(90deg, rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.18), rgba(255, 255, 255, 0.04))',
+                    boxShadow: 'inset 0 0 0 1px rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.25)'
+                  }}
+                />
+              )}
+              <Icon
+                className="relative z-10 h-3.5 w-3.5 shrink-0"
+                style={
+                  isActive
+                    ? { color: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))' }
+                    : undefined
+                }
+              />
+              <span className="relative z-10 truncate">{item.label}</span>
+            </button>
+          )
+        })}
+      </div>
+
       {/* Playlists header */}
-      <div className="mt-6 flex items-center justify-between px-2">
+      <div className="mt-5 flex items-center justify-between px-2">
         <span className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
           Плейлисты
         </span>

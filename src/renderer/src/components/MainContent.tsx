@@ -2,21 +2,26 @@ import { useEffect, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
+  ArrowLeft,
   ChevronDown,
   ChevronUp,
   Clock,
+  Copy,
   Database,
   Disc3,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   Film,
+  Flame,
   FolderOpen,
   FolderPlus,
   Globe,
   HardDrive,
   Headphones,
   Heart,
+  History,
   ImagePlus,
   Keyboard,
   Link2,
@@ -29,7 +34,10 @@ import {
   Palette,
   PanelBottom,
   Pause,
+  Pencil,
   Play,
+  Power,
+  Radio,
   RefreshCw,
   Save,
   Server,
@@ -41,7 +49,7 @@ import {
   Waves,
   X
 } from 'lucide-react'
-import type { DiscordStatus, Track, UpdateStatus } from '@shared/types'
+import type { DiscordStatus, SystemSettings, Track, UpdateStatus } from '@shared/types'
 import { ImportQueuePanel } from '@renderer/components/ImportQueuePanel'
 import { LiveSpectrumBar } from '@renderer/components/LiveSpectrumBar'
 import { WrappedView } from '@renderer/components/WrappedView'
@@ -69,6 +77,9 @@ function TrackTable({
   const playlists = useAppStore((s) => s.playlists)
   const deleteTrack = useAppStore((s) => s.deleteTrack)
   const toggleTrackFavorite = useAppStore((s) => s.toggleTrackFavorite)
+  const setEditingTrack = useAppStore((s) => s.setEditingTrack)
+  const openArtist = useAppStore((s) => s.openArtist)
+  const openAlbum = useAppStore((s) => s.openAlbum)
   const showToast = useAppStore((s) => s.showToast)
   const addTrackToPlaylist = useAppStore((s) => s.addTrackToPlaylist)
   const removeTrackFromPlaylist = useAppStore((s) => s.removeTrackFromPlaylist)
@@ -84,6 +95,11 @@ function TrackTable({
     top: number
     right: number
   } | null>(null)
+  const [contextMenu, setContextMenu] = useState<{
+    track: Track
+    x: number
+    y: number
+  } | null>(null)
 
   const virtualizer = useVirtualizer({
     count: items.length,
@@ -93,8 +109,11 @@ function TrackTable({
   })
 
   useEffect(() => {
-    if (!menuState) return
-    const close = (): void => setMenuState(null)
+    if (!menuState && !contextMenu) return
+    const close = (): void => {
+      setMenuState(null)
+      setContextMenu(null)
+    }
     window.addEventListener('scroll', close, true)
     window.addEventListener('resize', close)
     window.addEventListener('click', close)
@@ -103,7 +122,7 @@ function TrackTable({
       window.removeEventListener('resize', close)
       window.removeEventListener('click', close)
     }
-  }, [menuState])
+  }, [menuState, contextMenu])
 
   const virtualRows = virtualizer.getVirtualItems()
 
@@ -111,7 +130,7 @@ function TrackTable({
     <div
       className={`glass-card overflow-hidden rounded-2xl ${fullHeight ? 'flex min-h-0 flex-1 flex-col' : ''}`}
     >
-      <div className="grid shrink-0 grid-cols-[44px_minmax(0,2fr)_minmax(0,1.2fr)_64px_136px] items-center gap-3 border-b border-white/[0.06] px-4 py-2.5 text-[11px] font-medium tracking-wider text-zinc-500 uppercase">
+      <div className="grid shrink-0 grid-cols-[44px_minmax(0,2fr)_minmax(0,1.2fr)_64px_164px] items-center gap-3 border-b border-white/[0.06] px-4 py-2.5 text-[11px] font-medium tracking-wider text-zinc-500 uppercase">
         <span className="text-center">#</span>
         <span>Название</span>
         <span>Альбом</span>
@@ -141,7 +160,16 @@ function TrackTable({
               <div
                 key={track.id}
                 onDoubleClick={() => playTrack(track, items, contextLabel)}
-                className="group absolute top-0 left-0 grid w-full grid-cols-[44px_minmax(0,2fr)_minmax(0,1.2fr)_64px_136px] items-center gap-3 border-b border-white/[0.035] px-4 transition-colors hover:bg-white/[0.05]"
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  setMenuState(null)
+                  setContextMenu({
+                    track,
+                    x: Math.min(window.innerWidth - 220, e.clientX),
+                    y: Math.min(window.innerHeight - 280, e.clientY)
+                  })
+                }}
+                className="group absolute top-0 left-0 grid w-full grid-cols-[44px_minmax(0,2fr)_minmax(0,1.2fr)_64px_164px] items-center gap-3 border-b border-white/[0.035] px-4 transition-colors hover:bg-white/[0.05]"
                 style={{
                   height: `${vRow.size}px`,
                   transform: `translateY(${vRow.start}px)`,
@@ -235,7 +263,16 @@ function TrackTable({
                       {track.title}
                     </div>
                     <div className="flex items-center gap-1.5 truncate text-xs text-zinc-400">
-                      <span className="truncate">{track.artist}</span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          openArtist(track.artist)
+                        }}
+                        className="truncate text-left transition-colors hover:text-white hover:underline"
+                      >
+                        {track.artist}
+                      </button>
                       {track.source_url && !track.file_path && (
                         <span className="shrink-0 rounded bg-white/[0.07] px-1 py-0.5 text-[9px] text-zinc-400 uppercase">
                           URL
@@ -246,7 +283,16 @@ function TrackTable({
                 </div>
 
                 {/* Album */}
-                <div className="truncate text-xs text-zinc-400">{track.album}</div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    openAlbum(track.album, track.artist)
+                  }}
+                  className="truncate text-left text-xs text-zinc-400 transition-colors hover:text-white hover:underline"
+                >
+                  {track.album}
+                </button>
 
                 {/* Duration */}
                 <div className="text-right font-mono text-xs text-zinc-400">
@@ -270,6 +316,19 @@ function TrackTable({
                     }`}
                   >
                     <Heart className={`h-3.5 w-3.5 ${track.is_favorite ? 'fill-current' : ''}`} />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setEditingTrack(track)
+                    }}
+                    title="Редактировать теги и обложку"
+                    aria-label="Редактировать теги и обложку"
+                    className="rounded-md p-1.5 text-zinc-500 opacity-0 transition-all hover:bg-white/10 hover:text-white group-hover:opacity-100"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
                   </button>
 
                   <button
@@ -358,6 +417,122 @@ function TrackTable({
               {pl.name}
             </button>
           ))}
+        </div>
+      )}
+
+      {/* Right-click context menu */}
+      {contextMenu && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="glass-panel fixed z-50 w-52 rounded-xl border border-white/10 p-1.5 shadow-2xl"
+          style={{ top: contextMenu.y, left: contextMenu.x }}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              playNext(contextMenu.track)
+              showToast(`Далее: «${contextMenu.track.title}»`, 'info')
+              setContextMenu(null)
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-zinc-200 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <ListEnd className="h-3.5 w-3.5 text-zinc-400" />
+            <span>Играть следующим</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingTrack(contextMenu.track)
+              setContextMenu(null)
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-zinc-200 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <Pencil className="h-3.5 w-3.5 text-zinc-400" />
+            <span>Редактировать теги и обложку</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void toggleTrackFavorite(contextMenu.track.id)
+              setContextMenu(null)
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-zinc-200 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <Heart
+              className={`h-3.5 w-3.5 ${contextMenu.track.is_favorite ? 'fill-rose-400 text-rose-400' : 'text-zinc-400'}`}
+            />
+            <span>{contextMenu.track.is_favorite ? 'Убрать из избранного' : 'В избранное'}</span>
+          </button>
+          <div className="my-1 border-t border-white/[0.07]" />
+          <button
+            type="button"
+            onClick={() => {
+              openArtist(contextMenu.track.artist)
+              setContextMenu(null)
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-zinc-200 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <Mic2 className="h-3.5 w-3.5 text-zinc-400" />
+            <span className="truncate">Исполнитель: {contextMenu.track.artist}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              openAlbum(contextMenu.track.album, contextMenu.track.artist)
+              setContextMenu(null)
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-zinc-200 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <Disc3 className="h-3.5 w-3.5 text-zinc-400" />
+            <span className="truncate">Альбом: {contextMenu.track.album}</span>
+          </button>
+          {playlists.length > 0 && !isPlaylistView && (
+            <>
+              <div className="my-1 border-t border-white/[0.07]" />
+              <div className="px-2.5 py-1 text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+                В плейлист
+              </div>
+              {playlists.slice(0, 6).map((pl) => (
+                <button
+                  key={pl.id}
+                  type="button"
+                  onClick={() => {
+                    void addTrackToPlaylist(pl.id, contextMenu.track.id)
+                    setContextMenu(null)
+                  }}
+                  className="flex w-full items-center truncate rounded-lg px-2.5 py-1.5 text-left text-xs text-zinc-300 transition-colors hover:bg-white/10 hover:text-white"
+                >
+                  {pl.name}
+                </button>
+              ))}
+            </>
+          )}
+          <div className="my-1 border-t border-white/[0.07]" />
+          {isPlaylistView && playlistId !== null ? (
+            <button
+              type="button"
+              onClick={() => {
+                void removeTrackFromPlaylist(playlistId, contextMenu.track.id)
+                setContextMenu(null)
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-red-400 transition-colors hover:bg-red-500/15"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>Убрать из плейлиста</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                void deleteTrack(contextMenu.track.id)
+                setContextMenu(null)
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-red-400 transition-colors hover:bg-red-500/15"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Удалить трек</span>
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -768,9 +943,34 @@ function SettingsView(): React.JSX.Element {
   const [isSavingDiscord, setIsSavingDiscord] = useState(false)
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({
     state: 'idle',
-    currentVersion: appInfo?.version ?? '0.2.0',
+    currentVersion: appInfo?.version ?? '0.3.0',
     supported: false
   })
+  const [sysSettings, setSysSettings] = useState<SystemSettings>({
+    autostartEnabled: false,
+    autostartHidden: true,
+    gameHotkeysEnabled: true
+  })
+  const [obsTheme, setObsTheme] = useState<'glass' | 'minimal' | 'compact'>('glass')
+  const [obsHidePaused, setObsHidePaused] = useState(false)
+  const backendUrl = useImportStore((s) => s.backendUrl)
+
+  useEffect(() => {
+    let active = true
+    void window.api.system.getSettings().then((s) => {
+      if (active && s) setSysSettings(s)
+    })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const updateSysSetting = async (patch: Partial<SystemSettings>): Promise<void> => {
+    const next = await window.api.system.updateSettings(patch)
+    setSysSettings(next)
+  }
+
+  const obsOverlayUrl = `${backendUrl || 'http://127.0.0.1:18473'}/overlay?theme=${obsTheme}${obsHidePaused ? '&hideWhenPaused=1' : ''}`
 
   useEffect(() => {
     let active = true
@@ -1563,6 +1763,153 @@ function SettingsView(): React.JSX.Element {
         </div>
       </div>
 
+      {/* OBS Now Playing Overlay */}
+      <div className="glass-card rounded-2xl p-5">
+        <div className="flex items-start gap-3.5">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-violet-500/15 text-violet-300">
+            <Radio className="h-5 w-5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-semibold text-white">OBS-виджет «Сейчас играет»</div>
+            <div className="mt-0.5 text-xs text-zinc-400">
+              Прозрачный Browser Source для OBS Studio / Streamlabs с обновлением в реальном времени.
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {(['glass', 'minimal', 'compact'] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setObsTheme(t)}
+                  className={`rounded-full border px-3 py-1 text-[11px] font-medium transition-colors ${
+                    obsTheme === t
+                      ? 'border-violet-400/50 bg-violet-500/20 text-white'
+                      : 'border-white/10 bg-white/[0.04] text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {t === 'glass' ? 'Стекло' : t === 'minimal' ? 'Минимал' : 'Компакт'}
+                </button>
+              ))}
+              <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-[11px] text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={obsHidePaused}
+                  onChange={(e) => setObsHidePaused(e.target.checked)}
+                  className="accent-violet-500"
+                />
+                <span>Скрывать на паузе</span>
+              </label>
+            </div>
+            <div className="mt-3 flex items-center gap-2">
+              <div className="min-w-0 flex-1 truncate rounded-lg bg-black/40 px-3 py-2 font-mono text-[11px] text-zinc-200">
+                {obsOverlayUrl}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard.writeText(obsOverlayUrl)
+                  showToast('Ссылка для OBS скопирована', 'success')
+                }}
+                className="flex shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.06] px-3 py-2 text-[11px] font-medium text-zinc-100 transition-colors hover:bg-white/[0.12]"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                <span>Копировать</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void window.api.system.openExternal(obsOverlayUrl)}
+                className="flex shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.06] px-3 py-2 text-[11px] font-medium text-zinc-100 transition-colors hover:bg-white/[0.12]"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                <span>Открыть</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Autostart & Game Hotkeys */}
+      <div className="glass-card space-y-3.5 rounded-2xl p-5">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-300">
+            <Power className="h-5 w-5" />
+          </div>
+          <div>
+            <div className="text-sm font-semibold text-white">Автозапуск и игровые хоткеи</div>
+            <div className="mt-0.5 text-xs text-zinc-400">
+              Запуск Soundlex вместе с Windows и управление музыкой поверх любых окон и игр.
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-2.5 pt-1">
+          <div className="flex items-center justify-between rounded-xl bg-white/[0.03] px-3.5 py-2.5">
+            <div>
+              <div className="text-xs font-medium text-zinc-100">Запускать вместе с Windows</div>
+              <div className="text-[11px] text-zinc-500">Работает в установленной версии приложения.</div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={sysSettings.autostartEnabled}
+              onClick={() => void updateSysSetting({ autostartEnabled: !sysSettings.autostartEnabled })}
+              className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                sysSettings.autostartEnabled ? 'bg-emerald-500' : 'bg-white/15'
+              }`}
+            >
+              <span
+                className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                  sysSettings.autostartEnabled ? 'translate-x-4' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between rounded-xl bg-white/[0.03] px-3.5 py-2.5">
+            <div>
+              <div className="text-xs font-medium text-zinc-100">Запускать свёрнутым в трей</div>
+              <div className="text-[11px] text-zinc-500">Не открывать главное окно при входе в систему (--hidden).</div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={sysSettings.autostartHidden}
+              onClick={() => void updateSysSetting({ autostartHidden: !sysSettings.autostartHidden })}
+              className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                sysSettings.autostartHidden ? 'bg-emerald-500' : 'bg-white/15'
+              }`}
+            >
+              <span
+                className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                  sysSettings.autostartHidden ? 'translate-x-4' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between rounded-xl bg-white/[0.03] px-3.5 py-2.5">
+            <div>
+              <div className="text-xs font-medium text-zinc-100">Глобальные игровые хоткеи</div>
+              <div className="text-[11px] text-zinc-500">Ctrl+Alt+Space / ← / → / L / R поверх любых окон.</div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={sysSettings.gameHotkeysEnabled}
+              onClick={() => void updateSysSetting({ gameHotkeysEnabled: !sysSettings.gameHotkeysEnabled })}
+              className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                sysSettings.gameHotkeysEnabled ? 'bg-emerald-500' : 'bg-white/15'
+              }`}
+            >
+              <span
+                className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                  sysSettings.gameHotkeysEnabled ? 'translate-x-4' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+        </div>
+      </div>
+
       {/* Hotkeys */}
       <div className="glass-card rounded-2xl p-5">
         <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
@@ -1582,6 +1929,30 @@ function SettingsView(): React.JSX.Element {
               Alt + S
             </kbd>
           </div>
+          <div className="flex items-center justify-between rounded-lg bg-white/[0.03] px-3 py-2">
+            <span>Пауза / Плей (глобальная)</span>
+            <kbd className="rounded bg-white/10 px-2 py-0.5 font-mono text-[10px] text-zinc-200">
+              Ctrl+Alt+Space
+            </kbd>
+          </div>
+          <div className="flex items-center justify-between rounded-lg bg-white/[0.03] px-3 py-2">
+            <span>Пред. / След. трек (глобальная)</span>
+            <kbd className="rounded bg-white/10 px-2 py-0.5 font-mono text-[10px] text-zinc-200">
+              Ctrl+Alt+← / →
+            </kbd>
+          </div>
+          <div className="flex items-center justify-between rounded-lg bg-white/[0.03] px-3 py-2">
+            <span>В избранное (глобальная)</span>
+            <kbd className="rounded bg-white/10 px-2 py-0.5 font-mono text-[10px] text-zinc-200">
+              Ctrl+Alt+L
+            </kbd>
+          </div>
+          <div className="flex items-center justify-between rounded-lg bg-white/[0.03] px-3 py-2">
+            <span>Slowed + Reverb (глобальная)</span>
+            <kbd className="rounded bg-white/10 px-2 py-0.5 font-mono text-[10px] text-zinc-200">
+              Ctrl+Alt+R
+            </kbd>
+          </div>
           <div className="flex items-center justify-between rounded-lg bg-white/[0.03] px-3 py-2 sm:col-span-2">
             <span>Выйти из Ambient Screensaver</span>
             <kbd className="rounded bg-white/10 px-2 py-0.5 font-mono text-[10px] text-zinc-200">
@@ -1599,7 +1970,13 @@ export function MainContent(): React.JSX.Element {
   const tracks = useAppStore((s) => s.tracks)
   const playlists = useAppStore((s) => s.playlists)
   const playlistTracks = useAppStore((s) => s.playlistTracks)
+  const smartPlaylistTracks = useAppStore((s) => s.smartPlaylistTracks)
   const selectedPlaylistId = useAppStore((s) => s.selectedPlaylistId)
+  const selectedArtist = useAppStore((s) => s.selectedArtist)
+  const selectedAlbum = useAppStore((s) => s.selectedAlbum)
+  const selectedSmartPlaylist = useAppStore((s) => s.selectedSmartPlaylist)
+  const openArtist = useAppStore((s) => s.openArtist)
+  const openAlbum = useAppStore((s) => s.openAlbum)
   const searchQuery = useAppStore((s) => s.searchQuery)
   const importFiles = useAppStore((s) => s.importFiles)
   const importFolder = useAppStore((s) => s.importFolder)
@@ -1693,7 +2070,62 @@ export function MainContent(): React.JSX.Element {
   )
 
   const isFullHeightView =
-    activeView === 'tracks' || activeView === 'playlist' || activeView === 'favorites'
+    activeView === 'tracks' ||
+    activeView === 'playlist' ||
+    activeView === 'favorites' ||
+    activeView === 'artist' ||
+    activeView === 'album' ||
+    activeView === 'smart-playlist'
+
+  const artistTracks = selectedArtist
+    ? tracks.filter((t) => (t.artist || 'Unknown Artist').toLowerCase() === selectedArtist.toLowerCase())
+    : []
+  const artistAlbums = (() => {
+    const map = new Map<string, { album: string; artist: string; coverPath: string | null; count: number }>()
+    for (const t of artistTracks) {
+      const alb = t.album || 'Unknown Album'
+      const existing = map.get(alb.toLowerCase())
+      if (existing) {
+        existing.count += 1
+        if (!existing.coverPath && t.cover_path) existing.coverPath = t.cover_path
+      } else {
+        map.set(alb.toLowerCase(), {
+          album: alb,
+          artist: selectedArtist || t.artist,
+          coverPath: t.cover_path,
+          count: 1
+        })
+      }
+    }
+    return Array.from(map.values())
+  })()
+
+  const albumTracks = selectedAlbum
+    ? tracks.filter(
+        (t) =>
+          (t.album || 'Unknown Album').toLowerCase() === selectedAlbum.album.toLowerCase() &&
+          (!selectedAlbum.artist ||
+            (t.artist || 'Unknown Artist').toLowerCase() === selectedAlbum.artist.toLowerCase())
+      )
+    : []
+
+  const smartMeta: Record<string, { title: string; subtitle: string; icon: typeof Clock }> = {
+    recent: {
+      title: 'Недавно добавленные',
+      subtitle: 'Последние 50 треков в вашей медиатеке',
+      icon: Clock
+    },
+    'most-played': {
+      title: 'Часто слушаешь',
+      subtitle: 'Топ треков по количеству прослушиваний и времени',
+      icon: Flame
+    },
+    forgotten: {
+      title: 'Забытые треки',
+      subtitle: 'Ни разу не запускались или не звучали больше 14 дней',
+      icon: History
+    }
+  }
 
   return (
     <main
@@ -1701,7 +2133,7 @@ export function MainContent(): React.JSX.Element {
     >
       <AnimatePresence mode="wait">
         <motion.div
-          key={`${activeView}-${selectedPlaylistId ?? 'none'}`}
+          key={`${activeView}-${selectedPlaylistId ?? selectedArtist ?? selectedAlbum?.album ?? selectedSmartPlaylist ?? 'none'}`}
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -8 }}
@@ -2176,6 +2608,213 @@ export function MainContent(): React.JSX.Element {
               )}
             </div>
           )}
+
+          {activeView === 'artist' && selectedArtist && (
+            <div className="flex min-h-0 flex-1 flex-col gap-4">
+              <div className="flex shrink-0 flex-wrap items-end justify-between gap-4">
+                <div className="flex min-w-0 items-center gap-4">
+                  <div className="h-20 w-20 shrink-0 overflow-hidden rounded-full border border-white/15 bg-zinc-900 shadow-xl">
+                    {toMediaUrl(artistTracks.find((t) => t.cover_path)?.cover_path) ? (
+                      <img
+                        src={toMediaUrl(artistTracks.find((t) => t.cover_path)?.cover_path) ?? ''}
+                        alt=""
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-violet-600/40 to-sky-500/20">
+                        <Mic2 className="h-8 w-8 text-zinc-200" />
+                      </div>
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => setActiveView('tracks')}
+                      className="mb-1 inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400 transition-colors hover:text-white"
+                    >
+                      <ArrowLeft className="h-3 w-3" />
+                      <span>Назад к трекам</span>
+                    </button>
+                    <h1 className="truncate text-2xl font-bold tracking-tight text-white">
+                      {selectedArtist}
+                    </h1>
+                    <p className="mt-0.5 text-xs text-zinc-400">
+                      {artistTracks.length} трек(ов) • {artistAlbums.length} альбом(ов) •{' '}
+                      {formatTotalDuration(
+                        artistTracks.reduce((s, t) => s + (Number.isFinite(t.duration) ? t.duration : 0), 0)
+                      )}
+                    </p>
+                  </div>
+                </div>
+                {artistTracks.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => playQueue(artistTracks, 0, selectedArtist)}
+                    className="ambient-transition flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold text-black shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98]"
+                    style={{
+                      backgroundColor: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
+                    }}
+                  >
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                    <span>Слушать</span>
+                  </button>
+                )}
+              </div>
+
+              {artistAlbums.length > 1 && (
+                <div className="flex shrink-0 gap-2.5 overflow-x-auto pb-1">
+                  {artistAlbums.map((alb) => (
+                    <button
+                      key={alb.album}
+                      type="button"
+                      onClick={() => openAlbum(alb.album, alb.artist)}
+                      className="glass-card flex w-44 shrink-0 items-center gap-2.5 rounded-xl p-2 text-left transition-colors hover:bg-white/[0.08]"
+                    >
+                      <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-zinc-800">
+                        {toMediaUrl(alb.coverPath) ? (
+                          <img
+                            src={toMediaUrl(alb.coverPath) ?? ''}
+                            alt=""
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center">
+                            <Disc3 className="h-4 w-4 text-zinc-400" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-medium text-white">{alb.album}</div>
+                        <div className="text-[10px] text-zinc-500">{alb.count} трек(ов)</div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <TrackTable
+                items={artistTracks}
+                isPlaylistView={false}
+                playlistId={null}
+                fullHeight
+                contextLabel={selectedArtist}
+              />
+            </div>
+          )}
+
+          {activeView === 'album' && selectedAlbum && (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="mb-5 flex shrink-0 flex-wrap items-end justify-between gap-4">
+                <div className="flex min-w-0 items-center gap-4">
+                  <div className="h-20 w-20 shrink-0 overflow-hidden rounded-2xl border border-white/15 bg-zinc-900 shadow-xl">
+                    {toMediaUrl(albumTracks.find((t) => t.cover_path)?.cover_path) ? (
+                      <img
+                        src={toMediaUrl(albumTracks.find((t) => t.cover_path)?.cover_path) ?? ''}
+                        alt=""
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-sky-600/35 to-violet-500/20">
+                        <Disc3 className="h-8 w-8 text-zinc-200" />
+                      </div>
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => openArtist(selectedAlbum.artist)}
+                      className="mb-1 inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400 transition-colors hover:text-white"
+                    >
+                      <ArrowLeft className="h-3 w-3" />
+                      <span>{selectedAlbum.artist}</span>
+                    </button>
+                    <h1 className="truncate text-2xl font-bold tracking-tight text-white">
+                      {selectedAlbum.album}
+                    </h1>
+                    <p className="mt-0.5 text-xs text-zinc-400">
+                      Альбом • {albumTracks.length} трек(ов) •{' '}
+                      {formatTotalDuration(
+                        albumTracks.reduce((s, t) => s + (Number.isFinite(t.duration) ? t.duration : 0), 0)
+                      )}
+                    </p>
+                  </div>
+                </div>
+                {albumTracks.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => playQueue(albumTracks, 0, selectedAlbum.album)}
+                    className="ambient-transition flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold text-black shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98]"
+                    style={{
+                      backgroundColor: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
+                    }}
+                  >
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                    <span>Слушать альбом</span>
+                  </button>
+                )}
+              </div>
+              <TrackTable
+                items={albumTracks}
+                isPlaylistView={false}
+                playlistId={null}
+                fullHeight
+                contextLabel={selectedAlbum.album}
+              />
+            </div>
+          )}
+
+          {activeView === 'smart-playlist' && selectedSmartPlaylist && (() => {
+            const meta = smartMeta[selectedSmartPlaylist] ?? smartMeta.recent
+            const SmartIcon = meta.icon
+            return (
+              <div className="flex min-h-0 flex-1 flex-col">
+                <div className="mb-5 flex shrink-0 flex-wrap items-end justify-between gap-4">
+                  <div>
+                    <div className="mb-1 inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.05] px-2.5 py-0.5 text-[10px] font-medium tracking-wide text-zinc-300 uppercase">
+                      <SmartIcon className="h-3 w-3" />
+                      Умная подборка
+                    </div>
+                    <h1 className="text-2xl font-bold tracking-tight text-white">{meta.title}</h1>
+                    <p className="mt-1 text-xs text-zinc-400">
+                      {meta.subtitle} • {smartPlaylistTracks.length} трек(ов)
+                    </p>
+                  </div>
+                  {smartPlaylistTracks.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => playQueue(smartPlaylistTracks, 0, meta.title)}
+                      className="ambient-transition flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold text-black shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98]"
+                      style={{
+                        backgroundColor: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
+                      }}
+                    >
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                      <span>Слушать</span>
+                    </button>
+                  )}
+                </div>
+                {smartPlaylistTracks.length === 0 ? (
+                  <div className="glass-card flex flex-col items-center justify-center rounded-3xl px-8 py-14 text-center">
+                    <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-white/[0.06] ring-1 ring-white/10">
+                      <SmartIcon className="h-7 w-7 text-zinc-300" />
+                    </div>
+                    <h3 className="text-base font-semibold text-white">Пока пусто</h3>
+                    <p className="mt-1.5 max-w-md text-xs text-zinc-400">
+                      Послушайте больше музыки — подборка сформируется автоматически на основе вашей медиатеки и истории прослушиваний.
+                    </p>
+                  </div>
+                ) : (
+                  <TrackTable
+                    items={smartPlaylistTracks}
+                    isPlaylistView={false}
+                    playlistId={null}
+                    fullHeight
+                    contextLabel={meta.title}
+                  />
+                )}
+              </div>
+            )
+          })()}
         </motion.div>
       </AnimatePresence>
     </main>

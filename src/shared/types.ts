@@ -16,6 +16,31 @@ export interface Track {
   created_at: string
 }
 
+export interface TrackMetaUpdate {
+  title: string
+  artist: string
+  album: string
+  coverPath?: string | null
+  coverUrl?: string | null
+  publicCoverUrl?: string | null
+}
+
+export interface CoverSearchCandidate {
+  title: string
+  artist: string
+  album: string
+  artworkUrl: string
+  previewUrl: string
+}
+
+export type SmartPlaylistKind = 'recent' | 'most-played' | 'forgotten'
+
+export interface SystemSettings {
+  autostartEnabled: boolean
+  autostartHidden: boolean
+  gameHotkeysEnabled: boolean
+}
+
 export interface CreateTrackInput {
   title: string
   artist?: string
@@ -166,6 +191,8 @@ export type PlayerCommand =
   | { type: 'toggleScreensaver' }
   | { type: 'openMainWindow' }
   | { type: 'toggleFavorite'; trackId: number }
+  | { type: 'toggleFavoriteCurrent' }
+  | { type: 'toggleSlowed' }
 
 export type ThemePresetId =
   | 'obsidian'
@@ -334,6 +361,12 @@ export interface ElectronAPI {
   }
   dialog: {
     selectDirectory: () => Promise<string | null>
+    selectImage: () => Promise<string | null>
+  }
+  system: {
+    getSettings: () => Promise<SystemSettings>
+    updateSettings: (patch: Partial<SystemSettings>) => Promise<SystemSettings>
+    openExternal: (url: string) => Promise<void>
   }
   backend: {
     getUrl: () => Promise<string>
@@ -348,6 +381,8 @@ export interface ElectronAPI {
     addFromUrl: (input: AddUrlTrackInput) => Promise<Track>
     delete: (id: number) => Promise<void>
     toggleFavorite: (id: number) => Promise<Track | null>
+    updateMeta: (id: number, updates: TrackMetaUpdate) => Promise<Track | null>
+    getSmartPlaylist: (kind: SmartPlaylistKind) => Promise<Track[]>
   }
   playlists: {
     getAll: () => Promise<Playlist[]>

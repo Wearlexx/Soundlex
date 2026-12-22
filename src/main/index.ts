@@ -5,13 +5,13 @@ import { closeDatabase, getDbPath, getTableNames, initDatabase } from './db'
 import { startPythonBackend, stopPythonBackend } from './backend'
 import { destroyDiscordRpc, initDiscordRpc } from './discord'
 import { dispatchPlayerCommand, registerIpcHandlers } from './ipc'
+import { initSystemSettings } from './systemSettings'
 import { destroyAutoUpdater, initAutoUpdater } from './updater'
 import {
   destroyScreensaverWindow,
   openScreensaverWindow,
   setScreensaverMainWindowGetter,
-  setScreensaverQuitting,
-  toggleScreensaverWindow
+  setScreensaverQuitting
 } from './screensaver'
 import { createAppTray, destroyAppTray } from './tray'
 import {
@@ -36,6 +36,7 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 const isSmokeTest = process.argv.includes('--smoke-test')
+const startHidden = process.argv.includes('--hidden')
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 let isQuitting = false
@@ -278,7 +279,7 @@ function createMainWindow(): BrowserWindow {
   })
 
   win.once('ready-to-show', () => {
-    if (!isSmokeTest) {
+    if (!isSmokeTest && !startHidden) {
       win.show()
     }
   })
@@ -409,9 +410,7 @@ app.whenReady().then(async () => {
     if (isWidgetEnabled()) {
       createWidgetWindow()
     }
-    globalShortcut.register('Alt+S', () => {
-      toggleScreensaverWindow()
-    })
+    initSystemSettings(() => mainWindow)
   }
   tray = createAppTray({
     getMainWindow: () => mainWindow,

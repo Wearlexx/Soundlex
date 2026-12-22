@@ -154,6 +154,53 @@ def update_track_music_video(
         )
 
 
+def update_track_metadata(
+    track_id: int,
+    *,
+    title: str | None = None,
+    artist: str | None = None,
+    album: str | None = None,
+    cover_path: str | None = None,
+    public_cover_url: str | None = None,
+    update_cover_path: bool = False,
+    update_public_cover_url: bool = False,
+    db_path: Path | None = None,
+) -> dict[str, Any] | None:
+    with _connect(db_path) as conn:
+        row = conn.execute("SELECT * FROM tracks WHERE id = ?", (int(track_id),)).fetchone()
+        if row is None:
+            return None
+        current = dict(row)
+        next_title = (title.strip() if isinstance(title, str) and title.strip() else current["title"])
+        next_artist = (
+            artist.strip() if isinstance(artist, str) and artist.strip() else "Unknown Artist"
+        ) if artist is not None else current["artist"]
+        next_album = (
+            album.strip() if isinstance(album, str) and album.strip() else "Unknown Album"
+        ) if album is not None else current["album"]
+        next_cover_path = cover_path if update_cover_path else current.get("cover_path")
+        next_public_cover = (
+            public_cover_url if update_public_cover_url else current.get("public_cover_url")
+        )
+        conn.execute(
+            """
+            UPDATE tracks
+            SET title = ?, artist = ?, album = ?, cover_path = ?, public_cover_url = ?
+            WHERE id = ?
+            """,
+            (
+                next_title,
+                next_artist,
+                next_album,
+                next_cover_path,
+                next_public_cover,
+                int(track_id),
+            ),
+        )
+        updated = conn.execute("SELECT * FROM tracks WHERE id = ?", (int(track_id),)).fetchone()
+        return _row_to_dict(updated)
+
+
 def update_track_lufs(track_id: int, lufs: float, db_path: Path | None = None) -> None:
     with _connect(db_path) as conn:
         conn.execute(

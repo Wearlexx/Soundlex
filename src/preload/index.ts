@@ -190,7 +190,13 @@ const api: ElectronAPI = {
     getPathForFile: (file: File) => webUtils.getPathForFile(file)
   },
   dialog: {
-    selectDirectory: () => ipcRenderer.invoke('dialog:select-directory')
+    selectDirectory: () => ipcRenderer.invoke('dialog:select-directory'),
+    selectImage: () => ipcRenderer.invoke('dialog:select-image')
+  },
+  system: {
+    getSettings: () => ipcRenderer.invoke('system:get-settings'),
+    updateSettings: (patch) => ipcRenderer.invoke('system:update-settings', patch),
+    openExternal: (url) => ipcRenderer.invoke('system:open-external', url)
   },
   backend: {
     getUrl: () => ipcRenderer.invoke('backend:get-url'),
@@ -204,7 +210,9 @@ const api: ElectronAPI = {
     importPaths: (paths) => ipcRenderer.invoke('tracks:import-paths', paths),
     addFromUrl: (input) => ipcRenderer.invoke('tracks:add-url', input),
     delete: (id) => ipcRenderer.invoke('tracks:delete', id),
-    toggleFavorite: (id) => ipcRenderer.invoke('tracks:toggle-favorite', id)
+    toggleFavorite: (id) => ipcRenderer.invoke('tracks:toggle-favorite', id),
+    updateMeta: (id, updates) => ipcRenderer.invoke('tracks:update-meta', id, updates),
+    getSmartPlaylist: (kind) => ipcRenderer.invoke('tracks:get-smart-playlist', kind)
   },
   playlists: {
     getAll: () => ipcRenderer.invoke('playlists:get-all'),

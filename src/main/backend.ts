@@ -95,11 +95,13 @@ function resolvePythonExecutable(backendDir: string): string {
   const candidates =
     process.platform === 'win32'
       ? [
+          path.join(backendDir, 'runtime', 'python.exe'),
           path.join(backendDir, '.venv', 'Scripts', 'python.exe'),
           path.join(backendDir, 'venv', 'Scripts', 'python.exe'),
           'python'
         ]
       : [
+          path.join(backendDir, 'runtime', 'bin', 'python3'),
           path.join(backendDir, '.venv', 'bin', 'python'),
           path.join(backendDir, 'venv', 'bin', 'python'),
           'python3',
@@ -143,6 +145,7 @@ export async function startPythonBackend(): Promise<string> {
     ...process.env,
     PYTHONUTF8: '1',
     PYTHONIOENCODING: 'utf-8',
+    PYTHONNOUSERSITE: '1',
     SOUNDLEX_USER_DATA: app.getPath('userData'),
     SOUNDLEX_DB_PATH: getDbPath(),
     SOUNDLEX_PORT: String(backendPort),

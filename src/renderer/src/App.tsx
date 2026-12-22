@@ -12,6 +12,7 @@ import { QueueDrawer } from '@renderer/components/QueueDrawer'
 import { DropZoneOverlay } from '@renderer/components/DropZoneOverlay'
 import { ThemeStudioDrawer } from '@renderer/components/ThemeStudioDrawer'
 import { CommandPalette } from '@renderer/components/CommandPalette'
+import { EditTrackModal } from '@renderer/components/EditTrackModal'
 import { useAppStore } from '@renderer/store/useAppStore'
 import { useImportStore } from '@renderer/store/useImportStore'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
@@ -259,6 +260,20 @@ export function App(): React.JSX.Element {
         case 'toggleFavorite':
           void useAppStore.getState().toggleTrackFavorite(cmd.trackId)
           break
+        case 'toggleFavoriteCurrent':
+          if (player.currentTrack) {
+            void useAppStore.getState().toggleTrackFavorite(player.currentTrack.id)
+          }
+          break
+        case 'toggleSlowed': {
+          const nextPreset = player.audioEffect.preset === 'slowed' ? 'normal' : 'slowed'
+          player.setEffectPreset(nextPreset)
+          showToast(
+            nextPreset === 'slowed' ? 'Режим Slowed + Reverb включён' : 'Режим Normal включён',
+            'info'
+          )
+          break
+        }
         case 'openScreensaver':
           void window.api.screensaver.open()
           break
@@ -469,6 +484,7 @@ export function App(): React.JSX.Element {
       />
 
       <ThemeStudioDrawer />
+      <EditTrackModal />
       <QueueDrawer open={queueDrawerOpen} onClose={() => setQueueDrawerOpen(false)} />
       <CommandPalette
         open={commandPaletteOpen}

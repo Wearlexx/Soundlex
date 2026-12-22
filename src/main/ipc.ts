@@ -1,4 +1,5 @@
-import { app, dialog, ipcMain, type BrowserWindow } from 'electron'
+import { app, dialog, ipcMain, shell, type BrowserWindow } from 'electron'
+import http from 'http'
 import path from 'path'
 import {
   addTrackToPlaylist,
@@ -9,6 +10,7 @@ import {
   getAllTracks,
   getDbPath,
   getPlaylistTracks,
+  getSmartPlaylistTracks,
   getWrappedAnalytics,
   recordPlayHistory,
   removeTrackFromPlaylist,
@@ -16,8 +18,10 @@ import {
   setPlaylistAutoSync,
   toggleTrackFavorite,
   updatePlayHistory,
+  updateTrackMetadata,
   upsertTrack
 } from './db'
+import { getSystemSettings, updateSystemSettings } from './systemSettings'
 import {
   clearWallpaper,
   getThemeConfig,
@@ -72,8 +76,11 @@ import type {
   PlayerSyncState,
   Playlist,
   RecordPlayInput,
+  SmartPlaylistKind,
+  SystemSettings,
   ThemeConfig,
   Track,
+  TrackMetaUpdate,
   WrappedStats
 } from '@shared/types'
 
@@ -90,6 +97,65 @@ let latestPlayerState: PlayerSyncState = {
   ambientColor: { r: 29, g: 185, b: 84 },
   sourceLabel: 'Soundlex',
   audioEffect: { preset: 'normal', speed: 1.0, reverb: 0 }
+}
+
+let lastOverlayPushAt = 0
+let lastOverlayKey = ''
+
+function pushStateToOverlay(state: PlayerSyncState): void {
+  const now = Date.now()
+  const key = `${state.track?.id ?? 'none'}|${state.isPlaying ? 1 : 0}|${state.audioEffect?.preset ?? 'normal'}|${state.track?.title ?? ''}|${state.track?.artist ?? ''}|${state.track?.cover_path ?? ''}`
+  if (key === lastOverlayKey && now - lastOverlayPushAt < 500) {
+    return
+  }
+  lastOverlayKey = key
+  lastOverlayPushAt = now
+
+  try {
+    const base = getBackendUrl()
+    const parsed = new URL('/api/overlay/state', base)
+    const body = JSON.stringify({
+      track_id: state.track?.id ?? null,
+      title: state.track?.title ?? '',
+      artist: state.track?.artist ?? '',
+      album: state.track?.album ?? '',
+      cover_path: state.track?.cover_path ?? null,
+      public_cover_url: state.track?.public_cover_url ?? null,
+      is_playing: Boolean(state.isPlaying),
+      current_time: Number.isFinite(state.currentTime) ? state.currentTime : 0,
+      duration: Number.isFinite(state.duration) ? state.duration : 0,
+      speed: Number.isFinite(state.audioEffect?.speed) ? state.audioEffect.speed : 1,
+      effect_preset: state.audioEffect?.preset ?? 'normal',
+      accent_rgb: state.ambientColor ?? { r: 29, g: 185, b: 84 },
+      updated_at: now
+    })
+    const req = http.request(
+      {
+        hostname: parsed.hostname,
+        port: parsed.port,
+        path: parsed.pathname,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(body)
+        },
+        timeout: 800
+      },
+      (res) => {
+        res.resume()
+      }
+    )
+    req.on('error', () => {
+      // Non-blocking overlay update
+    })
+    req.on('timeout', () => {
+      req.destroy()
+    })
+    req.write(body)
+    req.end()
+  } catch {
+    // Ignore overlay push errors
+  }
 }
 
 export function getLatestPlayerState(): PlayerSyncState {
@@ -331,6 +397,7 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
       onNext: () => dispatchPlayerCommand(getWindow, { type: 'next' })
     })
     updateDiscordPresence(latestPlayerState)
+    pushStateToOverlay(latestPlayerState)
   })
 
   ipcMain.handle('player:get-state', (): PlayerSyncState => {
@@ -458,6 +525,44 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
     return updated
   })
 
+  ipcMain.handle(
+    'tracks:update-meta',
+    (_event, id: number, updates: TrackMetaUpdate): Track | null => {
+      const updated = updateTrackMetadata(Number(id), updates)
+      if (updated) {
+        if (latestPlayerState.track && latestPlayerState.track.id === updated.id) {
+          latestPlayerState = {
+            ...latestPlayerState,
+            track: updated
+          }
+        }
+        if (latestPlayerState.queue.some((t) => t.id === updated.id)) {
+          latestPlayerState = {
+            ...latestPlayerState,
+            queue: latestPlayerState.queue.map((t) => (t.id === updated.id ? updated : t))
+          }
+        }
+        const widget = getWidgetWindow()
+        if (widget && !widget.isDestroyed()) {
+          widget.webContents.send('player:state-updated', latestPlayerState)
+        }
+        const screensaver = getScreensaverWindow()
+        if (screensaver && !screensaver.isDestroyed()) {
+          screensaver.webContents.send('player:state-updated', latestPlayerState)
+        }
+        updateDiscordPresence(latestPlayerState)
+        pushStateToOverlay(latestPlayerState)
+      }
+      return updated
+    }
+  )
+
+  ipcMain.handle('tracks:get-smart-playlist', (_event, kind: SmartPlaylistKind): Track[] => {
+    const valid: SmartPlaylistKind[] = ['recent', 'most-played', 'forgotten']
+    const safeKind = valid.includes(kind) ? kind : 'recent'
+    return getSmartPlaylistTracks(safeKind)
+  })
+
   // Playlists
   ipcMain.handle('playlists:get-all', (): Playlist[] => {
     return getAllPlaylists()
@@ -580,6 +685,43 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
       : await dialog.showOpenDialog(options)
     if (result.canceled || result.filePaths.length === 0) return null
     return result.filePaths[0]
+  })
+
+  ipcMain.handle('dialog:select-image', async (): Promise<string | null> => {
+    const win = getWindow()
+    const options: Electron.OpenDialogOptions = {
+      title: 'Выберите обложку трека',
+      properties: ['openFile'],
+      filters: [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'webp'] }]
+    }
+    const result = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options)
+    if (result.canceled || result.filePaths.length === 0) return null
+    return result.filePaths[0]
+  })
+
+  ipcMain.handle('system:get-settings', (): SystemSettings => {
+    return getSystemSettings()
+  })
+
+  ipcMain.handle(
+    'system:update-settings',
+    (_event, patch: Partial<SystemSettings>): SystemSettings => {
+      return updateSystemSettings(patch && typeof patch === 'object' ? patch : {})
+    }
+  )
+
+  ipcMain.handle('system:open-external', async (_event, url: string): Promise<void> => {
+    if (typeof url !== 'string') return
+    try {
+      const parsed = new URL(url)
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        await shell.openExternal(url)
+      }
+    } catch {
+      // Ignore invalid URLs
+    }
   })
 
   ipcMain.handle('app:get-info', (): AppInfo => {

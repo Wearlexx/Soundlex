@@ -23,6 +23,8 @@ extraResources:
     to: backend
     filter:
       - "**/*"
+      - "!.venv/**"
+      - "!venv/**"
       - "!**/__pycache__/**"
       - "!**/*.pyc"
   - from: build/icon.png

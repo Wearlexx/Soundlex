@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { AddUrlTrackInput, AppInfo, Playlist, Track } from '@shared/types'
+import type { AddUrlTrackInput, AppInfo, Playlist, SmartPlaylistKind, Track } from '@shared/types'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
 
 export type ActiveView =
@@ -10,6 +10,9 @@ export type ActiveView =
   | 'wrapped'
   | 'settings'
   | 'playlist'
+  | 'artist'
+  | 'album'
+  | 'smart-playlist'
 
 export interface ToastMessage {
   id: number
@@ -21,8 +24,13 @@ interface AppState {
   tracks: Track[]
   playlists: Playlist[]
   playlistTracks: Track[]
+  smartPlaylistTracks: Track[]
   activeView: ActiveView
   selectedPlaylistId: number | null
+  selectedArtist: string | null
+  selectedAlbum: { album: string; artist: string } | null
+  selectedSmartPlaylist: SmartPlaylistKind | null
+  editingTrack: Track | null
   searchQuery: string
   isMaximized: boolean
   isImporting: boolean
@@ -39,10 +47,24 @@ interface AppState {
   addTrackFromUrl: (input: AddUrlTrackInput) => Promise<Track>
   deleteTrack: (id: number) => Promise<void>
   toggleTrackFavorite: (id: number) => Promise<void>
+  setEditingTrack: (track: Track | null) => void
+  updateTrackMeta: (
+    trackId: number,
+    payload: {
+      title: string
+      artist: string
+      album: string
+      coverFilePath?: string | null
+      coverUrl?: string | null
+    }
+  ) => Promise<void>
   createPlaylist: (name: string) => Promise<Playlist>
   deletePlaylist: (id: number) => Promise<void>
-  setActiveView: (view: Exclude<ActiveView, 'playlist'>) => void
+  setActiveView: (view: Exclude<ActiveView, 'playlist' | 'artist' | 'album' | 'smart-playlist'>) => void
   selectPlaylist: (playlistId: number) => Promise<void>
+  openArtist: (artist: string) => void
+  openAlbum: (album: string, artist: string) => void
+  openSmartPlaylist: (kind: SmartPlaylistKind) => Promise<void>
   addTrackToPlaylist: (playlistId: number, trackId: number) => Promise<void>
   removeTrackFromPlaylist: (playlistId: number, trackId: number) => Promise<void>
   setPlaylistAutoSync: (playlistId: number, autoSync: boolean) => Promise<void>
@@ -77,8 +99,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   tracks: [],
   playlists: [],
   playlistTracks: [],
+  smartPlaylistTracks: [],
   activeView: 'home',
   selectedPlaylistId: null,
+  selectedArtist: null,
+  selectedAlbum: null,
+  selectedSmartPlaylist: null,
+  editingTrack: null,
   searchQuery: '',
   isMaximized: false,
   isImporting: false,
@@ -274,8 +301,94 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().showToast('Плейлист удалён', 'info')
   },
 
+  setEditingTrack: (track) => {
+    set({ editingTrack: track })
+  },
+
+  updateTrackMeta: async (trackId, payload) => {
+    let updated: Track | null = null
+    let tagsWritten = false
+
+    try {
+      const baseUrl =
+        typeof window !== 'undefined' && window.api?.backend?.getUrl
+          ? await window.api.backend.getUrl()
+          : 'http://127.0.0.1:18473'
+      const res = await fetch(`${baseUrl}/api/tracks/${trackId}/tags`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: payload.title,
+          artist: payload.artist,
+          album: payload.album,
+          cover_file_path: payload.coverFilePath ?? null,
+          cover_url: payload.coverUrl ?? null
+        })
+      })
+      if (res.ok) {
+        const data = (await res.json()) as { track?: Track; tags_written?: boolean }
+        if (data.track) {
+          updated = data.track
+          tagsWritten = Boolean(data.tags_written)
+        }
+      }
+    } catch {
+      // Fallback to direct SQLite update via IPC
+    }
+
+    if (!updated) {
+      updated = await window.api.tracks.updateMeta(trackId, {
+        title: payload.title,
+        artist: payload.artist,
+        album: payload.album,
+        ...(payload.coverUrl ? { publicCoverUrl: payload.coverUrl } : {})
+      })
+    } else {
+      // Keep main-process player sync state up-to-date
+      updated =
+        (await window.api.tracks.updateMeta(trackId, {
+          title: updated.title,
+          artist: updated.artist,
+          album: updated.album,
+          coverPath: updated.cover_path,
+          publicCoverUrl: updated.public_cover_url ?? null
+        })) ?? updated
+    }
+
+    if (!updated) {
+      throw new Error('Трек не найден')
+    }
+
+    const nextUpdated = updated
+    set((state) => ({
+      tracks: state.tracks.map((t) => (t.id === nextUpdated.id ? nextUpdated : t)),
+      playlistTracks: state.playlistTracks.map((t) =>
+        t.id === nextUpdated.id ? nextUpdated : t
+      ),
+      smartPlaylistTracks: state.smartPlaylistTracks.map((t) =>
+        t.id === nextUpdated.id ? nextUpdated : t
+      )
+    }))
+    usePlayerStore.setState((ps) => ({
+      currentTrack: ps.currentTrack?.id === nextUpdated.id ? nextUpdated : ps.currentTrack,
+      queue: ps.queue.map((t) => (t.id === nextUpdated.id ? nextUpdated : t))
+    }))
+    get().showToast(
+      tagsWritten
+        ? `Теги «${nextUpdated.title}» обновлены и записаны в файл`
+        : `Теги «${nextUpdated.title}» обновлены`,
+      'success'
+    )
+  },
+
   setActiveView: (view) => {
-    set({ activeView: view, selectedPlaylistId: null })
+    set({
+      activeView: view,
+      selectedPlaylistId: null,
+      selectedArtist: null,
+      selectedAlbum: null,
+      selectedSmartPlaylist: null
+    })
   },
 
   selectPlaylist: async (playlistId) => {
@@ -283,7 +396,45 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       activeView: 'playlist',
       selectedPlaylistId: playlistId,
+      selectedArtist: null,
+      selectedAlbum: null,
+      selectedSmartPlaylist: null,
       playlistTracks
+    })
+  },
+
+  openArtist: (artist) => {
+    const clean = artist.trim() || 'Unknown Artist'
+    set({
+      activeView: 'artist',
+      selectedPlaylistId: null,
+      selectedArtist: clean,
+      selectedAlbum: null,
+      selectedSmartPlaylist: null
+    })
+  },
+
+  openAlbum: (album, artist) => {
+    const cleanAlbum = album.trim() || 'Unknown Album'
+    const cleanArtist = artist.trim() || 'Unknown Artist'
+    set({
+      activeView: 'album',
+      selectedPlaylistId: null,
+      selectedArtist: null,
+      selectedAlbum: { album: cleanAlbum, artist: cleanArtist },
+      selectedSmartPlaylist: null
+    })
+  },
+
+  openSmartPlaylist: async (kind) => {
+    const smartPlaylistTracks = await window.api.tracks.getSmartPlaylist(kind)
+    set({
+      activeView: 'smart-playlist',
+      selectedPlaylistId: null,
+      selectedArtist: null,
+      selectedAlbum: null,
+      selectedSmartPlaylist: kind,
+      smartPlaylistTracks
     })
   },
 

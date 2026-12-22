@@ -8,7 +8,9 @@ import type {
   CreateTrackInput,
   Playlist,
   RecordPlayInput,
+  SmartPlaylistKind,
   Track,
+  TrackMetaUpdate,
   WrappedHourStat,
   WrappedOnRepeat,
   WrappedStats,
@@ -341,6 +343,96 @@ export function upsertTrack(input: CreateTrackInput): Track {
        FROM tracks WHERE id = ?`
     )
     .get(info.lastInsertRowid) as Track
+}
+
+export function updateTrackMetadata(trackId: number, updates: TrackMetaUpdate): Track | null {
+  const database = ensureDb()
+  const existing = database
+    .prepare(
+      `SELECT id, title, artist, album, cover_path, public_cover_url FROM tracks WHERE id = ?`
+    )
+    .get(Number(trackId)) as
+    | {
+        id: number
+        title: string
+        artist: string
+        album: string
+        cover_path: string | null
+        public_cover_url: string | null
+      }
+    | undefined
+  if (!existing) return null
+
+  const nextTitle = updates.title?.trim() || existing.title
+  const nextArtist = updates.artist?.trim() || 'Unknown Artist'
+  const nextAlbum = updates.album?.trim() || 'Unknown Album'
+  const nextCoverPath =
+    updates.coverPath !== undefined ? updates.coverPath : existing.cover_path
+  const nextPublicCover =
+    updates.publicCoverUrl !== undefined
+      ? updates.publicCoverUrl
+      : existing.public_cover_url
+
+  database
+    .prepare(
+      `UPDATE tracks
+       SET title = ?, artist = ?, album = ?, cover_path = ?, public_cover_url = ?
+       WHERE id = ?`
+    )
+    .run(nextTitle, nextArtist, nextAlbum, nextCoverPath, nextPublicCover, Number(trackId))
+
+  return database
+    .prepare(
+      `SELECT id, title, artist, album, duration, file_path, cover_path, public_cover_url, source_url, lufs, waveform_json, is_favorite, music_video_id, music_video_title, created_at
+       FROM tracks WHERE id = ?`
+    )
+    .get(Number(trackId)) as Track
+}
+
+export function getSmartPlaylistTracks(kind: SmartPlaylistKind): Track[] {
+  const database = ensureDb()
+  if (kind === 'recent') {
+    return database
+      .prepare(
+        `SELECT id, title, artist, album, duration, file_path, cover_path, public_cover_url, source_url, lufs, waveform_json, is_favorite, music_video_id, music_video_title, created_at
+         FROM tracks
+         ORDER BY created_at DESC, id DESC
+         LIMIT 50`
+      )
+      .all() as Track[]
+  }
+
+  if (kind === 'most-played') {
+    return database
+      .prepare(
+        `SELECT t.id, t.title, t.artist, t.album, t.duration, t.file_path, t.cover_path, t.public_cover_url, t.source_url, t.lufs, t.waveform_json, t.is_favorite, t.music_video_id, t.music_video_title, t.created_at
+         FROM tracks t
+         INNER JOIN (
+           SELECT track_id, COUNT(*) AS plays, SUM(seconds_listened) AS total_sec
+           FROM play_history
+           GROUP BY track_id
+         ) ph ON ph.track_id = t.id
+         ORDER BY ph.plays DESC, ph.total_sec DESC, t.id DESC
+         LIMIT 50`
+      )
+      .all() as Track[]
+  }
+
+  // 'forgotten': never played OR last played more than 14 days ago
+  return database
+    .prepare(
+      `SELECT t.id, t.title, t.artist, t.album, t.duration, t.file_path, t.cover_path, t.public_cover_url, t.source_url, t.lufs, t.waveform_json, t.is_favorite, t.music_video_id, t.music_video_title, t.created_at
+       FROM tracks t
+       LEFT JOIN (
+         SELECT track_id, MAX(played_at) AS last_played
+         FROM play_history
+         GROUP BY track_id
+       ) ph ON ph.track_id = t.id
+       WHERE ph.last_played IS NULL OR datetime(ph.last_played) < datetime('now', '-14 days')
+       ORDER BY COALESCE(ph.last_played, '1970-01-01') ASC, t.created_at ASC
+       LIMIT 50`
+    )
+    .all() as Track[]
 }
 
 export function toggleTrackFavorite(trackId: number): Track | null {
