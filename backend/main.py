@@ -26,9 +26,6 @@ from models import (
     SettingsModel,
     SettingsUpdate,
     SyncPlaylistResponse,
-    TelegramSendCodeRequest,
-    TelegramStatusResponse,
-    TelegramVerifyRequest,
 )
 from queue_manager import queue_manager
 from services.deps_checker import check_dependencies, install_dependencies
@@ -37,7 +34,6 @@ from services.ffmpeg_utils import find_ffmpeg
 from services.loudness_service import loudness_analyzer
 from services.lyrics_service import find_lyrics
 from services.playlist_sync_service import playlist_sync_manager
-from services.telegram_service import telegram_service
 from services.taskbar_monitor import (
     get_taskbar_state,
     get_taskbar_trace,
@@ -68,7 +64,6 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
         playlist_sync_manager.stop_scheduler()
         loudness_analyzer.shutdown()
         waveform_analyzer.shutdown()
-        telegram_service.shutdown()
         queue_manager.shutdown()
 
 
@@ -153,49 +148,6 @@ async def import_media(payload: ImportRequest) -> ImportResponse:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
-
-
-@app.get("/api/telegram/status", response_model=TelegramStatusResponse)
-async def telegram_status() -> TelegramStatusResponse:
-    data = await asyncio.to_thread(telegram_service.get_status)
-    return TelegramStatusResponse(**data)
-
-
-@app.post("/api/telegram/auth/send-code")
-async def telegram_send_code(payload: TelegramSendCodeRequest) -> dict:
-    try:
-        return await asyncio.to_thread(
-            telegram_service.send_code,
-            payload.api_id,
-            payload.api_hash,
-            payload.phone,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=format_user_error(exc)) from exc
-
-
-@app.post("/api/telegram/auth/verify")
-async def telegram_verify(payload: TelegramVerifyRequest) -> dict:
-    try:
-        return await asyncio.to_thread(
-            telegram_service.verify_code,
-            payload.phone,
-            payload.code,
-            payload.phone_code_hash,
-            payload.password,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=format_user_error(exc)) from exc
-
-
-@app.post("/api/telegram/auth/logout", response_model=TelegramStatusResponse)
-async def telegram_logout() -> TelegramStatusResponse:
-    data = await asyncio.to_thread(telegram_service.logout)
-    return TelegramStatusResponse(**data)
 
 
 class FindMusicVideoRequest(BaseModel):

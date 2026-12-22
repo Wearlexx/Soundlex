@@ -24,7 +24,6 @@ def default_music_dir() -> Path:
 USER_DATA_DIR: Path = _default_user_data_dir()
 COVERS_DIR: Path = USER_DATA_DIR / "covers"
 SETTINGS_PATH: Path = USER_DATA_DIR / "settings.json"
-TELEGRAM_SESSION_PATH: Path = USER_DATA_DIR / "telegram"
 DB_PATH: Path = Path(
     os.environ.get("SOUNDLEX_DB_PATH")
     or os.environ.get("SOUNDWAVE_DB_PATH")
@@ -48,7 +47,7 @@ def ensure_dirs(music_dir: str | None = None) -> None:
         pass
 
 
-_SETTING_KEYS = ("music_dir", "proxy", "vk_token", "telegram_api_id", "telegram_api_hash")
+_SETTING_KEYS = ("music_dir", "proxy", "vk_token")
 
 
 def _defaults() -> dict[str, str]:
@@ -56,8 +55,6 @@ def _defaults() -> dict[str, str]:
         "music_dir": str(default_music_dir()),
         "proxy": "",
         "vk_token": "",
-        "telegram_api_id": "",
-        "telegram_api_hash": "",
     }
 
 

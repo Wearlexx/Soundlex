@@ -40,23 +40,6 @@ export interface BackendSettings {
   music_dir: string
   proxy: string
   vk_token: string
-  telegram_api_id: string
-  telegram_api_hash: string
-}
-
-export interface TelegramUserInfo {
-  id: number
-  first_name: string
-  last_name: string
-  username: string | null
-  phone: string | null
-}
-
-export interface TelegramStatus {
-  telethon_available: boolean
-  has_credentials: boolean
-  authorized: boolean
-  user: TelegramUserInfo | null
 }
 
 export interface ChannelProgressState {
@@ -108,7 +91,6 @@ interface ImportState {
   depsInstallStage: string
   depsBannerDismissed: boolean
   settings: BackendSettings
-  telegramStatus: TelegramStatus
   channelProgress: ChannelProgressState | null
   items: QueueItem[]
   syncingPlaylistIds: Record<number, boolean>
@@ -123,19 +105,6 @@ interface ImportState {
   dismissDepsBanner: () => void
   loadSettings: () => Promise<void>
   saveSettings: (updates: Partial<BackendSettings>) => Promise<void>
-  fetchTelegramStatus: () => Promise<TelegramStatus>
-  sendTelegramCode: (
-    apiId: string,
-    apiHash: string,
-    phone: string
-  ) => Promise<{ status: string; phone_code_hash?: string; authorized?: boolean; user?: TelegramUserInfo | null }>
-  verifyTelegramCode: (
-    phone: string,
-    code: string,
-    phoneCodeHash: string,
-    password?: string
-  ) => Promise<{ status: string; authorized?: boolean; user?: TelegramUserInfo | null }>
-  logoutTelegram: () => Promise<void>
   importUrl: (url: string, limit?: number | null) => Promise<ImportResultPayload>
   syncPlaylist: (playlistId: number) => Promise<void>
   clearCompleted: () => Promise<void>
@@ -374,15 +343,7 @@ export const useImportStore = create<ImportState>((set, get) => {
     settings: {
       music_dir: '',
       proxy: '',
-      vk_token: '',
-      telegram_api_id: '',
-      telegram_api_hash: ''
-    },
-    telegramStatus: {
-      telethon_available: true,
-      has_credentials: false,
-      authorized: false,
-      user: null
+      vk_token: ''
     },
     channelProgress: null,
     items: [],
@@ -409,7 +370,6 @@ export const useImportStore = create<ImportState>((set, get) => {
         if (online) {
           await get().loadSettings()
           await get().checkDependencies()
-          void get().fetchTelegramStatus()
           connectWebSocket(get().backendUrl)
           return
         }
@@ -542,105 +502,6 @@ export const useImportStore = create<ImportState>((set, get) => {
         useAppStore.getState().showToast('Настройки бэкенда сохранены', 'success')
       } finally {
         set({ isSavingSettings: false })
-      }
-    },
-
-    fetchTelegramStatus: async () => {
-      try {
-        const res = await fetch(`${get().backendUrl}/api/telegram/status`)
-        if (res.ok) {
-          const data = (await res.json()) as TelegramStatus
-          set({ telegramStatus: data })
-          return data
-        }
-      } catch {
-        // Backend offline
-      }
-      return get().telegramStatus
-    },
-
-    sendTelegramCode: async (apiId, apiHash, phone) => {
-      const res = await fetch(`${get().backendUrl}/api/telegram/auth/send-code`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          api_id: apiId.trim(),
-          api_hash: apiHash.trim(),
-          phone: phone.trim()
-        })
-      })
-      const data = (await res.json().catch(() => ({}))) as {
-        status?: string
-        phone_code_hash?: string
-        authorized?: boolean
-        user?: TelegramUserInfo | null
-        detail?: string
-      }
-      if (!res.ok) {
-        throw new Error(data.detail || 'Не удалось отправить код Telegram')
-      }
-      void get().loadSettings()
-      if (data.authorized) {
-        set({
-          telegramStatus: {
-            telethon_available: true,
-            has_credentials: true,
-            authorized: true,
-            user: data.user ?? null
-          }
-        })
-      }
-      return {
-        status: data.status || 'code_sent',
-        phone_code_hash: data.phone_code_hash,
-        authorized: data.authorized,
-        user: data.user ?? null
-      }
-    },
-
-    verifyTelegramCode: async (phone, code, phoneCodeHash, password) => {
-      const res = await fetch(`${get().backendUrl}/api/telegram/auth/verify`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          phone: phone.trim(),
-          code: code.trim(),
-          phone_code_hash: phoneCodeHash.trim(),
-          password: password?.trim() || null
-        })
-      })
-      const data = (await res.json().catch(() => ({}))) as {
-        status?: string
-        authorized?: boolean
-        user?: TelegramUserInfo | null
-        detail?: string
-      }
-      if (!res.ok) {
-        throw new Error(data.detail || 'Неверный код или пароль Telegram')
-      }
-      if (data.authorized) {
-        set({
-          telegramStatus: {
-            telethon_available: true,
-            has_credentials: true,
-            authorized: true,
-            user: data.user ?? null
-          }
-        })
-      }
-      return {
-        status: data.status || 'authorized',
-        authorized: data.authorized,
-        user: data.user ?? null
-      }
-    },
-
-    logoutTelegram: async () => {
-      const res = await fetch(`${get().backendUrl}/api/telegram/auth/logout`, { method: 'POST' })
-      if (res.ok) {
-        const data = (await res.json()) as TelegramStatus
-        set({ telegramStatus: data })
-        useAppStore.getState().showToast('Аккаунт Telegram отключён', 'info')
       }
     },
 

@@ -20,42 +20,23 @@ class DetectedUrl:
     normalized_url: str
 
 
+PRIVATE_TG_MSG = "Этот канал закрытый. Скачивание доступно только для публичных Telegram-каналов"
+
+
 def _detect_telegram_url(raw_url: str, parsed_path: str) -> DetectedUrl:
     parts = [p for p in parsed_path.strip("/").split("/") if p]
     if not parts:
-        raise ValueError("Укажите ссылку на Telegram-канал, группу или пост с аудио")
+        raise ValueError("Укажите ссылку на публичный Telegram-канал или пост с аудио")
 
-    # Private invite link: https://t.me/+AbCd... or https://t.me/joinchat/AbCd...
-    if parts[0].startswith("+") and len(parts[0]) > 1:
-        return DetectedUrl(
-            platform="telegram",
-            kind="playlist",
-            normalized_url=f"https://t.me/{parts[0]}",
-        )
-    if parts[0].lower() == "joinchat" and len(parts) >= 2:
-        return DetectedUrl(
-            platform="telegram",
-            kind="playlist",
-            normalized_url=f"https://t.me/+{parts[1]}",
-        )
-
-    # Private channel post link: https://t.me/c/<channel_id>/<msg_id>
-    if parts[0].lower() == "c" and len(parts) >= 3 and parts[1].isdigit() and parts[2].isdigit():
-        return DetectedUrl(
-            platform="telegram",
-            kind="track",
-            normalized_url=f"https://t.me/c/{parts[1]}/{parts[2]}",
-        )
-    if parts[0].lower() == "c" and len(parts) == 2 and parts[1].isdigit():
-        return DetectedUrl(
-            platform="telegram",
-            kind="playlist",
-            normalized_url=f"https://t.me/c/{parts[1]}",
-        )
+    # Private invite links & private channel IDs are not accessible without login
+    if parts[0].startswith("+") or parts[0].lower() in ("joinchat", "c"):
+        raise ValueError(PRIVATE_TG_MSG)
 
     # Public web preview link: https://t.me/s/<username>[/<msg_id>]
     if parts[0].lower() == "s" and len(parts) >= 2:
         username = parts[1]
+        if username.startswith("+"):
+            raise ValueError(PRIVATE_TG_MSG)
         if len(parts) >= 3 and parts[2].isdigit():
             return DetectedUrl(
                 platform="telegram",

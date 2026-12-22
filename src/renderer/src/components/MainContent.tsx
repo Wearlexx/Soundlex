@@ -44,7 +44,6 @@ import {
 import type { DiscordStatus, Track } from '@shared/types'
 import { ImportQueuePanel } from '@renderer/components/ImportQueuePanel'
 import { LiveSpectrumBar } from '@renderer/components/LiveSpectrumBar'
-import { TelegramAuthCard } from '@renderer/components/TelegramAuthCard'
 import { WrappedView } from '@renderer/components/WrappedView'
 import { useAppStore } from '@renderer/store/useAppStore'
 import { useImportStore } from '@renderer/store/useImportStore'
@@ -1021,9 +1020,6 @@ function SettingsView(): React.JSX.Element {
           </button>
         </div>
       </form>
-
-      {/* Telegram Account (Telethon) */}
-      <TelegramAuthCard />
 
       {/* Loudness Normalization (-14 LUFS) Toggle */}
       <div className="glass-card flex items-center justify-between rounded-2xl p-5">

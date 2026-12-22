@@ -28,49 +28,17 @@ class SettingsModel(BaseModel):
     music_dir: str
     proxy: str = ""
     vk_token: str = ""
-    telegram_api_id: str = ""
-    telegram_api_hash: str = ""
 
 
 class SettingsUpdate(BaseModel):
     music_dir: str | None = None
     proxy: str | None = None
     vk_token: str | None = None
-    telegram_api_id: str | None = None
-    telegram_api_hash: str | None = None
 
 
 class ImportRequest(BaseModel):
     url: str = Field(..., min_length=1)
     limit: int | None = Field(default=None, ge=1, le=5000)
-
-
-class TelegramSendCodeRequest(BaseModel):
-    api_id: str = Field(..., min_length=1)
-    api_hash: str = Field(..., min_length=1)
-    phone: str = Field(..., min_length=5)
-
-
-class TelegramVerifyRequest(BaseModel):
-    phone: str = Field(..., min_length=5)
-    code: str = Field(..., min_length=1)
-    phone_code_hash: str = Field(..., min_length=1)
-    password: str | None = None
-
-
-class TelegramUserInfo(BaseModel):
-    id: int
-    first_name: str = ""
-    last_name: str = ""
-    username: str | None = None
-    phone: str | None = None
-
-
-class TelegramStatusResponse(BaseModel):
-    telethon_available: bool
-    has_credentials: bool
-    authorized: bool
-    user: TelegramUserInfo | None = None
 
 
 class QueueItemModel(BaseModel):

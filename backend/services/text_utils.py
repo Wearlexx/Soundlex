@@ -118,10 +118,9 @@ def format_user_error(exc: Exception | str) -> str:
             "неподдерживаемая платформа",
             "некорректный url",
             "пустая ссылка",
-            "подключите аккаунт telegram",
+            "этот канал закрытый",
+            "публичных telegram-каналов",
             "telegram",
-            "floodwait",
-            "сессия",
         )
     ):
         return raw
