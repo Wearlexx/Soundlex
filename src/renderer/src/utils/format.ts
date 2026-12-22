@@ -41,6 +41,7 @@ const GENERIC_ALBUM_LABELS = new Set([
   'soundcloud playlist',
   'apple music',
   'vk музыка',
+  'яндекс музыка',
   'онлайн-поток'
 ])
 
@@ -67,6 +68,7 @@ export function getTrackSourceLabel(
   if (src.includes('open.spotify.com') || src.includes('spotify:')) return 'Spotify'
   if (src.includes('music.apple.com') || src.includes('applemusic://')) return 'Apple Music'
   if (src.includes('vk.com') || src.includes('vk.ru') || src.includes('vk://')) return 'VK Музыка'
+  if (src.includes('music.yandex.') || src.includes('yandex://') || src.includes('ym://')) return 'Яндекс Музыка'
   if (track.file_path) return 'Локальный файл'
   return 'Soundlex'
 }

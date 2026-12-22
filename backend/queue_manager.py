@@ -20,6 +20,7 @@ from services.text_utils import format_user_error
 from services.url_router import detect_url
 from services.vk_service import download_vk_track, inspect_vk
 from services.waveform_service import extract_waveform_json
+from services.yandex_music_service import download_yandex_music_track, inspect_yandex_music
 from services.youtube_service import download_youtube_track, inspect_youtube
 from ws_manager import broadcaster
 
@@ -95,6 +96,7 @@ class DownloadQueueManager:
         proxy: str,
         vk_token: str,
         limit: int | None = None,
+        yandex_token: str = "",
     ) -> dict[str, Any]:
         if platform in ("youtube", "youtube_music"):
             return inspect_youtube(url, proxy=proxy)
@@ -106,6 +108,8 @@ class DownloadQueueManager:
             return inspect_apple_music(url, proxy=proxy)
         if platform == "vk":
             return inspect_vk(url, vk_token=vk_token, proxy=proxy)
+        if platform == "yandex_music":
+            return inspect_yandex_music(url, proxy=proxy, yandex_token=yandex_token)
         if platform == "telegram":
             return inspect_telegram(url, proxy=proxy, limit=limit)
         raise ValueError(f"Неподдерживаемая платформа: {platform}")
@@ -117,8 +121,16 @@ class DownloadQueueManager:
         proxy: str,
         vk_token: str,
         limit: int | None = None,
+        yandex_token: str = "",
     ) -> dict[str, Any]:
-        return self.inspect_url(platform, url, proxy=proxy, vk_token=vk_token, limit=limit)
+        return self.inspect_url(
+            platform,
+            url,
+            proxy=proxy,
+            vk_token=vk_token,
+            limit=limit,
+            yandex_token=yandex_token,
+        )
 
     def download_track_sync(
         self,
@@ -189,6 +201,15 @@ class DownloadQueueManager:
                 music_dir=target_music_dir,
                 covers_dir=target_covers_dir,
                 proxy=target_proxy,
+                progress_cb=cb,
+            )
+        elif platform == "yandex_music":
+            result = download_yandex_music_track(
+                track_meta=track_meta,
+                music_dir=target_music_dir,
+                covers_dir=target_covers_dir,
+                proxy=target_proxy,
+                yandex_token=settings.get("yandex_token", ""),
                 progress_cb=cb,
             )
         elif platform == "telegram":
@@ -287,6 +308,7 @@ class DownloadQueueManager:
         settings = load_settings()
         proxy = settings["proxy"]
         vk_token = settings["vk_token"]
+        yandex_token = settings.get("yandex_token", "")
 
         try:
             meta = self._inspect_url(
@@ -295,6 +317,7 @@ class DownloadQueueManager:
                 proxy=proxy,
                 vk_token=vk_token,
                 limit=limit,
+                yandex_token=yandex_token,
             )
         except ValueError:
             raise

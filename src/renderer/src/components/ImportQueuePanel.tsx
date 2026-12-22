@@ -13,6 +13,7 @@ const PLATFORM_LABELS: Record<ImportPlatform, { label: string; color: string }> 
   spotify: { label: 'Spotify', color: 'bg-[#1DB954]/20 text-emerald-300 border-[#1DB954]/30' },
   apple_music: { label: 'Apple Music', color: 'bg-pink-500/20 text-pink-300 border-pink-500/30' },
   vk: { label: 'VK Музыка', color: 'bg-sky-500/20 text-sky-300 border-sky-500/30' },
+  yandex_music: { label: 'Яндекс Музыка', color: 'bg-amber-400/20 text-amber-200 border-amber-400/35' },
   telegram: { label: 'Telegram', color: 'bg-cyan-500/20 text-cyan-200 border-cyan-400/35' }
 }
 

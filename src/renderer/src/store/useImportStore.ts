@@ -9,6 +9,7 @@ export type ImportPlatform =
   | 'spotify'
   | 'apple_music'
   | 'vk'
+  | 'yandex_music'
   | 'telegram'
 
 export type QueueItemStatus =
@@ -40,6 +41,7 @@ export interface BackendSettings {
   music_dir: string
   proxy: string
   vk_token: string
+  yandex_token: string
 }
 
 export interface ChannelProgressState {
@@ -410,7 +412,8 @@ export const useImportStore = create<ImportState>((set, get) => {
     settings: {
       music_dir: '',
       proxy: '',
-      vk_token: ''
+      vk_token: '',
+      yandex_token: ''
     },
     channelProgress: null,
     items: [],

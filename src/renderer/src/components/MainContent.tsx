@@ -373,6 +373,9 @@ function detectPlatformBadge(url: string): string | null {
   if (lower.includes('open.spotify.com')) return 'Spotify'
   if (lower.includes('music.apple.com')) return 'Apple Music'
   if (lower.includes('vk.com') || lower.includes('vk.ru') || lower.startsWith('vk://')) return 'VK Музыка'
+  if (lower.includes('music.yandex.') || lower.startsWith('yandex://') || lower.startsWith('ym://')) {
+    return 'Яндекс Музыка'
+  }
   if (lower.includes('t.me/') || lower.includes('telegram.me/') || lower.includes('telegram.dog/')) {
     return /\/\d+(?:\?|$)/.test(lower) ? 'Telegram' : 'Telegram Канал'
   }
@@ -492,7 +495,7 @@ function ImportUrlView(): React.JSX.Element {
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-white">Импорт по ссылке</h1>
           <p className="mt-1 text-xs text-zinc-400">
-            Автоматическое распознавание YouTube, YouTube Music, Shorts, SoundCloud, Spotify, Apple Music и VK Музыки.
+            Автоматическое распознавание YouTube, YouTube Music, Shorts, SoundCloud, Spotify, Apple Music, VK Музыки, Яндекс Музыки и Telegram.
           </p>
         </div>
 
@@ -528,7 +531,7 @@ function ImportUrlView(): React.JSX.Element {
               type="text"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
-              placeholder="Вставьте ссылку YouTube, SoundCloud, Spotify, Apple Music, VK или Telegram..."
+              placeholder="Вставьте ссылку YouTube, SoundCloud, Spotify, Apple Music, VK, Яндекс Музыка или Telegram..."
               className="w-full rounded-xl border border-white/10 bg-black/35 px-4 py-3 pr-28 text-sm text-white placeholder-zinc-500 outline-none transition-colors focus:border-white/30"
             />
             {detectedPlatform && (
@@ -753,6 +756,9 @@ function SettingsView(): React.JSX.Element {
   const [vkToken, setVkToken] = useState(settings.vk_token)
   const [showVkToken, setShowVkToken] = useState(false)
   const [showVkHelp, setShowVkHelp] = useState(false)
+  const [yandexToken, setYandexToken] = useState(settings.yandex_token ?? '')
+  const [showYandexToken, setShowYandexToken] = useState(false)
+  const [showYandexHelp, setShowYandexHelp] = useState(false)
   const [widgetEnabled, setWidgetEnabled] = useState(true)
   const [discordStatus, setDiscordStatus] = useState<DiscordStatus>({
     enabled: true,
@@ -857,7 +863,8 @@ function SettingsView(): React.JSX.Element {
     setMusicDir(settings.music_dir)
     setProxy(settings.proxy)
     setVkToken(settings.vk_token)
-  }, [settings.music_dir, settings.proxy, settings.vk_token])
+    setYandexToken(settings.yandex_token ?? '')
+  }, [settings.music_dir, settings.proxy, settings.vk_token, settings.yandex_token])
 
   const mediaSessionSupported =
     typeof navigator !== 'undefined' && 'mediaSession' in navigator
@@ -875,7 +882,8 @@ function SettingsView(): React.JSX.Element {
       await saveSettings({
         music_dir: musicDir.trim() || settings.music_dir,
         proxy: proxy.trim(),
-        vk_token: vkToken.trim()
+        vk_token: vkToken.trim(),
+        yandex_token: yandexToken.trim()
       })
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Ошибка сохранения настроек', 'error')
@@ -1102,6 +1110,54 @@ function SettingsView(): React.JSX.Element {
                   <li>Скопируйте значение параметра <code>access_token=...</code> из адресной строки редиректа (начинается с <code>vk1.a.</code>).</li>
                   <li>Вставьте токен в поле выше и нажмите «Сохранить настройки» — токен хранится только локально в папке <code>userData/settings.json</code>.</li>
                 </ol>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        <div>
+          <div className="mb-1.5 flex items-center justify-between">
+            <label className="text-xs font-semibold text-zinc-200">
+              Яндекс Музыка Токен <span className="font-normal text-zinc-500">(необязательно)</span>
+            </label>
+            <button
+              type="button"
+              onClick={() => setShowYandexHelp((v) => !v)}
+              className="text-[11px] font-medium text-amber-400 hover:underline"
+            >
+              {showYandexHelp ? 'Скрыть подсказку' : 'Зачем нужен?'}
+            </button>
+          </div>
+          <div className="relative">
+            <input
+              type={showYandexToken ? 'text' : 'password'}
+              value={yandexToken}
+              onChange={(e) => setYandexToken(e.target.value)}
+              placeholder="y0_AgAAAA..."
+              className="w-full rounded-xl border border-white/10 bg-black/35 py-2 pr-10 pl-3.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/30"
+            />
+            <button
+              type="button"
+              onClick={() => setShowYandexToken((v) => !v)}
+              aria-label={showYandexToken ? 'Скрыть токен' : 'Показать токен'}
+              className="absolute top-1/2 right-2.5 -translate-y-1/2 text-zinc-400 hover:text-white"
+            >
+              {showYandexToken ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+            </button>
+          </div>
+
+          <AnimatePresence>
+            {showYandexHelp && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                className="mt-2 overflow-hidden rounded-xl border border-amber-500/20 bg-amber-500/10 p-3 text-[11px] leading-relaxed text-amber-100/90"
+              >
+                <p>
+                  Публичные треки, альбомы, плейлисты и исполнители скачиваются <strong>без токена</strong>.
+                  Токен нужен только для приватных плейлистов, раздела «Мне нравится» (<code>yandex://likes</code>) и прямой загрузки MP3 с серверов Яндекса.
+                </p>
               </motion.div>
             )}
           </AnimatePresence>

@@ -112,6 +112,7 @@ class PlaylistSyncManager:
                     detected.normalized_url,
                     proxy=proxy,
                     vk_token=vk_token,
+                    yandex_token=settings.get("yandex_token", ""),
                 )
 
             remote_tracks: list[dict[str, Any]] = meta.get("tracks") or []

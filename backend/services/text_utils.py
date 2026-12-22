@@ -128,6 +128,9 @@ def format_user_error(exc: Exception | str) -> str:
             "этот канал закрытый",
             "публичных telegram-каналов",
             "telegram",
+            "яндекс",
+            "плейлист закрытый",
+            "мне нравится",
         )
     ):
         return raw

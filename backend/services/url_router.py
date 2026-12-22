@@ -11,6 +11,21 @@ ImportKind = Literal["track", "playlist"]
 
 _TG_HOSTS = ("t.me", "www.t.me", "telegram.me", "www.telegram.me", "telegram.dog")
 _TG_SCHEME_LESS_RE = re.compile(r"^(?:www\.)?(?:t\.me|telegram\.me|telegram\.dog)/", re.IGNORECASE)
+_YM_HOSTS = (
+    "music.yandex.ru",
+    "m.music.yandex.ru",
+    "music.yandex.by",
+    "m.music.yandex.by",
+    "music.yandex.kz",
+    "m.music.yandex.kz",
+    "music.yandex.com",
+    "m.music.yandex.com",
+    "music.yandex.uz",
+    "m.music.yandex.uz",
+    "music.yandex.ua",
+    "m.music.yandex.ua",
+)
+_YM_SCHEME_LESS_RE = re.compile(r"^(?:m\.)?music\.yandex\.(?:ru|by|kz|com|uz|ua)/", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -65,6 +80,52 @@ def _detect_telegram_url(raw_url: str, parsed_path: str) -> DetectedUrl:
     )
 
 
+def _detect_yandex_music_url(raw_url: str, parsed_path: str, parsed_fragment: str = "") -> DetectedUrl:
+    parts = [p for p in parsed_path.strip("/").split("/") if p]
+    if parts and parts[0].lower() == "iframe":
+        parts = parts[1:]
+    if not parts and parsed_fragment:
+        parts = [p for p in parsed_fragment.strip("/").split("/") if p]
+
+    if len(parts) >= 4 and parts[0].lower() == "album" and parts[2].lower() == "track" and parts[1].isdigit() and parts[3].isdigit():
+        return DetectedUrl(
+            platform="yandex_music",
+            kind="track",
+            normalized_url=f"https://music.yandex.ru/album/{parts[1]}/track/{parts[3]}",
+        )
+    if len(parts) >= 2 and parts[0].lower() == "track" and parts[1].isdigit():
+        return DetectedUrl(
+            platform="yandex_music",
+            kind="track",
+            normalized_url=f"https://music.yandex.ru/track/{parts[1]}",
+        )
+    if len(parts) >= 2 and parts[0].lower() == "album" and parts[1].isdigit():
+        return DetectedUrl(
+            platform="yandex_music",
+            kind="playlist",
+            normalized_url=f"https://music.yandex.ru/album/{parts[1]}",
+        )
+    if len(parts) >= 4 and parts[0].lower() == "users" and parts[2].lower() == "playlists" and parts[3].isdigit():
+        return DetectedUrl(
+            platform="yandex_music",
+            kind="playlist",
+            normalized_url=f"https://music.yandex.ru/users/{parts[1]}/playlists/{parts[3]}",
+        )
+    if len(parts) >= 2 and parts[0].lower() == "playlists":
+        return DetectedUrl(
+            platform="yandex_music",
+            kind="playlist",
+            normalized_url=f"https://music.yandex.ru/playlists/{parts[1]}",
+        )
+    if len(parts) >= 2 and parts[0].lower() == "artist" and parts[1].isdigit():
+        return DetectedUrl(
+            platform="yandex_music",
+            kind="playlist",
+            normalized_url=f"https://music.yandex.ru/artist/{parts[1]}",
+        )
+    raise ValueError("Поддерживаются ссылки Яндекс Музыки на трек, альбом, плейлист или исполнителя")
+
+
 def detect_url(raw_url: str) -> DetectedUrl:
     url = (raw_url or "").strip()
     if not url:
@@ -73,15 +134,21 @@ def detect_url(raw_url: str) -> DetectedUrl:
     lower = url.lower()
     if lower in ("vk://my-music", "vk://mymusic", "vk://me", "vk:my-music"):
         return DetectedUrl(platform="vk", kind="playlist", normalized_url="vk://my-music")
+    if lower in ("yandex://likes", "ym://likes", "yandex://my-music", "yandex:likes"):
+        return DetectedUrl(platform="yandex_music", kind="playlist", normalized_url="yandex://likes")
 
-    # Auto-prepend https:// for bare Telegram links like t.me/s/username
-    if _TG_SCHEME_LESS_RE.match(url):
+    # Auto-prepend https:// for bare Telegram or Yandex Music links
+    if _TG_SCHEME_LESS_RE.match(url) or _YM_SCHEME_LESS_RE.match(url):
         url = f"https://{url}"
 
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower()
     path = parsed.path.lower()
     query = parse_qs(parsed.query)
+
+    # Yandex Music
+    if host in _YM_HOSTS:
+        return _detect_yandex_music_url(url, parsed.path, parsed.fragment)
 
     # Telegram channel, group, invite link, or single audio post
     if host in _TG_HOSTS:
@@ -139,5 +206,5 @@ def detect_url(raw_url: str) -> DetectedUrl:
         raise ValueError("Поддерживаются ссылки VK на трек, плейлист, альбом или «Мою музыку»")
 
     raise ValueError(
-        "Неподдерживаемая платформа. Поддерживаются: YouTube, YouTube Music, SoundCloud, Spotify, Apple Music, VK, Telegram."
+        "Неподдерживаемая платформа. Поддерживаются: YouTube, YouTube Music, SoundCloud, Spotify, Apple Music, VK, Яндекс Музыка, Telegram."
     )

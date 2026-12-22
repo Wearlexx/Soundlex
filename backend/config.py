@@ -47,7 +47,7 @@ def ensure_dirs(music_dir: str | None = None) -> None:
         pass
 
 
-_SETTING_KEYS = ("music_dir", "proxy", "vk_token")
+_SETTING_KEYS = ("music_dir", "proxy", "vk_token", "yandex_token")
 
 
 def _defaults() -> dict[str, str]:
@@ -55,6 +55,7 @@ def _defaults() -> dict[str, str]:
         "music_dir": str(default_music_dir()),
         "proxy": "",
         "vk_token": "",
+        "yandex_token": "",
     }
 
 

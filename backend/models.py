@@ -10,6 +10,7 @@ PlatformType = Literal[
     "spotify",
     "apple_music",
     "vk",
+    "yandex_music",
     "telegram",
 ]
 
@@ -28,12 +29,14 @@ class SettingsModel(BaseModel):
     music_dir: str
     proxy: str = ""
     vk_token: str = ""
+    yandex_token: str = ""
 
 
 class SettingsUpdate(BaseModel):
     music_dir: str | None = None
     proxy: str | None = None
     vk_token: str | None = None
+    yandex_token: str | None = None
 
 
 class ImportRequest(BaseModel):
