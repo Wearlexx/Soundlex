@@ -31,6 +31,7 @@ def init_db(db_path: Path | None = None) -> None:
               file_path TEXT UNIQUE,
               cover_path TEXT,
               source_url TEXT,
+              lufs REAL,
               created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
 
@@ -54,6 +55,9 @@ def init_db(db_path: Path | None = None) -> None:
               ON playlist_tracks (playlist_id, position);
             """
         )
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(tracks)").fetchall()}
+        if "lufs" not in cols:
+            conn.execute("ALTER TABLE tracks ADD COLUMN lufs REAL")
 
 
 def _row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
@@ -64,12 +68,33 @@ def get_track(track_id: int, db_path: Path | None = None) -> dict[str, Any] | No
     with _connect(db_path) as conn:
         row = conn.execute(
             """
-            SELECT id, title, artist, album, duration, file_path, cover_path, source_url, created_at
+            SELECT id, title, artist, album, duration, file_path, cover_path, source_url, lufs, created_at
             FROM tracks WHERE id = ?
             """,
             (track_id,),
         ).fetchone()
         return _row_to_dict(row)
+
+
+def update_track_lufs(track_id: int, lufs: float, db_path: Path | None = None) -> None:
+    with _connect(db_path) as conn:
+        conn.execute(
+            "UPDATE tracks SET lufs = ? WHERE id = ?",
+            (float(lufs), int(track_id)),
+        )
+
+
+def get_tracks_missing_lufs(db_path: Path | None = None) -> list[dict[str, Any]]:
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT id, file_path
+            FROM tracks
+            WHERE lufs IS NULL AND file_path IS NOT NULL
+            ORDER BY id ASC
+            """
+        ).fetchall()
+        return [dict(r) for r in rows]
 
 
 def find_existing_track(
@@ -123,28 +148,40 @@ def upsert_track(
     file_path: str | None = None,
     cover_path: str | None = None,
     source_url: str | None = None,
+    lufs: float | None = None,
     db_path: Path | None = None,
 ) -> dict[str, Any]:
     clean_title = (title or "Untitled").strip() or "Untitled"
     clean_artist = (artist or "Unknown Artist").strip() or "Unknown Artist"
     clean_album = (album or "Unknown Album").strip() or "Unknown Album"
     clean_duration = max(0.0, float(duration or 0.0))
+    clean_lufs = float(lufs) if lufs is not None else None
 
     with _connect(db_path) as conn:
         if file_path:
             conn.execute(
                 """
-                INSERT INTO tracks (title, artist, album, duration, file_path, cover_path, source_url)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO tracks (title, artist, album, duration, file_path, cover_path, source_url, lufs)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(file_path) DO UPDATE SET
                   title = excluded.title,
                   artist = excluded.artist,
                   album = excluded.album,
                   duration = excluded.duration,
                   cover_path = COALESCE(excluded.cover_path, tracks.cover_path),
-                  source_url = COALESCE(excluded.source_url, tracks.source_url)
+                  source_url = COALESCE(excluded.source_url, tracks.source_url),
+                  lufs = COALESCE(excluded.lufs, tracks.lufs)
                 """,
-                (clean_title, clean_artist, clean_album, clean_duration, file_path, cover_path, source_url),
+                (
+                    clean_title,
+                    clean_artist,
+                    clean_album,
+                    clean_duration,
+                    file_path,
+                    cover_path,
+                    source_url,
+                    clean_lufs,
+                ),
             )
             row = conn.execute(
                 "SELECT * FROM tracks WHERE file_path = ?",
@@ -154,10 +191,19 @@ def upsert_track(
 
         cur = conn.execute(
             """
-            INSERT INTO tracks (title, artist, album, duration, file_path, cover_path, source_url)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO tracks (title, artist, album, duration, file_path, cover_path, source_url, lufs)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (clean_title, clean_artist, clean_album, clean_duration, None, cover_path, source_url),
+            (
+                clean_title,
+                clean_artist,
+                clean_album,
+                clean_duration,
+                None,
+                cover_path,
+                source_url,
+                clean_lufs,
+            ),
         )
         row = conn.execute(
             "SELECT * FROM tracks WHERE id = ?",

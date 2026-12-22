@@ -7,6 +7,7 @@ export interface Track {
   file_path: string | null
   cover_path: string | null
   source_url: string | null
+  lufs?: number | null
   created_at: string
 }
 
@@ -18,6 +19,7 @@ export interface CreateTrackInput {
   file_path?: string | null
   cover_path?: string | null
   source_url?: string | null
+  lufs?: number | null
 }
 
 export interface ImportResult {

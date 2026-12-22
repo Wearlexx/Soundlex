@@ -9,6 +9,7 @@ from mutagen import File as MutagenFile
 from config import load_settings
 from database import get_track, upsert_track
 from services.ffmpeg_utils import embed_id3_tags, find_ffmpeg, get_audio_duration
+from services.loudness_service import measure_integrated_lufs
 from services.text_utils import sanitize_filename
 from ws_manager import broadcaster
 
@@ -150,6 +151,7 @@ def render_track_effect(
     )
 
     duration = get_audio_duration(str(out_path))
+    measured_lufs = measure_integrated_lufs(str(out_path))
     saved = upsert_track(
         title=new_title,
         artist=track.get("artist") or "Unknown Artist",
@@ -158,6 +160,7 @@ def render_track_effect(
         file_path=str(out_path),
         cover_path=track.get("cover_path"),
         source_url=track.get("source_url"),
+        lufs=measured_lufs,
         db_path=db_path,
     )
 

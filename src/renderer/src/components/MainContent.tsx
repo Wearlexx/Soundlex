@@ -551,9 +551,19 @@ function ImportUrlView(): React.JSX.Element {
 
 function SettingsView(): React.JSX.Element {
   const appInfo = useAppStore((s) => s.appInfo)
+  const tracks = useAppStore((s) => s.tracks)
   const showToast = useAppStore((s) => s.showToast)
   const ambientGlowEnabled = usePlayerStore((s) => s.ambientGlowEnabled)
   const setAmbientGlowEnabled = usePlayerStore((s) => s.setAmbientGlowEnabled)
+  const loudnessNormalization = usePlayerStore((s) => s.loudnessNormalization)
+  const setLoudnessNormalization = usePlayerStore((s) => s.setLoudnessNormalization)
+  const crossfadeSeconds = usePlayerStore((s) => s.crossfadeSeconds)
+  const setCrossfadeSeconds = usePlayerStore((s) => s.setCrossfadeSeconds)
+
+  const analyzedCount = tracks.filter(
+    (t) => typeof t.lufs === 'number' && Number.isFinite(t.lufs)
+  ).length
+  const localTracksCount = tracks.filter((t) => Boolean(t.file_path)).length
 
   const backendOnline = useImportStore((s) => s.backendOnline)
   const dependencies = useImportStore((s) => s.dependencies)
@@ -795,6 +805,105 @@ function SettingsView(): React.JSX.Element {
           </button>
         </div>
       </form>
+
+      {/* Loudness Normalization (-14 LUFS) Toggle */}
+      <div className="glass-card flex items-center justify-between rounded-2xl p-5">
+        <div className="flex items-start gap-3.5">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/[0.06]">
+            <Headphones
+              className="h-5 w-5"
+              style={{ color: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))' }}
+            />
+          </div>
+          <div>
+            <div className="text-sm font-semibold text-white">
+              Автоматическое выравнивание громкости (-14 LUFS)
+            </div>
+            <div className="mt-0.5 text-xs text-zinc-400">
+              Выравнивает громкость тихих и громких треков по стандарту EBU R128 (макс. усиление +6 dB).
+              {localTracksCount > 0 && (
+                <span className="ml-1.5 text-zinc-500">
+                  Проанализировано: {analyzedCount} из {localTracksCount} треков.
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={loudnessNormalization}
+          aria-label="Автоматическое выравнивание громкости (-14 LUFS)"
+          onClick={() => setLoudnessNormalization(!loudnessNormalization)}
+          className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+            loudnessNormalization ? '' : 'bg-white/15'
+          }`}
+          style={
+            loudnessNormalization
+              ? { backgroundColor: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))' }
+              : undefined
+          }
+        >
+          <span
+            className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+              loudnessNormalization ? 'translate-x-5' : 'translate-x-0'
+            }`}
+          />
+        </button>
+      </div>
+
+      {/* Crossfade Duration Slider (0..12s) */}
+      <div className="glass-card rounded-2xl p-5">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <div className="text-sm font-semibold text-white">
+              Плавный переход между треками (Crossfade)
+            </div>
+            <div className="mt-0.5 text-xs text-zinc-400">
+              Двухдековое сведение Deck A / Deck B за N секунд до конца трека (учитывает скорость Slowed / Nightcore).
+            </div>
+          </div>
+          <span
+            className={`shrink-0 rounded-full px-2.5 py-1 font-mono text-[11px] font-medium ${
+              crossfadeSeconds > 0
+                ? 'bg-white/[0.1] text-white'
+                : 'bg-white/[0.05] text-zinc-400'
+            }`}
+          >
+            {crossfadeSeconds === 0 ? 'Выключено' : `${crossfadeSeconds} сек`}
+          </span>
+        </div>
+
+        <div className="mt-4">
+          <div className="relative flex h-4 items-center">
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+              <div
+                className="ambient-transition h-full rounded-full"
+                style={{
+                  width: `${(crossfadeSeconds / 12) * 100}%`,
+                  backgroundColor: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
+                }}
+              />
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={12}
+              step={1}
+              value={crossfadeSeconds}
+              onChange={(e) => setCrossfadeSeconds(Number(e.target.value))}
+              aria-label="Плавный переход между треками (Crossfade)"
+              className="sw-range absolute inset-0 h-full w-full"
+            />
+          </div>
+          <div className="mt-1.5 flex justify-between font-mono text-[10px] text-zinc-500">
+            <span>0 сек</span>
+            <span>4 сек</span>
+            <span>8 сек</span>
+            <span>12 сек</span>
+          </div>
+        </div>
+      </div>
 
       {/* Ambient Glow Toggle */}
       <div className="glass-card flex items-center justify-between rounded-2xl p-5">

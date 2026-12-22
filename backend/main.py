@@ -29,6 +29,7 @@ from queue_manager import queue_manager
 from services.deps_checker import check_dependencies, install_dependencies
 from services.effects_service import render_track_effect
 from services.ffmpeg_utils import find_ffmpeg
+from services.loudness_service import loudness_analyzer
 from services.taskbar_monitor import (
     get_taskbar_state,
     get_taskbar_trace,
@@ -48,9 +49,11 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
     ensure_dirs()
     init_db()
     broadcaster.attach_loop(asyncio.get_running_loop())
+    loudness_analyzer.schedule_missing_scan()
     try:
         yield
     finally:
+        loudness_analyzer.shutdown()
         queue_manager.shutdown()
 
 
@@ -154,6 +157,12 @@ async def render_effect(payload: RenderEffectRequest) -> RenderEffectResponse:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=format_user_error(exc)) from exc
+
+
+@app.post("/api/loudness/analyze")
+async def analyze_missing_loudness() -> dict[str, int]:
+    scheduled = await asyncio.to_thread(loudness_analyzer.schedule_missing_scan)
+    return {"scheduled": scheduled}
 
 
 @app.get("/api/queue", response_model=list[QueueItemModel])

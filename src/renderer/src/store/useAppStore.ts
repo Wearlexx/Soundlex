@@ -47,6 +47,20 @@ interface AppState {
 const toastTimers = new Map<number, ReturnType<typeof setTimeout>>()
 let nextToastSeq = 1
 
+async function triggerBackendLoudnessScan(): Promise<void> {
+  try {
+    const baseUrl =
+      typeof window !== 'undefined' && window.api?.backend?.getUrl
+        ? await window.api.backend.getUrl()
+        : 'http://127.0.0.1:18473'
+    void fetch(`${baseUrl}/api/loudness/analyze`, { method: 'POST' }).catch(() => {
+      // Ignore if backend is offline
+    })
+  } catch {
+    // Ignore errors
+  }
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
   tracks: [],
   playlists: [],
@@ -129,6 +143,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       await get().refreshPlaylists()
       if (result.importedCount > 0) {
         get().showToast(`Импортировано треков: ${result.importedCount}`, 'success')
+        void triggerBackendLoudnessScan()
       }
     } catch (err) {
       get().showToast(err instanceof Error ? err.message : 'Ошибка импорта файлов', 'error')
@@ -152,6 +167,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       await get().refreshPlaylists()
       if (result.importedCount > 0) {
         get().showToast(`Добавлено из папки: ${result.importedCount}`, 'success')
+        void triggerBackendLoudnessScan()
       } else {
         get().showToast('Поддерживаемые аудиофайлы в папке не найдены', 'info')
       }
@@ -177,6 +193,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       await get().refreshPlaylists()
       if (result.importedCount > 0) {
         get().showToast(`Добавлено треков: ${result.importedCount}`, 'success')
+        void triggerBackendLoudnessScan()
       } else {
         get().showToast('Не найдено файлов MP3, FLAC, WAV, M4A, OGG', 'info')
       }

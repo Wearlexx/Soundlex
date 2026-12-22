@@ -39,6 +39,7 @@ export function initDatabase(): Database.Database {
       file_path TEXT UNIQUE,
       cover_path TEXT,
       source_url TEXT,
+      lufs REAL,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -62,6 +63,12 @@ export function initDatabase(): Database.Database {
       ON playlist_tracks (playlist_id, position);
   `)
 
+  // Safe idempotent migration for existing databases without lufs column
+  const columns = db.prepare(`PRAGMA table_info(tracks)`).all() as Array<{ name: string }>
+  if (!columns.some((c) => c.name === 'lufs')) {
+    db.exec(`ALTER TABLE tracks ADD COLUMN lufs REAL`)
+  }
+
   return db
 }
 
@@ -84,7 +91,7 @@ export function getTableNames(): string[] {
 export function getAllTracks(): Track[] {
   return ensureDb()
     .prepare(
-      `SELECT id, title, artist, album, duration, file_path, cover_path, source_url, created_at
+      `SELECT id, title, artist, album, duration, file_path, cover_path, source_url, lufs, created_at
        FROM tracks
        ORDER BY created_at DESC, id DESC`
     )
@@ -98,7 +105,7 @@ export function searchTracks(query: string): Track[] {
   const pattern = `%${trimmed}%`
   return ensureDb()
     .prepare(
-      `SELECT id, title, artist, album, duration, file_path, cover_path, source_url, created_at
+      `SELECT id, title, artist, album, duration, file_path, cover_path, source_url, lufs, created_at
        FROM tracks
        WHERE title LIKE ? OR artist LIKE ? OR album LIKE ?
        ORDER BY created_at DESC, id DESC`
@@ -115,25 +122,28 @@ export function upsertTrack(input: CreateTrackInput): Track {
   const filePath = input.file_path ?? null
   const coverPath = input.cover_path ?? null
   const sourceUrl = input.source_url ?? null
+  const lufs =
+    typeof input.lufs === 'number' && Number.isFinite(input.lufs) ? input.lufs : null
 
   if (filePath) {
     database
       .prepare(
-        `INSERT INTO tracks (title, artist, album, duration, file_path, cover_path, source_url)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO tracks (title, artist, album, duration, file_path, cover_path, source_url, lufs)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(file_path) DO UPDATE SET
            title = excluded.title,
            artist = excluded.artist,
            album = excluded.album,
            duration = excluded.duration,
            cover_path = COALESCE(excluded.cover_path, tracks.cover_path),
-           source_url = COALESCE(excluded.source_url, tracks.source_url)`
+           source_url = COALESCE(excluded.source_url, tracks.source_url),
+           lufs = COALESCE(excluded.lufs, tracks.lufs)`
       )
-      .run(title, artist, album, duration, filePath, coverPath, sourceUrl)
+      .run(title, artist, album, duration, filePath, coverPath, sourceUrl, lufs)
 
     return database
       .prepare(
-        `SELECT id, title, artist, album, duration, file_path, cover_path, source_url, created_at
+        `SELECT id, title, artist, album, duration, file_path, cover_path, source_url, lufs, created_at
          FROM tracks WHERE file_path = ?`
       )
       .get(filePath) as Track
@@ -141,14 +151,14 @@ export function upsertTrack(input: CreateTrackInput): Track {
 
   const info = database
     .prepare(
-      `INSERT INTO tracks (title, artist, album, duration, file_path, cover_path, source_url)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO tracks (title, artist, album, duration, file_path, cover_path, source_url, lufs)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    .run(title, artist, album, duration, filePath, coverPath, sourceUrl)
+    .run(title, artist, album, duration, filePath, coverPath, sourceUrl, lufs)
 
   return database
     .prepare(
-      `SELECT id, title, artist, album, duration, file_path, cover_path, source_url, created_at
+      `SELECT id, title, artist, album, duration, file_path, cover_path, source_url, lufs, created_at
        FROM tracks WHERE id = ?`
     )
     .get(info.lastInsertRowid) as Track
@@ -193,7 +203,7 @@ export function deletePlaylist(id: number): void {
 export function getPlaylistTracks(playlistId: number): Track[] {
   return ensureDb()
     .prepare(
-      `SELECT t.id, t.title, t.artist, t.album, t.duration, t.file_path, t.cover_path, t.source_url, t.created_at
+      `SELECT t.id, t.title, t.artist, t.album, t.duration, t.file_path, t.cover_path, t.source_url, t.lufs, t.created_at
        FROM playlist_tracks pt
        INNER JOIN tracks t ON t.id = pt.track_id
        WHERE pt.playlist_id = ?

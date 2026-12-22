@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { useAppStore } from '@renderer/store/useAppStore'
+import { usePlayerStore } from '@renderer/store/usePlayerStore'
 
 export type ImportPlatform =
   | 'youtube'
@@ -181,6 +182,18 @@ export const useImportStore = create<ImportState>((set, get) => {
             }
           } else if (data.type === 'playlist_created') {
             void useAppStore.getState().refreshPlaylists()
+          } else if (
+            data.type === 'track_lufs_updated' &&
+            typeof data.track_id === 'number' &&
+            typeof data.lufs === 'number'
+          ) {
+            const tid = data.track_id
+            const lufs = data.lufs
+            useAppStore.setState((state) => ({
+              tracks: state.tracks.map((t) => (t.id === tid ? { ...t, lufs } : t)),
+              playlistTracks: state.playlistTracks.map((t) => (t.id === tid ? { ...t, lufs } : t))
+            }))
+            usePlayerStore.getState().updateTrackLufs(tid, lufs)
           }
         } catch {
           // Ignore malformed WS messages

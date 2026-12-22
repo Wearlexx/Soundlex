@@ -10,6 +10,7 @@ from database import bind_track_to_playlist, create_playlist, find_existing_trac
 from models import ImportResponse, PlatformType, QueueItemModel
 from services.apple_music_service import download_apple_music_track, inspect_apple_music
 from services.image_utils import download_and_process_cover
+from services.loudness_service import measure_integrated_lufs
 from services.soundcloud_service import download_soundcloud_track, inspect_soundcloud
 from services.spotify_service import download_spotify_track, inspect_spotify
 from services.text_utils import format_user_error
@@ -150,6 +151,7 @@ class DownloadQueueManager:
             else:
                 raise ValueError(f"Неподдерживаемая платформа: {platform}")
 
+            measured_lufs = measure_integrated_lufs(result["file_path"])
             saved = upsert_track(
                 title=result["title"],
                 artist=result["artist"],
@@ -158,6 +160,7 @@ class DownloadQueueManager:
                 file_path=result["file_path"],
                 cover_path=result["cover_path"],
                 source_url=result["source_url"],
+                lufs=measured_lufs,
             )
             track_id = int(saved["id"])
 

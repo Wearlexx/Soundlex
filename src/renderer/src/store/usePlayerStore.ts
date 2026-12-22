@@ -26,6 +26,32 @@ export const AUDIO_EFFECT_PRESETS = {
 const VOLUME_STORAGE_KEY = 'soundwave.volume'
 const AMBIENT_STORAGE_KEY = 'soundwave.ambientGlow'
 const AUDIO_EFFECT_STORAGE_KEY = 'soundwave.audioEffect'
+const LOUDNESS_NORM_STORAGE_KEY = 'soundwave.loudnessNormalization'
+const CROSSFADE_STORAGE_KEY = 'soundwave.crossfadeSeconds'
+
+const MANUAL_MICRO_CROSSFADE_SEC = 0.15
+
+function readStoredLoudnessNorm(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return true
+    const raw = localStorage.getItem(LOUDNESS_NORM_STORAGE_KEY)
+    return raw === null ? true : raw === 'true'
+  } catch {
+    return true
+  }
+}
+
+function readStoredCrossfadeSeconds(): number {
+  try {
+    if (typeof localStorage === 'undefined') return 4
+    const raw = localStorage.getItem(CROSSFADE_STORAGE_KEY)
+    if (raw === null) return 4
+    const parsed = Number(raw)
+    return Number.isFinite(parsed) ? Math.round(Math.max(0, Math.min(12, parsed))) : 4
+  } catch {
+    return 4
+  }
+}
 
 function clampSpeed(speed: number): number {
   return Math.round(Math.max(0.7, Math.min(1.4, speed)) * 100) / 100
@@ -128,6 +154,8 @@ interface PlayerState {
   ambientColor: RgbColor
   ambientGlowEnabled: boolean
   audioEffect: AudioEffectState
+  loudnessNormalization: boolean
+  crossfadeSeconds: number
   audioContext: AudioContext | null
   mediaSourceNode: MediaElementAudioSourceNode | null
   lastError: string | null
@@ -147,6 +175,9 @@ interface PlayerState {
   setEffectPreset: (preset: 'normal' | 'slowed' | 'nightcore') => void
   setEffectParams: (params: { speed?: number; reverb?: number }) => void
   resetEffect: () => void
+  setLoudnessNormalization: (enabled: boolean) => void
+  setCrossfadeSeconds: (seconds: number) => void
+  updateTrackLufs: (trackId: number, lufs: number) => void
   setScreensaverOpen: (open: boolean) => void
   setAmbientGlowEnabled: (enabled: boolean) => void
   syncQueueWithLibrary: (tracks: Track[]) => void
@@ -157,7 +188,11 @@ let lastPositionSyncAt = 0
 let lastNonZeroVolume = readStoredVolume() > 0 ? readStoredVolume() : 0.75
 
 export const usePlayerStore = create<PlayerState>((set, get) => {
-  const activateTrack = (track: Track, autoPlay: boolean): void => {
+  const activateTrack = (
+    track: Track,
+    autoPlay: boolean,
+    fadeDurationSec = MANUAL_MICRO_CROSSFADE_SEC
+  ): void => {
     set({
       currentTrack: track,
       currentTime: 0,
@@ -170,7 +205,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     updateMediaSessionPlaybackState(autoPlay ? 'playing' : 'paused')
 
     const audioUrl = getTrackAudioUrl(track)
-    void audioEngine.load(audioUrl, autoPlay)
+    void audioEngine.transitionTo(audioUrl, {
+      autoPlay,
+      fadeDurationSec: autoPlay ? fadeDurationSec : 0,
+      lufs: track.lufs ?? null
+    })
 
     const coverUrl = toMediaUrl(track.cover_path)
     void extractDominantColor(coverUrl).then((color) => {
@@ -179,6 +218,38 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
         applyAmbientCssVars(color)
       }
     })
+  }
+
+  const resolveNextAutoTrack = (): { index: number; track: Track } | null => {
+    const { queue, currentIndex, repeat, shuffle, shuffledOrder } = get()
+    if (queue.length === 0) return null
+
+    if (repeat === 'one' && currentIndex >= 0 && queue[currentIndex]) {
+      return { index: currentIndex, track: queue[currentIndex] }
+    }
+
+    if (shuffle && shuffledOrder.length === queue.length) {
+      const pos = shuffledOrder.indexOf(currentIndex)
+      const nextPos = pos + 1
+      if (nextPos >= shuffledOrder.length) {
+        if (repeat === 'all') {
+          const wrappedIndex = shuffledOrder[0]
+          return queue[wrappedIndex] ? { index: wrappedIndex, track: queue[wrappedIndex] } : null
+        }
+        return null
+      }
+      const nextIndex = shuffledOrder[nextPos]
+      return queue[nextIndex] ? { index: nextIndex, track: queue[nextIndex] } : null
+    }
+
+    const nextIndex = currentIndex + 1
+    if (nextIndex >= queue.length) {
+      if (repeat === 'all') {
+        return queue[0] ? { index: 0, track: queue[0] } : null
+      }
+      return null
+    }
+    return queue[nextIndex] ? { index: nextIndex, track: queue[nextIndex] } : null
   }
 
   const syncAudioNodeRefs = (): void => {
@@ -197,6 +268,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     const initialEffect = get().audioEffect
     audioEngine.setVolume(initialVolume)
     audioEngine.setMuted(get().isMuted)
+    audioEngine.setLoudnessNormalization(get().loudnessNormalization)
+    audioEngine.setCrossfadeSeconds(get().crossfadeSeconds)
     audioEngine.setAudioEffect(initialEffect.speed, initialEffect.reverb, false)
     applyAmbientCssVars(get().ambientColor)
 
@@ -221,6 +294,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       onPause: () => {
         set({ isPlaying: false })
         updateMediaSessionPlaybackState('paused')
+      },
+      onCrossfadeTrigger: (fadeDurationSec) => {
+        const next = resolveNextAutoTrack()
+        if (!next) return
+        set({ currentIndex: next.index })
+        activateTrack(next.track, true, fadeDurationSec)
       },
       onEnded: () => {
         get().nextTrack(true)
@@ -259,6 +338,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     ambientColor: DEFAULT_AMBIENT_COLOR,
     ambientGlowEnabled: readStoredAmbientEnabled(),
     audioEffect: readStoredAudioEffect(),
+    loudnessNormalization: readStoredLoudnessNorm(),
+    crossfadeSeconds: readStoredCrossfadeSeconds(),
     audioContext: null,
     mediaSourceNode: null,
     lastError: null,
@@ -524,6 +605,47 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       get().setEffectPreset('normal')
     },
 
+    setLoudnessNormalization: (enabled) => {
+      ensureEngineInitialized()
+      const next = Boolean(enabled)
+      set({ loudnessNormalization: next })
+      audioEngine.setLoudnessNormalization(next)
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(LOUDNESS_NORM_STORAGE_KEY, String(next))
+        }
+      } catch {
+        // Ignore storage error
+      }
+    },
+
+    setCrossfadeSeconds: (seconds) => {
+      ensureEngineInitialized()
+      const clamped = Number.isFinite(seconds)
+        ? Math.round(Math.max(0, Math.min(12, seconds)))
+        : 4
+      set({ crossfadeSeconds: clamped })
+      audioEngine.setCrossfadeSeconds(clamped)
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(CROSSFADE_STORAGE_KEY, String(clamped))
+        }
+      } catch {
+        // Ignore storage error
+      }
+    },
+
+    updateTrackLufs: (trackId, lufs) => {
+      const { currentTrack, queue } = get()
+      const nextQueue = queue.map((t) => (t.id === trackId ? { ...t, lufs } : t))
+      const nextCurrent =
+        currentTrack && currentTrack.id === trackId ? { ...currentTrack, lufs } : currentTrack
+      set({ queue: nextQueue, currentTrack: nextCurrent })
+      if (currentTrack && currentTrack.id === trackId) {
+        audioEngine.updateActiveTrackLufs(lufs)
+      }
+    },
+
     setScreensaverOpen: (open) => {
       set({ isScreensaverOpen: open })
     },
@@ -541,10 +663,17 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
 
     syncQueueWithLibrary: (tracks) => {
       const { currentTrack, queue, shuffle } = get()
-      const validIds = new Set(tracks.map((t) => t.id))
-      const filteredQueue = queue.filter((t) => validIds.has(t.id))
+      const byId = new Map(tracks.map((t) => [t.id, t]))
+      const filteredQueue = queue
+        .filter((t) => byId.has(t.id))
+        .map((t) => {
+          const fresh = byId.get(t.id)
+          return fresh && fresh.lufs !== undefined && fresh.lufs !== t.lufs
+            ? { ...t, lufs: fresh.lufs }
+            : t
+        })
 
-      if (currentTrack && !validIds.has(currentTrack.id)) {
+      if (currentTrack && !byId.has(currentTrack.id)) {
         audioEngine.pause()
         void audioEngine.load(null, false)
         updateMediaSessionMetadata(null)
@@ -564,9 +693,19 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
         return
       }
 
+      const freshCurrent = currentTrack ? byId.get(currentTrack.id) : undefined
+      const updatedCurrent =
+        currentTrack && freshCurrent && freshCurrent.lufs !== undefined && freshCurrent.lufs !== currentTrack.lufs
+          ? { ...currentTrack, lufs: freshCurrent.lufs }
+          : currentTrack
+      if (updatedCurrent && updatedCurrent !== currentTrack) {
+        audioEngine.updateActiveTrackLufs(updatedCurrent.lufs ?? null)
+      }
+
       const nextIndex = currentTrack ? filteredQueue.findIndex((t) => t.id === currentTrack.id) : -1
       set({
         queue: filteredQueue,
+        currentTrack: updatedCurrent,
         currentIndex: nextIndex,
         shuffledOrder: shuffle ? buildShuffledIndices(filteredQueue.length, nextIndex) : []
       })
