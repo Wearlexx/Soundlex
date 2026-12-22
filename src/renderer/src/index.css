@@ -2,7 +2,14 @@
 
 :root {
   --glass-alpha: 0.52;
+  --glass-blur: 24px;
+  --glass-panel-bg: rgba(12, 12, 18, 0.52);
   --glass-card-bg: rgba(255, 255, 255, 0.04);
+  --glass-border: rgba(255, 255, 255, 0.09);
+  --ui-radius-card: 16px;
+  --ui-radius-panel: 16px;
+  --glow-scale: 0.6;
+  --app-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
   --bg-shell: rgba(10, 10, 15, 0.9);
   --bg-sidebar: rgba(12, 12, 18, 0.56);
   --bg-elevated: rgba(24, 24, 34, 0.72);
@@ -25,7 +32,7 @@ body,
   width: 100%;
   overflow: hidden;
   user-select: none;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+  font-family: var(--app-font, -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif);
   color: #f4f4f5;
   -webkit-font-smoothing: antialiased;
 }
@@ -39,17 +46,49 @@ body,
 }
 
 .glass-panel {
-  background: rgba(18, 18, 26, var(--glass-alpha, 0.52));
-  backdrop-filter: blur(24px) saturate(140%);
-  -webkit-backdrop-filter: blur(24px) saturate(140%);
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: var(--glass-panel-bg, rgba(18, 18, 26, var(--glass-alpha, 0.52)));
+  backdrop-filter: blur(var(--glass-blur, 24px)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--glass-blur, 24px)) saturate(140%);
+  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.09));
 }
 
 .glass-card {
   background: var(--glass-card-bg, rgba(255, 255, 255, 0.04));
-  backdrop-filter: blur(18px) saturate(125%);
-  -webkit-backdrop-filter: blur(18px) saturate(125%);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(calc(var(--glass-blur, 24px) * 0.75)) saturate(125%);
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur, 24px) * 0.75)) saturate(125%);
+  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.08));
+}
+
+html[data-corner="sharp"] .glass-card,
+html[data-corner="sharp"] .glass-panel {
+  border-radius: 8px !important;
+}
+
+html[data-corner="soft"] .glass-card,
+html[data-corner="soft"] .glass-panel {
+  border-radius: 24px !important;
+}
+
+html.theme-dragging .ambient-transition {
+  transition: none !important;
+}
+
+/* Lightweight CSS background textures */
+.bg-pattern-dots {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.12) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.bg-pattern-grid {
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+.bg-pattern-noise {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='0.06'/%3E%3C/svg%3E");
+  background-repeat: repeat;
 }
 
 .ambient-transition {

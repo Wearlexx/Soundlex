@@ -408,9 +408,27 @@ export function App(): React.JSX.Element {
         </>
       )}
 
+      {/* Optional background pattern texture */}
+      {themeConfig.bgPattern && themeConfig.bgPattern !== 'none' && (
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none fixed inset-0 z-0 opacity-60 ${
+            themeConfig.bgPattern === 'dots'
+              ? 'bg-pattern-dots'
+              : themeConfig.bgPattern === 'grid'
+                ? 'bg-pattern-grid'
+                : 'bg-pattern-noise'
+          }`}
+        />
+      )}
+
       {/* Animated Aurora Mesh backdrop orbs */}
-      {themeConfig.auroraMesh && (
-        <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
+      {themeConfig.auroraMesh && themeConfig.glowIntensity > 0 && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+          style={{ opacity: themeConfig.glowIntensity / 100 }}
+        >
           <div
             className="aurora-orb-a absolute -top-[20%] -left-[10%] h-[58vw] w-[58vw] rounded-full blur-[110px]"
             style={{ background: themePreset.auroraColors[0] }}
@@ -423,11 +441,12 @@ export function App(): React.JSX.Element {
       )}
 
       {/* Dynamic Ambient Glow backdrop */}
-      {ambientGlowEnabled && (
+      {ambientGlowEnabled && themeConfig.glowIntensity > 0 && (
         <div
           aria-hidden="true"
           className="ambient-transition pointer-events-none fixed inset-0 z-0"
           style={{
+            opacity: themeConfig.glowIntensity / 100,
             background: [
               'radial-gradient(ellipse 60% 45% at 20% 0%, rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.22), transparent 65%)',
               'radial-gradient(ellipse 45% 40% at 90% 10%, rgba(255, 85, 0, 0.08), transparent 60%)',

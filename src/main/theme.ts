@@ -1,16 +1,36 @@
 import { app, BrowserWindow, dialog } from 'electron'
 import fs from 'fs'
 import path from 'path'
-import type { ThemeConfig, ThemePresetId } from '@shared/types'
+import type {
+  ThemeBgPattern,
+  ThemeBorderStyle,
+  ThemeConfig,
+  ThemeCornerStyle,
+  ThemeFontFamily,
+  ThemePresetId,
+  ThemeSurfaceTint
+} from '@shared/types'
 
 const VALID_PRESETS: ThemePresetId[] = [
   'obsidian',
+  'amoled',
+  'midnight-gold',
+  'crimson-noir',
+  'emerald-forest',
+  'velvet-plum',
+  'monochrome',
   'cyber-neon',
   'sakura',
   'aurora',
   'sunset',
   'ocean'
 ]
+
+const VALID_SURFACE_TINTS: ThemeSurfaceTint[] = ['dark', 'neutral', 'tinted']
+const VALID_BORDER_STYLES: ThemeBorderStyle[] = ['subtle', 'glow', 'none']
+const VALID_CORNER_STYLES: ThemeCornerStyle[] = ['sharp', 'rounded', 'soft']
+const VALID_BG_PATTERNS: ThemeBgPattern[] = ['none', 'dots', 'grid', 'noise']
+const VALID_FONT_FAMILIES: ThemeFontFamily[] = ['system', 'rounded', 'mono']
 
 export const DEFAULT_THEME_CONFIG: ThemeConfig = {
   presetId: 'obsidian',
@@ -20,6 +40,13 @@ export const DEFAULT_THEME_CONFIG: ThemeConfig = {
   wallpaperBlur: 12,
   wallpaperDim: 55,
   glassOpacity: 52,
+  glassBlur: 24,
+  glowIntensity: 60,
+  surfaceTint: 'dark',
+  borderStyle: 'subtle',
+  cornerStyle: 'rounded',
+  bgPattern: 'none',
+  fontFamily: 'system',
   auroraMesh: true,
   applyWallpaperToScreensaver: false
 }
@@ -86,6 +113,29 @@ function sanitizeThemeConfig(raw: Partial<ThemeConfig> | null | undefined): Them
       typeof raw.glassOpacity === 'number' && Number.isFinite(raw.glassOpacity)
         ? clamp(raw.glassOpacity, 25, 88)
         : base.glassOpacity,
+    glassBlur:
+      typeof raw.glassBlur === 'number' && Number.isFinite(raw.glassBlur)
+        ? clamp(raw.glassBlur, 0, 36)
+        : base.glassBlur,
+    glowIntensity:
+      typeof raw.glowIntensity === 'number' && Number.isFinite(raw.glowIntensity)
+        ? clamp(raw.glowIntensity, 0, 100)
+        : base.glowIntensity,
+    surfaceTint: VALID_SURFACE_TINTS.includes(raw.surfaceTint as ThemeSurfaceTint)
+      ? (raw.surfaceTint as ThemeSurfaceTint)
+      : base.surfaceTint,
+    borderStyle: VALID_BORDER_STYLES.includes(raw.borderStyle as ThemeBorderStyle)
+      ? (raw.borderStyle as ThemeBorderStyle)
+      : base.borderStyle,
+    cornerStyle: VALID_CORNER_STYLES.includes(raw.cornerStyle as ThemeCornerStyle)
+      ? (raw.cornerStyle as ThemeCornerStyle)
+      : base.cornerStyle,
+    bgPattern: VALID_BG_PATTERNS.includes(raw.bgPattern as ThemeBgPattern)
+      ? (raw.bgPattern as ThemeBgPattern)
+      : base.bgPattern,
+    fontFamily: VALID_FONT_FAMILIES.includes(raw.fontFamily as ThemeFontFamily)
+      ? (raw.fontFamily as ThemeFontFamily)
+      : base.fontFamily,
     auroraMesh: typeof raw.auroraMesh === 'boolean' ? raw.auroraMesh : base.auroraMesh,
     applyWallpaperToScreensaver:
       typeof raw.applyWallpaperToScreensaver === 'boolean'

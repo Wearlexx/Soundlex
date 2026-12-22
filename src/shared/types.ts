@@ -167,7 +167,25 @@ export type PlayerCommand =
   | { type: 'openMainWindow' }
   | { type: 'toggleFavorite'; trackId: number }
 
-export type ThemePresetId = 'obsidian' | 'cyber-neon' | 'sakura' | 'aurora' | 'sunset' | 'ocean'
+export type ThemePresetId =
+  | 'obsidian'
+  | 'amoled'
+  | 'midnight-gold'
+  | 'crimson-noir'
+  | 'emerald-forest'
+  | 'velvet-plum'
+  | 'monochrome'
+  | 'cyber-neon'
+  | 'sakura'
+  | 'aurora'
+  | 'sunset'
+  | 'ocean'
+
+export type ThemeSurfaceTint = 'dark' | 'neutral' | 'tinted'
+export type ThemeBorderStyle = 'subtle' | 'glow' | 'none'
+export type ThemeCornerStyle = 'sharp' | 'rounded' | 'soft'
+export type ThemeBgPattern = 'none' | 'dots' | 'grid' | 'noise'
+export type ThemeFontFamily = 'system' | 'rounded' | 'mono'
 
 export interface ThemeConfig {
   presetId: ThemePresetId
@@ -177,6 +195,13 @@ export interface ThemeConfig {
   wallpaperBlur: number
   wallpaperDim: number
   glassOpacity: number
+  glassBlur: number
+  glowIntensity: number
+  surfaceTint: ThemeSurfaceTint
+  borderStyle: ThemeBorderStyle
+  cornerStyle: ThemeCornerStyle
+  bgPattern: ThemeBgPattern
+  fontFamily: ThemeFontFamily
   auroraMesh: boolean
   applyWallpaperToScreensaver: boolean
 }
