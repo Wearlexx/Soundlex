@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Download, Loader2, RotateCcw, SlidersHorizontal } from 'lucide-react'
+import { Download, Headphones, Loader2, RotateCcw, SlidersHorizontal } from 'lucide-react'
 import { useAppStore } from '@renderer/store/useAppStore'
 import { useImportStore } from '@renderer/store/useImportStore'
 import { EQ_PRESETS, usePlayerStore } from '@renderer/store/usePlayerStore'
@@ -39,6 +39,8 @@ export function AudioEffectsControl(): React.JSX.Element {
   const audioEffect = usePlayerStore((s) => s.audioEffect)
   const eqBands = usePlayerStore((s) => s.eqBands)
   const eqPreset = usePlayerStore((s) => s.eqPreset)
+  const spatial8D = usePlayerStore((s) => s.spatial8D)
+  const toggleSpatial8D = usePlayerStore((s) => s.toggleSpatial8D)
   const currentTrack = usePlayerStore((s) => s.currentTrack)
   const setEffectPreset = usePlayerStore((s) => s.setEffectPreset)
   const setEffectParams = usePlayerStore((s) => s.setEffectParams)
@@ -158,22 +160,32 @@ export function AudioEffectsControl(): React.JSX.Element {
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
-        title="Эффекты и 5-полосный эквалайзер"
+        title="Эффекты, 8D звук и 5-полосный эквалайзер"
         aria-label="Эффекты и эквалайзер"
         aria-expanded={open}
-        className={`relative flex h-7 w-7 items-center justify-center rounded-lg border transition-all duration-200 ${
-          audioEffect.preset === 'custom' || isEqActive
-            ? 'border-sky-400/60 bg-sky-500/20 text-sky-200 shadow-[0_0_14px_rgba(56,189,248,0.4)]'
+        className={`ambient-transition relative flex h-8 w-8 items-center justify-center rounded-xl border transition-all duration-200 ${
+          audioEffect.preset === 'custom' || isEqActive || spatial8D
+            ? 'text-white'
             : open
               ? 'border-white/25 bg-white/[0.14] text-white'
               : 'border-white/[0.08] bg-white/[0.05] text-zinc-300 hover:bg-white/[0.12] hover:text-white'
         }`}
+        style={
+          audioEffect.preset === 'custom' || isEqActive || spatial8D
+            ? {
+                borderColor: 'rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.55)',
+                backgroundColor: 'rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.2)',
+                boxShadow: '0 0 14px rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.32)'
+              }
+            : undefined
+        }
       >
         <SlidersHorizontal className="h-3.5 w-3.5" />
-        {isEqActive && (
+        {(isEqActive || spatial8D) && (
           <span
             aria-hidden="true"
-            className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-[#1DB954] ring-2 ring-[#0c0e16]"
+            className="ambient-transition absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-[#0c0e16]"
+            style={{ backgroundColor: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))' }}
           />
         )}
       </button>
@@ -298,6 +310,58 @@ export function AudioEffectsControl(): React.JSX.Element {
                     <span>80%</span>
                   </div>
                 </div>
+
+                {/* 8D Spatial Audio Toggle */}
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={spatial8D}
+                  onClick={toggleSpatial8D}
+                  className={`mt-3.5 flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left transition-all ${
+                    spatial8D
+                      ? 'text-white'
+                      : 'border-white/[0.08] bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]'
+                  }`}
+                  style={
+                    spatial8D
+                      ? {
+                          borderColor: 'rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.5)',
+                          backgroundColor: 'rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.16)'
+                        }
+                      : undefined
+                  }
+                >
+                  <div className="flex items-center gap-2">
+                    <Headphones
+                      className="h-3.5 w-3.5"
+                      style={
+                        spatial8D
+                          ? { color: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))' }
+                          : undefined
+                      }
+                    />
+                    <div>
+                      <div className="text-[11px] font-semibold">8D Spatial Audio</div>
+                      <div className="text-[9.5px] text-zinc-400">Плавное 3D-вращение в наушниках</div>
+                    </div>
+                  </div>
+                  <span
+                    className={`relative h-4 w-7 shrink-0 rounded-full transition-colors ${
+                      spatial8D ? '' : 'bg-white/15'
+                    }`}
+                    style={
+                      spatial8D
+                        ? { backgroundColor: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))' }
+                        : undefined
+                    }
+                  >
+                    <span
+                      className={`absolute top-0.5 left-0.5 h-3 w-3 rounded-full bg-white shadow transition-transform ${
+                        spatial8D ? 'translate-x-3' : 'translate-x-0'
+                      }`}
+                    />
+                  </span>
+                </button>
 
                 {/* Render to MP3 */}
                 <div className="mt-4 border-t border-white/[0.08] pt-3">

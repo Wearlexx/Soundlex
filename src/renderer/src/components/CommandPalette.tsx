@@ -5,6 +5,7 @@ import {
   Disc3,
   Film,
   FolderPlus,
+  Headphones,
   Heart,
   ListMusic,
   Mic2,
@@ -33,9 +34,14 @@ interface CommandItem {
 interface CommandPaletteProps {
   open: boolean
   onClose: () => void
+  onOpenQueue?: () => void
 }
 
-export function CommandPalette({ open, onClose }: CommandPaletteProps): React.JSX.Element {
+export function CommandPalette({
+  open,
+  onClose,
+  onOpenQueue
+}: CommandPaletteProps): React.JSX.Element {
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement | null>(null)
@@ -49,6 +55,8 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps): React.JS
   const playTrack = usePlayerStore((s) => s.playTrack)
   const playQueue = usePlayerStore((s) => s.playQueue)
   const setEffectPreset = usePlayerStore((s) => s.setEffectPreset)
+  const spatial8D = usePlayerStore((s) => s.spatial8D)
+  const toggleSpatial8D = usePlayerStore((s) => s.toggleSpatial8D)
   const toggleShuffle = usePlayerStore((s) => s.toggleShuffle)
   const shuffle = usePlayerStore((s) => s.shuffle)
 
@@ -96,6 +104,22 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps): React.JS
         subtitle: 'Пресеты, свои обои, стекло и акцентный цвет',
         icon: <Palette className="h-4 w-4 text-pink-400" />,
         run: () => setStudioOpen(true)
+      },
+      {
+        id: 'act-queue',
+        group: 'Действия',
+        title: 'Открыть очередь воспроизведения',
+        subtitle: 'Управление порядком треков',
+        icon: <ListMusic className="h-4 w-4 text-cyan-400" />,
+        run: () => onOpenQueue?.()
+      },
+      {
+        id: 'act-8d',
+        group: 'Звуковой режим',
+        title: spatial8D ? 'Выключить 8D Spatial Audio' : 'Включить 8D Spatial Audio',
+        subtitle: 'Плавное объёмное вращение звука в наушниках',
+        icon: <Headphones className="h-4 w-4 text-emerald-400" />,
+        run: () => toggleSpatial8D()
       },
       {
         id: 'act-favs',
@@ -216,7 +240,10 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps): React.JS
     tracks,
     playlists,
     shuffle,
+    spatial8D,
     setStudioOpen,
+    onOpenQueue,
+    toggleSpatial8D,
     setActiveView,
     toggleShuffle,
     playQueue,

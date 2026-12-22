@@ -384,6 +384,13 @@ export function updateTrackPublicCoverUrl(trackId: number, publicCoverUrl: strin
     .run(clean, Number(trackId))
 }
 
+export function clearItunesPublicCoverCache(): number {
+  const result = ensureDb()
+    .prepare(`UPDATE tracks SET public_cover_url = NULL WHERE public_cover_url LIKE '%mzstatic.com%'`)
+    .run()
+  return result.changes
+}
+
 export function getAllPlaylists(): Playlist[] {
   return ensureDb()
     .prepare(

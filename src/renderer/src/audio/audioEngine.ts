@@ -103,6 +103,9 @@ class AudioEngine {
   private convolverNode: ConvolverNode | null = null
   private wetGainNode: GainNode | null = null
   private compressorNode: DynamicsCompressorNode | null = null
+  private spatialPannerNode: StereoPannerNode | null = null
+  private spatialLfoNode: OscillatorNode | null = null
+  private spatialLfoDepth: GainNode | null = null
   private gainNode: GainNode | null = null
   private analyser: AnalyserNode | null = null
   private bassBuffer: Uint8Array<ArrayBuffer> | null = null
@@ -113,6 +116,7 @@ class AudioEngine {
   private muted = false
   private playbackRate = 1.0
   private reverbPercent = 0
+  private spatial8D = false
   private loudnessNormalization = true
   private crossfadeSeconds = 4
   private rateRampRafId = 0
@@ -384,6 +388,9 @@ class AudioEngine {
       const convolver = ctx.createConvolver()
       const wetGain = ctx.createGain()
       const compressor = ctx.createDynamicsCompressor()
+      const spatialPanner = ctx.createStereoPanner()
+      const spatialLfo = ctx.createOscillator()
+      const spatialLfoDepth = ctx.createGain()
       const masterGain = ctx.createGain()
       const analyser = ctx.createAnalyser()
 
@@ -396,6 +403,14 @@ class AudioEngine {
       compressor.ratio.value = 12
       compressor.attack.value = 0.003
       compressor.release.value = 0.15
+
+      spatialPanner.pan.value = 0
+      spatialLfo.type = 'sine'
+      spatialLfo.frequency.value = 0.14
+      spatialLfoDepth.gain.value = this.spatial8D ? 0.82 : 0
+      spatialLfo.connect(spatialLfoDepth)
+      spatialLfoDepth.connect(spatialPanner.pan)
+      spatialLfo.start()
 
       analyser.fftSize = 256
       analyser.smoothingTimeConstant = 0.82
@@ -447,7 +462,8 @@ class AudioEngine {
       convolver.connect(wetGain)
       wetGain.connect(compressor)
 
-      compressor.connect(masterGain)
+      compressor.connect(spatialPanner)
+      spatialPanner.connect(masterGain)
       masterGain.connect(analyser)
       analyser.connect(ctx.destination)
 
@@ -458,6 +474,9 @@ class AudioEngine {
       this.convolverNode = convolver
       this.wetGainNode = wetGain
       this.compressorNode = compressor
+      this.spatialPannerNode = spatialPanner
+      this.spatialLfoNode = spatialLfo
+      this.spatialLfoDepth = spatialLfoDepth
       this.gainNode = masterGain
       this.analyser = analyser
 
@@ -960,6 +979,22 @@ class AudioEngine {
 
   public getAnalyser(): AnalyserNode | null {
     return this.analyser
+  }
+
+  public setSpatial8D(enabled: boolean): void {
+    this.spatial8D = Boolean(enabled)
+    if (this.spatialLfoDepth && this.audioCtx) {
+      const now = this.audioCtx.currentTime
+      this.spatialLfoDepth.gain.cancelScheduledValues(now)
+      this.spatialLfoDepth.gain.setTargetAtTime(this.spatial8D ? 0.82 : 0, now, 0.18)
+    }
+    if (!this.spatial8D && this.spatialPannerNode && this.audioCtx) {
+      this.spatialPannerNode.pan.setTargetAtTime(0, this.audioCtx.currentTime, 0.18)
+    }
+  }
+
+  public getSpatial8D(): boolean {
+    return this.spatial8D
   }
 
   public getFrequencyData(target: Uint8Array<ArrayBuffer>): boolean {

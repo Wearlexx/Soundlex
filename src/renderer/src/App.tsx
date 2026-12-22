@@ -7,6 +7,7 @@ import { DependencyBanner } from '@renderer/components/DependencyBanner'
 import { Sidebar } from '@renderer/components/Sidebar'
 import { MainContent } from '@renderer/components/MainContent'
 import { PlayerBar } from '@renderer/components/PlayerBar'
+import { QueueDrawer } from '@renderer/components/QueueDrawer'
 import { DropZoneOverlay } from '@renderer/components/DropZoneOverlay'
 import { ThemeStudioDrawer } from '@renderer/components/ThemeStudioDrawer'
 import { CommandPalette } from '@renderer/components/CommandPalette'
@@ -45,6 +46,7 @@ export function App(): React.JSX.Element {
   const [isDragging, setIsDragging] = useState(false)
   const [screensaverOpen, setScreensaverOpen] = useState(false)
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
+  const [queueDrawerOpen, setQueueDrawerOpen] = useState(false)
   const dragDepthRef = useRef(0)
 
   // Initialize Theme Studio config & live cross-window listener
@@ -439,10 +441,18 @@ export function App(): React.JSX.Element {
         <Sidebar />
         <MainContent />
       </div>
-      <PlayerBar />
+      <PlayerBar
+        queueOpen={queueDrawerOpen}
+        onToggleQueue={() => setQueueDrawerOpen((prev) => !prev)}
+      />
 
       <ThemeStudioDrawer />
-      <CommandPalette open={commandPaletteOpen} onClose={() => setCommandPaletteOpen(false)} />
+      <QueueDrawer open={queueDrawerOpen} onClose={() => setQueueDrawerOpen(false)} />
+      <CommandPalette
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        onOpenQueue={() => setQueueDrawerOpen(true)}
+      />
 
       <DropZoneOverlay visible={isDragging} />
 

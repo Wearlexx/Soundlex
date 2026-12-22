@@ -3,9 +3,15 @@ import DiscordRPC, { type Presence } from 'discord-rpc'
 import fs from 'fs'
 import path from 'path'
 import type { DiscordConfig, DiscordStatus, PlayerSyncState, Track } from '@shared/types'
-import { getTrackPublicCoverUrl, updateTrackPublicCoverUrl } from './db'
+import {
+  clearItunesPublicCoverCache,
+  getTrackPublicCoverUrl,
+  updateTrackPublicCoverUrl
+} from './db'
 
 export const DISCORD_CLIENT_ID = '1584914664813502548'
+
+const COVER_CACHE_VERSION = 2
 
 const DEFAULT_CONFIG: DiscordConfig = {
   enabled: true
@@ -35,6 +41,8 @@ let isDestroyed = false
 const resolvedCoverCache = new Map<number, string | null>()
 const inFlightCoverLookups = new Set<number>()
 
+let coverCacheVersion = 0
+
 function getConfigPath(): string {
   return path.join(app.getPath('userData'), 'discord-config.json')
 }
@@ -47,11 +55,16 @@ function loadConfig(): DiscordConfig {
     const loaded: DiscordConfig = {
       enabled: typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_CONFIG.enabled
     }
+    coverCacheVersion =
+      typeof raw.coverCacheVersion === 'number' && Number.isFinite(raw.coverCacheVersion)
+        ? raw.coverCacheVersion
+        : 0
     if ('clientId' in raw) {
       saveConfig(loaded)
     }
     return loaded
   } catch {
+    coverCacheVersion = 0
     return { ...DEFAULT_CONFIG }
   }
 }
@@ -60,7 +73,15 @@ function saveConfig(next: DiscordConfig): void {
   try {
     const file = getConfigPath()
     fs.mkdirSync(path.dirname(file), { recursive: true })
-    fs.writeFileSync(file, JSON.stringify({ enabled: Boolean(next.enabled) }, null, 2), 'utf-8')
+    fs.writeFileSync(
+      file,
+      JSON.stringify(
+        { enabled: Boolean(next.enabled), coverCacheVersion },
+        null,
+        2
+      ),
+      'utf-8'
+    )
   } catch {
     // Ignore persistence errors
   }
@@ -104,12 +125,66 @@ export function cleanItunesSearchQuery(title: string, artist?: string | null): s
   return `${cleanArtist} ${cleanTitle}`
 }
 
+function tokenizeNormalized(value: string | undefined | null): string[] {
+  if (!value) return []
+  return cleanTextPart(value)
+    .toLowerCase()
+    .split(/[^a-zа-яё0-9]+/i)
+    .filter((tok) => tok.length >= 2)
+}
+
+function normalizeCompact(value: string | undefined | null): string {
+  return cleanTextPart(value)
+    .toLowerCase()
+    .replace(/[^a-zа-яё0-9]+/gi, '')
+}
+
+function computeTokenOverlap(expected: string[], actual: string[]): number {
+  if (expected.length === 0) return 0
+  const actualSet = new Set(actual)
+  let hits = 0
+  for (const tok of expected) {
+    if (actualSet.has(tok)) hits += 1
+  }
+  return hits / expected.length
+}
+
+export function extractYoutubeId(sourceUrl?: string | null): string | null {
+  if (!sourceUrl) return null
+  const raw = sourceUrl.trim()
+  const idRe = /^[A-Za-z0-9_-]{11}$/
+  try {
+    const parsed = new URL(raw)
+    const host = parsed.hostname.toLowerCase()
+    if (host.includes('youtu.be')) {
+      const id = parsed.pathname.replace(/^\/+/, '').split('/')[0]
+      return idRe.test(id) ? id : null
+    }
+    if (host.includes('youtube.com')) {
+      const v = parsed.searchParams.get('v')
+      if (v && idRe.test(v)) return v
+      const parts = parsed.pathname.split('/').filter(Boolean)
+      const markerIdx = parts.findIndex((p) =>
+        p === 'shorts' || p === 'embed' || p === 'live' || p === 'v'
+      )
+      if (markerIdx >= 0 && parts[markerIdx + 1] && idRe.test(parts[markerIdx + 1])) {
+        return parts[markerIdx + 1]
+      }
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
 async function queryItunesArtwork(
   term: string,
+  expectedTitle: string,
+  expectedArtist: string,
   fetchImpl: typeof fetch
 ): Promise<string | null> {
   if (!term || term.trim().length < 2) return null
-  const url = `https://itunes.apple.com/search?term=${encodeURIComponent(term.trim())}&entity=song&limit=1`
+  const url = `https://itunes.apple.com/search?term=${encodeURIComponent(term.trim())}&entity=song&limit=8`
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), ITUNES_TIMEOUT_MS)
 
@@ -121,17 +196,75 @@ async function queryItunesArtwork(
     })
     if (!res.ok) return null
     const data = (await res.json()) as {
-      results?: Array<{ artworkUrl100?: unknown }>
+      results?: Array<{
+        artworkUrl100?: unknown
+        trackName?: unknown
+        artistName?: unknown
+      }>
     }
-    const rawArt = data?.results?.[0]?.artworkUrl100
-    if (typeof rawArt !== 'string' || !rawArt.trim()) return null
+    const results = Array.isArray(data?.results) ? data.results : []
+    if (results.length === 0) return null
 
-    let hiRes = rawArt.trim().replace(/100x100/g, '512x512')
-    if (hiRes.startsWith('http://')) {
-      hiRes = `https://${hiRes.slice('http://'.length)}`
+    const expTitleCompact = normalizeCompact(expectedTitle)
+    const expArtistCompact = normalizeCompact(expectedArtist)
+    const expTitleTokens = tokenizeNormalized(expectedTitle)
+    const expArtistTokens = tokenizeNormalized(expectedArtist)
+
+    let bestScore = -1
+    let bestUrl: string | null = null
+
+    for (const item of results) {
+      const rawArt = typeof item?.artworkUrl100 === 'string' ? item.artworkUrl100.trim() : ''
+      if (!rawArt) continue
+
+      const candTitleRaw = typeof item?.trackName === 'string' ? item.trackName : ''
+      const candArtistRaw = typeof item?.artistName === 'string' ? item.artistName : ''
+      const candTitleCompact = normalizeCompact(candTitleRaw)
+      const candArtistCompact = normalizeCompact(candArtistRaw)
+      const candTitleTokens = tokenizeNormalized(candTitleRaw)
+      const candArtistTokens = tokenizeNormalized(candArtistRaw)
+
+      // Strict artist check when artist is known — never show a cover from a completely different artist
+      let artistScore = 0
+      if (expArtistCompact) {
+        const artistExact = candArtistCompact === expArtistCompact
+        const artistSub =
+          candArtistCompact.includes(expArtistCompact) ||
+          expArtistCompact.includes(candArtistCompact)
+        const artistOverlap = computeTokenOverlap(expArtistTokens, candArtistTokens)
+        if (!artistExact && !artistSub && artistOverlap < 0.6) {
+          continue
+        }
+        artistScore = artistExact ? 60 : artistSub ? 45 : Math.round(artistOverlap * 38)
+      }
+
+      // Strict title check
+      const titleExact = Boolean(expTitleCompact && candTitleCompact === expTitleCompact)
+      const titleSub = Boolean(
+        expTitleCompact &&
+          (candTitleCompact.includes(expTitleCompact) ||
+            expTitleCompact.includes(candTitleCompact))
+      )
+      const titleOverlap = computeTokenOverlap(expTitleTokens, candTitleTokens)
+      if (!titleExact && !titleSub && titleOverlap < 0.5) {
+        continue
+      }
+      const titleScore = titleExact ? 60 : titleSub ? 42 : Math.round(titleOverlap * 35)
+
+      let hiRes = rawArt.replace(/100x100/g, '512x512')
+      if (hiRes.startsWith('http://')) {
+        hiRes = `https://${hiRes.slice('http://'.length)}`
+      }
+      if (!hiRes.startsWith('https://') || hiRes.length > 256) continue
+
+      const totalScore = artistScore + titleScore
+      if (totalScore > bestScore) {
+        bestScore = totalScore
+        bestUrl = hiRes
+      }
     }
-    if (!hiRes.startsWith('https://') || hiRes.length > 256) return null
-    return hiRes
+
+    return bestUrl
   } catch {
     return null
   } finally {
@@ -142,19 +275,30 @@ async function queryItunesArtwork(
 export async function fetchItunesCoverUrl(
   title: string,
   artist?: string | null,
+  sourceUrl?: string | null,
   fetchImpl: typeof fetch = fetch
 ): Promise<string | null> {
-  const cleanQuery = cleanItunesSearchQuery(title, artist)
-  const primary = await queryItunesArtwork(cleanQuery, fetchImpl)
-  if (primary) return primary
-
   const cleanTitle = cleanTextPart(title)
-  if (
-    cleanTitle.length >= 3 &&
-    cleanTitle.toLowerCase() !== cleanQuery.toLowerCase()
-  ) {
-    return queryItunesArtwork(cleanTitle, fetchImpl)
+  const rawArtist = cleanTextPart(artist)
+  const cleanArtist =
+    rawArtist && rawArtist.toLowerCase() !== 'unknown artist' ? rawArtist : ''
+
+  const cleanQuery = cleanItunesSearchQuery(title, artist)
+  const verified = await queryItunesArtwork(cleanQuery, cleanTitle, cleanArtist, fetchImpl)
+  if (verified) return verified
+
+  // Only allow title-only search when artist is genuinely unknown
+  if (!cleanArtist && cleanTitle.length >= 3) {
+    const titleOnly = await queryItunesArtwork(cleanTitle, cleanTitle, '', fetchImpl)
+    if (titleOnly) return titleOnly
   }
+
+  // Authentic YouTube thumbnail fallback instead of a mismatched iTunes release
+  const ytId = extractYoutubeId(sourceUrl)
+  if (ytId) {
+    return `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`
+  }
+
   return null
 }
 
@@ -215,7 +359,7 @@ function ensureTrackPublicCoverAsync(track: Track): void {
   }
 
   inFlightCoverLookups.add(track.id)
-  void fetchItunesCoverUrl(track.title, track.artist)
+  void fetchItunesCoverUrl(track.title, track.artist, track.source_url)
     .then((foundUrl) => {
       resolvedCoverCache.set(track.id, foundUrl)
       if (!foundUrl) return
@@ -420,6 +564,16 @@ export function initDiscordRpc(getMainWindow: () => BrowserWindow | null): void 
   isDestroyed = false
   mainWindowGetter = getMainWindow
   config = loadConfig()
+  if (coverCacheVersion !== COVER_CACHE_VERSION) {
+    try {
+      clearItunesPublicCoverCache()
+    } catch {
+      // Ignore if DB is not ready
+    }
+    resolvedCoverCache.clear()
+    coverCacheVersion = COVER_CACHE_VERSION
+    saveConfig(config)
+  }
   if (config.enabled) {
     void connect()
   } else {

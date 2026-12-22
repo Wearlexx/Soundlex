@@ -42,6 +42,16 @@ const AUDIO_EFFECT_STORAGE_KEY = 'soundwave.audioEffect'
 const LOUDNESS_NORM_STORAGE_KEY = 'soundwave.loudnessNormalization'
 const CROSSFADE_STORAGE_KEY = 'soundwave.crossfadeSeconds'
 const EQ_BANDS_STORAGE_KEY = 'soundwave.eqBands'
+const SPATIAL_8D_STORAGE_KEY = 'soundlex.spatial8D'
+
+function readStoredSpatial8D(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return false
+    return localStorage.getItem(SPATIAL_8D_STORAGE_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
 
 function clampEqGain(db: number): number {
   return Math.round(Math.max(-10, Math.min(10, db)) * 2) / 2
@@ -206,6 +216,9 @@ interface PlayerState {
   audioEffect: AudioEffectState
   eqBands: number[]
   eqPreset: string
+  spatial8D: boolean
+  loopA: number | null
+  loopB: number | null
   loudnessNormalization: boolean
   crossfadeSeconds: number
   audioContext: AudioContext | null
@@ -230,6 +243,15 @@ interface PlayerState {
   setEqBand: (index: number, db: number) => void
   setEqPreset: (presetId: string) => void
   resetEq: () => void
+  setSpatial8D: (enabled: boolean) => void
+  toggleSpatial8D: () => void
+  toggleLoopPoint: () => void
+  clearLoop: () => void
+  playNext: (track: Track) => void
+  moveQueueItem: (fromIndex: number, toIndex: number) => void
+  removeFromQueue: (trackId: number) => void
+  clearUpcomingQueue: () => void
+  shuffleUpcomingQueue: () => void
   setLoudnessNormalization: (enabled: boolean) => void
   setCrossfadeSeconds: (seconds: number) => void
   updateTrackLufs: (trackId: number, lufs: number) => void
@@ -500,6 +522,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       currentTrack: track,
       currentTime: 0,
       duration: track.duration || 0,
+      loopA: null,
+      loopB: null,
       isPlaying: autoPlay,
       lastError: null
     })
@@ -576,10 +600,16 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     audioEngine.setCrossfadeSeconds(get().crossfadeSeconds)
     audioEngine.setAudioEffect(initialEffect.speed, initialEffect.reverb, false)
     audioEngine.setEqBands(get().eqBands)
+    audioEngine.setSpatial8D(get().spatial8D)
     applyAmbientCssVars(get().ambientColor)
 
     audioEngine.on({
       onTimeUpdate: (time) => {
+        const { loopA, loopB } = get()
+        if (loopA !== null && loopB !== null && time >= loopB) {
+          get().seek(loopA)
+          return
+        }
         set({ currentTime: time })
         const now = Date.now()
         if (now - lastPositionSyncAt > 1000) {
@@ -675,6 +705,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     audioEffect: readStoredAudioEffect(),
     eqBands: readStoredEqBands(),
     eqPreset: detectEqPreset(readStoredEqBands()),
+    spatial8D: readStoredSpatial8D(),
+    loopA: null,
+    loopB: null,
     loudnessNormalization: readStoredLoudnessNorm(),
     crossfadeSeconds: readStoredCrossfadeSeconds(),
     audioContext: null,
@@ -983,6 +1016,134 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
 
     resetEq: () => {
       get().setEqPreset('flat')
+    },
+
+    setSpatial8D: (enabled) => {
+      ensureEngineInitialized()
+      const next = Boolean(enabled)
+      set({ spatial8D: next })
+      audioEngine.setSpatial8D(next)
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(SPATIAL_8D_STORAGE_KEY, String(next))
+        }
+      } catch {
+        // Ignore storage error
+      }
+    },
+
+    toggleSpatial8D: () => {
+      get().setSpatial8D(!get().spatial8D)
+    },
+
+    toggleLoopPoint: () => {
+      const { loopA, loopB, currentTime, currentTrack } = get()
+      if (!currentTrack) return
+      if (loopA === null) {
+        set({ loopA: Math.max(0, currentTime), loopB: null })
+      } else if (loopB === null) {
+        if (currentTime > loopA + 1) {
+          set({ loopB: currentTime })
+        } else {
+          set({ loopA: null, loopB: null })
+        }
+      } else {
+        set({ loopA: null, loopB: null })
+      }
+    },
+
+    clearLoop: () => {
+      set({ loopA: null, loopB: null })
+    },
+
+    playNext: (track) => {
+      const { queue, currentTrack } = get()
+      if (!currentTrack || queue.length === 0) {
+        get().playTrack(track, [track])
+        return
+      }
+      if (track.id === currentTrack.id) return
+      const curIdx = queue.findIndex((t) => t.id === currentTrack.id)
+      const filtered = queue.filter((t) => t.id !== track.id)
+      const newCurIdx = filtered.findIndex((t) => t.id === currentTrack.id)
+      const insertAt = newCurIdx >= 0 ? newCurIdx + 1 : curIdx >= 0 ? curIdx + 1 : 0
+      const nextQueue = [
+        ...filtered.slice(0, insertAt),
+        track,
+        ...filtered.slice(insertAt)
+      ]
+      set({
+        queue: nextQueue,
+        currentIndex: newCurIdx >= 0 ? newCurIdx : get().currentIndex,
+        shuffledOrder: get().shuffle
+          ? buildShuffledIndices(nextQueue.length, Math.max(0, newCurIdx))
+          : []
+      })
+    },
+
+    moveQueueItem: (fromIndex, toIndex) => {
+      const { queue, currentTrack } = get()
+      if (
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= queue.length ||
+        toIndex >= queue.length ||
+        fromIndex === toIndex
+      ) {
+        return
+      }
+      const nextQueue = queue.slice()
+      const [moved] = nextQueue.splice(fromIndex, 1)
+      nextQueue.splice(toIndex, 0, moved)
+      const nextIdx = currentTrack ? nextQueue.findIndex((t) => t.id === currentTrack.id) : -1
+      set({
+        queue: nextQueue,
+        currentIndex: nextIdx,
+        shuffledOrder: get().shuffle && nextIdx >= 0 ? buildShuffledIndices(nextQueue.length, nextIdx) : []
+      })
+    },
+
+    removeFromQueue: (trackId) => {
+      const { queue, currentTrack } = get()
+      if (currentTrack?.id === trackId) return
+      const nextQueue = queue.filter((t) => t.id !== trackId)
+      const nextIdx = currentTrack ? nextQueue.findIndex((t) => t.id === currentTrack.id) : -1
+      set({
+        queue: nextQueue,
+        currentIndex: nextIdx,
+        shuffledOrder: get().shuffle && nextIdx >= 0 ? buildShuffledIndices(nextQueue.length, nextIdx) : []
+      })
+    },
+
+    clearUpcomingQueue: () => {
+      const { currentTrack } = get()
+      if (!currentTrack) {
+        set({ queue: [], currentIndex: -1, shuffledOrder: [] })
+        return
+      }
+      set({
+        queue: [currentTrack],
+        currentIndex: 0,
+        shuffledOrder: []
+      })
+    },
+
+    shuffleUpcomingQueue: () => {
+      const { queue, currentTrack } = get()
+      if (!currentTrack || queue.length <= 2) return
+      const curIdx = queue.findIndex((t) => t.id === currentTrack.id)
+      if (curIdx < 0 || curIdx >= queue.length - 2) return
+      const head = queue.slice(0, curIdx + 1)
+      const tail = queue.slice(curIdx + 1)
+      for (let i = tail.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1))
+        ;[tail[i], tail[j]] = [tail[j], tail[i]]
+      }
+      set({
+        queue: [...head, ...tail],
+        currentIndex: curIdx,
+        shuffledOrder: []
+      })
     },
 
     setLoudnessNormalization: (enabled) => {

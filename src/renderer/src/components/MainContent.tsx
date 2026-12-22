@@ -20,6 +20,7 @@ import {
   ImagePlus,
   Keyboard,
   Link2,
+  ListEnd,
   ListMusic,
   ListPlus,
   Loader2,
@@ -68,12 +69,14 @@ function TrackTable({
   const playlists = useAppStore((s) => s.playlists)
   const deleteTrack = useAppStore((s) => s.deleteTrack)
   const toggleTrackFavorite = useAppStore((s) => s.toggleTrackFavorite)
+  const showToast = useAppStore((s) => s.showToast)
   const addTrackToPlaylist = useAppStore((s) => s.addTrackToPlaylist)
   const removeTrackFromPlaylist = useAppStore((s) => s.removeTrackFromPlaylist)
 
   const currentTrack = usePlayerStore((s) => s.currentTrack)
   const isPlaying = usePlayerStore((s) => s.isPlaying)
   const playTrack = usePlayerStore((s) => s.playTrack)
+  const playNext = usePlayerStore((s) => s.playNext)
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const [menuState, setMenuState] = useState<{
@@ -108,7 +111,7 @@ function TrackTable({
     <div
       className={`glass-card overflow-hidden rounded-2xl ${fullHeight ? 'flex min-h-0 flex-1 flex-col' : ''}`}
     >
-      <div className="grid shrink-0 grid-cols-[44px_minmax(0,2fr)_minmax(0,1.2fr)_64px_108px] items-center gap-3 border-b border-white/[0.06] px-4 py-2.5 text-[11px] font-medium tracking-wider text-zinc-500 uppercase">
+      <div className="grid shrink-0 grid-cols-[44px_minmax(0,2fr)_minmax(0,1.2fr)_64px_136px] items-center gap-3 border-b border-white/[0.06] px-4 py-2.5 text-[11px] font-medium tracking-wider text-zinc-500 uppercase">
         <span className="text-center">#</span>
         <span>Название</span>
         <span>Альбом</span>
@@ -138,7 +141,7 @@ function TrackTable({
               <div
                 key={track.id}
                 onDoubleClick={() => playTrack(track, items, contextLabel)}
-                className="group absolute top-0 left-0 grid w-full grid-cols-[44px_minmax(0,2fr)_minmax(0,1.2fr)_64px_108px] items-center gap-3 border-b border-white/[0.035] px-4 transition-colors hover:bg-white/[0.05]"
+                className="group absolute top-0 left-0 grid w-full grid-cols-[44px_minmax(0,2fr)_minmax(0,1.2fr)_64px_136px] items-center gap-3 border-b border-white/[0.035] px-4 transition-colors hover:bg-white/[0.05]"
                 style={{
                   height: `${vRow.size}px`,
                   transform: `translateY(${vRow.start}px)`,
@@ -267,6 +270,20 @@ function TrackTable({
                     }`}
                   >
                     <Heart className={`h-3.5 w-3.5 ${track.is_favorite ? 'fill-current' : ''}`} />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      playNext(track)
+                      showToast(`Далее: «${track.title}»`, 'info')
+                    }}
+                    title="Играть следующим"
+                    aria-label="Играть следующим"
+                    className="rounded-md p-1.5 text-zinc-500 opacity-0 transition-all hover:bg-white/10 hover:text-white group-hover:opacity-100"
+                  >
+                    <ListEnd className="h-3.5 w-3.5" />
                   </button>
 
                   {playlists.length > 0 && !isPlaylistView && (
@@ -1259,6 +1276,8 @@ export function MainContent(): React.JSX.Element {
   const ambientColor = usePlayerStore((s) => s.ambientColor)
   const setEffectPreset = usePlayerStore((s) => s.setEffectPreset)
   const setEqPreset = usePlayerStore((s) => s.setEqPreset)
+  const spatial8D = usePlayerStore((s) => s.spatial8D)
+  const toggleSpatial8D = usePlayerStore((s) => s.toggleSpatial8D)
   const toggleShuffle = usePlayerStore((s) => s.toggleShuffle)
   const shuffle = usePlayerStore((s) => s.shuffle)
   const setStudioOpen = useThemeStore((s) => s.setStudioOpen)
@@ -1504,7 +1523,7 @@ export function MainContent(): React.JSX.Element {
               </section>
 
               {/* Quick Vibe Launcher */}
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
                 <button
                   type="button"
                   onClick={() => setEffectPreset('slowed')}
@@ -1525,6 +1544,23 @@ export function MainContent(): React.JSX.Element {
                   <div className="min-w-0">
                     <div className="truncate text-xs font-semibold text-white">Nightcore</div>
                     <div className="truncate text-[10px] text-zinc-400">1.22x энергия</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleSpatial8D}
+                  className={`glass-card group flex items-center gap-2.5 rounded-2xl px-3.5 py-3 text-left transition-all ${
+                    spatial8D
+                      ? 'border-cyan-400/50 bg-cyan-500/20 shadow-[0_0_20px_-6px_rgba(34,211,238,0.55)]'
+                      : 'hover:border-cyan-400/40 hover:bg-cyan-500/15'
+                  }`}
+                >
+                  <Headphones className="h-4 w-4 shrink-0 text-cyan-400" />
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-semibold text-white">8D Звук</div>
+                    <div className="truncate text-[10px] text-zinc-400">
+                      {spatial8D ? 'Включён' : '3D в наушниках'}
+                    </div>
                   </div>
                 </button>
                 <button

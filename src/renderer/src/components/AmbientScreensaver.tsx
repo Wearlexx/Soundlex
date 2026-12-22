@@ -961,7 +961,7 @@ export function AmbientScreensaver(): React.JSX.Element {
         </button>
       </div>
 
-      {/* LEFT PANEL: Collapsible "Сейчас играет" queue */}
+      {/* LEFT PANEL: Collapsible "Сейчас играет" queue harmonized with ambient cover palette */}
       <AnimatePresence>
         {showQueue && !cinemaMode && (
           <motion.aside
@@ -969,14 +969,25 @@ export function AmbientScreensaver(): React.JSX.Element {
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: -36 }}
             transition={{ type: 'spring', stiffness: 320, damping: 30 }}
-            className="fixed top-1/2 left-7 z-40 flex max-h-[58vh] w-[300px] -translate-y-1/2 flex-col rounded-3xl border border-white/[0.12] bg-[rgba(10,12,20,0.68)] p-3.5 shadow-2xl backdrop-blur-2xl"
+            className="fixed top-1/2 left-7 z-40 flex max-h-[58vh] w-[306px] -translate-y-1/2 flex-col rounded-3xl border p-3.5 backdrop-blur-2xl"
+            style={{
+              background: `linear-gradient(160deg, ${rgbToCss(ambient, 0.22)}, rgba(8, 10, 14, 0.56) 52%, ${rgbToCss(ambient, 0.14)})`,
+              borderColor: rgbToCss(ambient, 0.3),
+              boxShadow: `0 24px 64px rgba(0, 0, 0, 0.52), inset 0 1px 0 ${rgbToCss(ambient, 0.24)}`
+            }}
           >
             <div className="mb-3 flex items-center justify-between px-1.5">
-              <h2 className="text-xs font-semibold tracking-[0.14em] text-white/80 uppercase">
+              <h2 className="text-xs font-semibold tracking-[0.14em] text-white/85 uppercase">
                 Сейчас играет
               </h2>
               {queueTracks.length > 0 && (
-                <span className="rounded-full bg-white/[0.08] px-2 py-0.5 font-mono text-[10px] text-white/65">
+                <span
+                  className="rounded-full border px-2 py-0.5 font-mono text-[10px] text-white/80"
+                  style={{
+                    backgroundColor: rgbToCss(ambient, 0.18),
+                    borderColor: rgbToCss(ambient, 0.32)
+                  }}
+                >
                   {queueTracks.length}
                 </span>
               )}
@@ -1015,11 +1026,20 @@ export function AmbientScreensaver(): React.JSX.Element {
                               trackId: track.id
                             })
                           }
-                          className={`group flex h-full w-full items-center gap-3 rounded-2xl px-2.5 text-left transition-all duration-200 ${
+                          className={`group flex h-full w-full items-center gap-3 rounded-2xl border px-2.5 text-left transition-all duration-200 ${
                             isCurrent
-                              ? 'border border-sky-400/75 bg-white/[0.12] shadow-[0_0_24px_rgba(56,189,248,0.22)]'
-                              : 'border border-white/[0.06] bg-white/[0.03] hover:border-white/[0.16] hover:bg-white/[0.08]'
+                              ? ''
+                              : 'border-white/[0.07] bg-white/[0.04] hover:border-white/[0.18] hover:bg-white/[0.1]'
                           }`}
+                          style={
+                            isCurrent
+                              ? {
+                                  borderColor: rgbToCss(ambient, 0.72),
+                                  background: `linear-gradient(90deg, ${rgbToCss(ambient, 0.28)}, ${rgbToCss(ambient, 0.1)})`,
+                                  boxShadow: `0 0 24px ${rgbToCss(ambient, 0.28)}, inset 0 1px 0 ${rgbToCss(ambient, 0.25)}`
+                                }
+                              : undefined
+                          }
                         >
                           <div className="h-10 w-10 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-zinc-900">
                             {tCover ? (
@@ -1056,8 +1076,12 @@ export function AmbientScreensaver(): React.JSX.Element {
                               {EQ_BARS.map((bar, idx) => (
                                 <motion.span
                                   key={idx}
-                                  className="w-[3px] origin-bottom rounded-full bg-gradient-to-t from-blue-500 to-sky-300 shadow-[0_0_8px_rgba(56,189,248,0.65)]"
-                                  style={{ height: '100%' }}
+                                  className="w-[3px] origin-bottom rounded-full"
+                                  style={{
+                                    height: '100%',
+                                    background: `linear-gradient(to top, ${rgbToCss(ambient, 0.78)}, #ffffff)`,
+                                    boxShadow: `0 0 10px ${rgbToCss(ambient, 0.75)}`
+                                  }}
                                   animate={
                                     state.isPlaying
                                       ? { scaleY: bar.keyframes }
@@ -1332,7 +1356,13 @@ export function AmbientScreensaver(): React.JSX.Element {
         }`}
       >
         {state.track && (
-          <div className="flex w-full max-w-md items-center rounded-full border border-white/[0.1] bg-[rgba(14,16,24,0.58)] px-3.5 py-1 backdrop-blur-xl">
+          <div
+            className="flex w-full max-w-md items-center rounded-full border px-3.5 py-1 backdrop-blur-xl"
+            style={{
+              background: `linear-gradient(90deg, ${rgbToCss(ambient, 0.14)}, rgba(10, 12, 16, 0.62) 50%, ${rgbToCss(ambient, 0.12)})`,
+              borderColor: rgbToCss(ambient, 0.24)
+            }}
+          >
             <SeekBar
               trackKey={state.track.id}
               currentTime={state.currentTime}
@@ -1340,13 +1370,20 @@ export function AmbientScreensaver(): React.JSX.Element {
               playbackRate={speed}
               isPlaying={state.isPlaying}
               onSeek={(time) => window.api.playerSync.sendCommand({ type: 'seek', time })}
-              timeClassName="w-11 font-mono text-[10px] text-white/60"
-              fillBackground={`linear-gradient(90deg, ${rgbToCss(ambient, 0.9)}, #38bdf8)`}
+              timeClassName="w-11 font-mono text-[10px] text-white/65"
+              fillBackground={`linear-gradient(90deg, ${rgbToCss(ambient, 0.95)}, rgba(255,255,255,0.92))`}
               ariaLabel="Перемотка трека"
             />
           </div>
         )}
-        <div className="flex max-w-4xl items-center gap-5 rounded-full border border-white/[0.15] bg-[rgba(14,16,24,0.72)] py-2.5 pr-3 pl-3 shadow-[0_20px_60px_rgba(0,0,0,0.75)] backdrop-blur-2xl">
+        <div
+          className="flex max-w-4xl items-center gap-5 rounded-full border py-2.5 pr-3 pl-3 backdrop-blur-2xl"
+          style={{
+            background: `linear-gradient(135deg, ${rgbToCss(ambient, 0.16)}, rgba(10, 12, 16, 0.72) 52%, rgba(10, 12, 16, 0.78))`,
+            borderColor: rgbToCss(ambient, 0.26),
+            boxShadow: `0 20px 60px rgba(0, 0, 0, 0.65), inset 0 1px 0 ${rgbToCss(ambient, 0.2)}`
+          }}
+        >
           {/* Mini cover + current track */}
           <div className="flex min-w-[180px] max-w-[240px] items-center gap-3 pr-1">
             <div
