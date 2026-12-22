@@ -4,6 +4,12 @@
 
 *A modern desktop music player powered by Electron, React, TypeScript, Tailwind CSS, SQLite, and a Python FastAPI backend.*
 
+## Скачать / Download
+
+Готовый установщик для Windows (`Soundlex-Setup-0.1.0.exe`) доступен на странице релизов:
+
+- [Последний релиз / Latest Release (GitHub Releases)](https://github.com/Wearlexx/Soundlex/releases/latest)
+
 ## Возможности / Features
 
 - **Локальная медиатека (Local Library):**
