@@ -12,7 +12,7 @@ import {
   setScreensaverQuitting,
   toggleScreensaverWindow
 } from './screensaver'
-import { createAppTray } from './tray'
+import { createAppTray, destroyAppTray } from './tray'
 import {
   createWidgetWindow,
   destroyWidgetWindow,
@@ -402,6 +402,10 @@ app.whenReady().then(async () => {
   tray = createAppTray({
     getMainWindow: () => mainWindow,
     onTogglePlay: () => dispatchPlayerCommand(() => mainWindow, { type: 'togglePlay' }),
+    onPrev: () => dispatchPlayerCommand(() => mainWindow, { type: 'prev' }),
+    onNext: () => dispatchPlayerCommand(() => mainWindow, { type: 'next' }),
+    onSetEffectPreset: (preset) =>
+      dispatchPlayerCommand(() => mainWindow, { type: 'setEffectPreset', preset }),
     onOpenScreensaver: () => openScreensaverWindow(),
     onToggleWidget: () => {
       toggleWidgetVisibility(mainWindow)
@@ -440,10 +444,8 @@ app.on('will-quit', () => {
   destroyWidgetWindow()
   stopPythonBackend()
   closeDatabase()
-  if (tray) {
-    tray.destroy()
-    tray = null
-  }
+  destroyAppTray()
+  tray = null
 })
 
 app.on('window-all-closed', () => {

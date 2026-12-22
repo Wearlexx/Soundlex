@@ -1,4 +1,4 @@
-import { AudioWaveform, Copy, Minus, Search, Square, X } from 'lucide-react'
+import { Copy, Minus, Search, Square, X } from 'lucide-react'
 import { useAppStore } from '@renderer/store/useAppStore'
 
 export function TitleBar(): React.JSX.Element {
@@ -19,8 +19,26 @@ export function TitleBar(): React.JSX.Element {
     >
       {/* Brand */}
       <div className="flex min-w-[160px] items-center gap-2.5 pl-1">
-        <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-gradient-to-br from-[#FF5500] to-[#1DB954] shadow-sm shadow-[#FF5500]/20">
-          <AudioWaveform className="h-3.5 w-3.5 text-black" strokeWidth={2.5} />
+        <div className="relative flex h-6 w-6 items-center justify-center rounded-lg border border-white/15 bg-gradient-to-br from-[#0e1426] to-[#070a13] shadow-[0_0_14px_rgba(139,92,246,0.45)]">
+          <svg
+            viewBox="0 0 24 24"
+            className="h-4 w-4"
+            fill="none"
+            aria-hidden="true"
+          >
+            <defs>
+              <linearGradient id="slLogoGrad" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#38BDF8" />
+                <stop offset="50%" stopColor="#8B5CF6" />
+                <stop offset="100%" stopColor="#1DB954" />
+              </linearGradient>
+            </defs>
+            <rect x="3" y="6.5" width="2.4" height="7" rx="1.2" fill="url(#slLogoGrad)" />
+            <rect x="6.9" y="4" width="2.4" height="11.5" rx="1.2" fill="url(#slLogoGrad)" />
+            <rect x="10.8" y="4.5" width="2.4" height="15" rx="1.2" fill="url(#slLogoGrad)" />
+            <rect x="14.7" y="8.5" width="2.4" height="11.5" rx="1.2" fill="url(#slLogoGrad)" />
+            <rect x="18.6" y="10.5" width="2.4" height="7" rx="1.2" fill="url(#slLogoGrad)" />
+          </svg>
         </div>
         <span className="text-[13px] font-semibold tracking-tight text-zinc-100">
           Sound<span className="text-[#1DB954]">lex</span>

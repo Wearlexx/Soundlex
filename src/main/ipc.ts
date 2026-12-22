@@ -25,6 +25,7 @@ import {
   setDiscordConfig,
   updateDiscordPresence
 } from './discord'
+import { updateWindowTaskbarState } from './taskbar'
 import { updateTrayState } from './tray'
 import {
   closeScreensaverWindow,
@@ -259,7 +260,17 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
     const trackLabel = latestPlayerState.track
       ? `${latestPlayerState.track.artist} — ${latestPlayerState.track.title}`
       : ''
-    updateTrayState(latestPlayerState.isPlaying, trackLabel)
+    updateTrayState(
+      latestPlayerState.isPlaying,
+      trackLabel,
+      latestPlayerState.audioEffect?.preset ?? 'normal',
+      latestPlayerState.audioEffect?.speed ?? 1
+    )
+    updateWindowTaskbarState(getWindow(), latestPlayerState, {
+      onPrev: () => dispatchPlayerCommand(getWindow, { type: 'prev' }),
+      onTogglePlay: () => dispatchPlayerCommand(getWindow, { type: 'togglePlay' }),
+      onNext: () => dispatchPlayerCommand(getWindow, { type: 'next' })
+    })
     updateDiscordPresence(latestPlayerState)
   })
 

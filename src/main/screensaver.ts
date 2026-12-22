@@ -1,7 +1,15 @@
-import { BrowserWindow } from 'electron'
+import { app, BrowserWindow } from 'electron'
+import fs from 'fs'
 import path from 'path'
 import { getLatestPlayerState } from './ipc'
 import { setWidgetHiddenForScreensaver } from './widget'
+
+function resolveScreensaverIcon(): string | undefined {
+  const candidates = app.isPackaged
+    ? [path.join(process.resourcesPath, 'icon.png')]
+    : [path.resolve(app.getAppPath(), 'build', 'icon.png')]
+  return candidates.find((p) => fs.existsSync(p))
+}
 
 let screensaverWindow: BrowserWindow | null = null
 let mainWindowGetter: (() => BrowserWindow | null) | null = null
@@ -57,6 +65,7 @@ export function openScreensaverWindow(): BrowserWindow {
 
   hideWidgetForScreensaver()
 
+  const iconPath = resolveScreensaverIcon()
   const win = new BrowserWindow({
     fullscreen: true,
     alwaysOnTop: true,
@@ -64,6 +73,7 @@ export function openScreensaverWindow(): BrowserWindow {
     backgroundColor: '#05060a',
     autoHideMenuBar: true,
     show: false,
+    ...(iconPath ? { icon: iconPath } : {}),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       contextIsolation: true,
