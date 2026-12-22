@@ -3,10 +3,14 @@ import { motion, AnimatePresence } from 'framer-motion'
 import {
   ChevronLeft,
   Disc3,
+  Download,
+  Loader2,
   Pause,
   Play,
+  RotateCcw,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
   Volume2,
   VolumeX
 } from 'lucide-react'
@@ -86,12 +90,20 @@ function BlueEqualizer({ isPlaying }: { isPlaying: boolean }): React.JSX.Element
 export function FloatingWidget(): React.JSX.Element {
   const [state, setState] = useState<PlayerSyncState>(INITIAL_STATE)
   const [expanded, setExpanded] = useState(false)
+  const [showEffectTune, setShowEffectTune] = useState(false)
+  const [isRenderingMp3, setIsRenderingMp3] = useState(false)
+  const [renderFeedback, setRenderFeedback] = useState<string | null>(null)
 
   const isDraggingVolumeRef = useRef(false)
+  const isDraggingEffectRef = useRef(false)
   const expandedRef = useRef(false)
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
     expandedRef.current = expanded
+    if (!expanded) {
+      setShowEffectTune(false)
+    }
     window.api.widget.setExpanded(expanded)
   }, [expanded])
 
@@ -102,21 +114,23 @@ export function FloatingWidget(): React.JSX.Element {
     })
 
     const unsubscribe = window.api.playerSync.onStateUpdate((next) => {
-      setState((prev) =>
-        isDraggingVolumeRef.current
-          ? { ...next, volume: prev.volume, isMuted: prev.isMuted }
-          : next
-      )
+      setState((prev) => ({
+        ...next,
+        ...(isDraggingVolumeRef.current ? { volume: prev.volume, isMuted: prev.isMuted } : {}),
+        ...(isDraggingEffectRef.current ? { audioEffect: prev.audioEffect } : {})
+      }))
     })
 
     const unsubCollapse = window.api.widget.onCollapse(() => {
       setExpanded(false)
+      setShowEffectTune(false)
       window.api.widget.setIgnoreMouseEvents(true)
     })
 
     const unsubTaskbarVis = window.api.widget.onTaskbarVisibilityChange((visible) => {
       if (!visible) {
         setExpanded(false)
+        setShowEffectTune(false)
         window.api.widget.setIgnoreMouseEvents(true)
       }
     })
@@ -124,6 +138,7 @@ export function FloatingWidget(): React.JSX.Element {
     const onWindowBlur = (): void => {
       if (expandedRef.current) {
         setExpanded(false)
+        setShowEffectTune(false)
         window.api.widget.setIgnoreMouseEvents(true)
       }
     }
@@ -134,6 +149,7 @@ export function FloatingWidget(): React.JSX.Element {
 
     return () => {
       active = false
+      if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current)
       unsubscribe()
       unsubCollapse()
       unsubTaskbarVis()
@@ -146,7 +162,7 @@ export function FloatingWidget(): React.JSX.Element {
   }
 
   const handleMouseLeaveSurface = (): void => {
-    if (!isDraggingVolumeRef.current) {
+    if (!isDraggingVolumeRef.current && !isDraggingEffectRef.current) {
       window.api.widget.setIgnoreMouseEvents(true)
     }
   }
@@ -196,11 +212,124 @@ export function FloatingWidget(): React.JSX.Element {
     isDraggingVolumeRef.current = false
   }
 
+  const ratioFromEvent = (e: React.PointerEvent<HTMLDivElement>): number => {
+    const rect = e.currentTarget.getBoundingClientRect()
+    if (rect.width <= 0) return 0
+    return Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
+  }
+
+  const applySpeedFromRatio = (ratio: number): void => {
+    const speed = Math.round((0.7 + ratio * 0.7) * 100) / 100
+    setState((prev) => ({
+      ...prev,
+      audioEffect: { ...(prev.audioEffect ?? { preset: 'custom', speed: 1, reverb: 0 }), preset: 'custom', speed }
+    }))
+    window.api.playerSync.sendCommand({ type: 'setEffectParams', speed })
+  }
+
+  const applyReverbFromRatio = (ratio: number): void => {
+    const reverb = Math.round(ratio * 80)
+    setState((prev) => ({
+      ...prev,
+      audioEffect: { ...(prev.audioEffect ?? { preset: 'custom', speed: 1, reverb: 0 }), preset: 'custom', reverb }
+    }))
+    window.api.playerSync.sendCommand({ type: 'setEffectParams', reverb })
+  }
+
+  const makeEffectSliderHandlers = (apply: (ratio: number) => void) => ({
+    onPointerDown: (e: React.PointerEvent<HTMLDivElement>): void => {
+      if (e.button !== 0) return
+      e.preventDefault()
+      e.stopPropagation()
+      isDraggingEffectRef.current = true
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId)
+      } catch {
+        // Ignore capture errors
+      }
+      window.api.widget.setIgnoreMouseEvents(false)
+      apply(ratioFromEvent(e))
+    },
+    onPointerMove: (e: React.PointerEvent<HTMLDivElement>): void => {
+      if (!isDraggingEffectRef.current) return
+      e.stopPropagation()
+      apply(ratioFromEvent(e))
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLDivElement>): void => {
+      if (!isDraggingEffectRef.current) return
+      e.stopPropagation()
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId)
+        }
+      } catch {
+        // Ignore release errors
+      }
+      apply(ratioFromEvent(e))
+      isDraggingEffectRef.current = false
+    },
+    onPointerCancel: (e: React.PointerEvent<HTMLDivElement>): void => {
+      if (!isDraggingEffectRef.current) return
+      isDraggingEffectRef.current = false
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId)
+        }
+      } catch {
+        // Ignore release errors
+      }
+    }
+  })
+
+  const showTempFeedback = (msg: string): void => {
+    setRenderFeedback(msg)
+    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current)
+    feedbackTimerRef.current = setTimeout(() => {
+      setRenderFeedback(null)
+    }, 2500)
+  }
+
+  const handleRenderMp3 = async (): Promise<void> => {
+    if (!state.track?.file_path || isRenderingMp3) return
+    setIsRenderingMp3(true)
+    try {
+      const baseUrl = await window.api.backend.getUrl()
+      const effect = state.audioEffect ?? { preset: 'normal', speed: 1.0, reverb: 0 }
+      const res = await fetch(`${baseUrl}/api/render-effect`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          track_id: state.track.id,
+          speed: effect.speed,
+          reverb: effect.reverb,
+          preset: effect.preset
+        })
+      })
+      if (!res.ok) {
+        throw new Error('Ошибка экспорта')
+      }
+      showTempFeedback('Сохранено!')
+    } catch {
+      showTempFeedback('Ошибка')
+    } finally {
+      setIsRenderingMp3(false)
+    }
+  }
+
   const coverUrl = toMediaUrl(state.track?.cover_path)
   const effectiveVolume = state.isMuted ? 0 : state.volume
   const volumePct = Math.round(effectiveVolume * 100)
   const title = state.track?.title ?? 'SoundWave'
   const artist = state.track?.artist ?? 'Нет активного трека'
+
+  const effect = state.audioEffect ?? { preset: 'normal', speed: 1.0, reverb: 0 }
+  const semitones = 12 * Math.log2(Math.max(0.5, effect.speed))
+  const semitoneText = `${semitones >= 0 ? '+' : ''}${semitones.toFixed(1)} st`
+  const speedPct = Math.max(0, Math.min(100, ((effect.speed - 0.7) / 0.7) * 100))
+  const reverbPct = Math.max(0, Math.min(100, (effect.reverb / 80) * 100))
+
+  const speedHandlers = makeEffectSliderHandlers(applySpeedFromRatio)
+  const reverbHandlers = makeEffectSliderHandlers(applyReverbFromRatio)
 
   return (
     <div className="pointer-events-none flex h-screen w-screen flex-col items-center justify-end bg-transparent pb-[5px]">
@@ -244,7 +373,7 @@ export function FloatingWidget(): React.JSX.Element {
 
             {/* Middle row: large square cover + bold title/artist */}
             <div className="mt-3 flex items-center gap-3.5">
-              <div className="h-[104px] w-[104px] shrink-0 overflow-hidden rounded-2xl border border-white/10 bg-zinc-900/90 shadow-lg">
+              <div className="h-[100px] w-[100px] shrink-0 overflow-hidden rounded-2xl border border-white/10 bg-zinc-900/90 shadow-lg">
                 {coverUrl ? (
                   <img
                     src={coverUrl}
@@ -272,33 +401,156 @@ export function FloatingWidget(): React.JSX.Element {
               </div>
             </div>
 
-            {/* Audio effect mode switcher */}
-            <div className="mt-3 flex items-center gap-1 rounded-xl border border-white/[0.1] bg-white/[0.04] p-0.5">
-              {WIDGET_EFFECT_PRESETS.map((p) => {
-                const isActive = (state.audioEffect?.preset ?? 'normal') === p.id
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() =>
-                      window.api.playerSync.sendCommand({ type: 'setEffectPreset', preset: p.id })
-                    }
-                    className={`flex-1 rounded-lg border py-1 text-[10.5px] leading-none font-medium transition-all duration-200 ${
-                      isActive
-                        ? p.activeClass
-                        : 'border-transparent text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200'
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                )
-              })}
-              {state.audioEffect?.preset === 'custom' && (
-                <span className="shrink-0 rounded-lg border border-sky-400/50 bg-sky-500/20 px-1.5 py-1 font-mono text-[10px] leading-none text-sky-200">
-                  {state.audioEffect.speed.toFixed(2)}x
-                </span>
-              )}
+            {/* Audio effect mode switcher + tune drawer toggle */}
+            <div className="mt-3 flex items-center gap-1.5">
+              <div className="flex flex-1 items-center gap-1 rounded-xl border border-white/[0.1] bg-white/[0.04] p-0.5">
+                {WIDGET_EFFECT_PRESETS.map((p) => {
+                  const isActive = effect.preset === p.id
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() =>
+                        window.api.playerSync.sendCommand({ type: 'setEffectPreset', preset: p.id })
+                      }
+                      className={`flex-1 rounded-lg border py-1 text-[10.5px] leading-none font-medium transition-all duration-200 ${
+                        isActive
+                          ? p.activeClass
+                          : 'border-transparent text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  )
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowEffectTune((prev) => !prev)}
+                title="Тонкая настройка Slowed / Reverb"
+                aria-label="Тонкая настройка эффектов"
+                aria-expanded={showEffectTune}
+                className={`flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-lg border transition-all duration-200 ${
+                  showEffectTune || effect.preset === 'custom'
+                    ? 'border-sky-400/60 bg-sky-500/25 text-sky-200 shadow-[0_0_12px_rgba(56,189,248,0.4)]'
+                    : 'border-white/[0.1] bg-white/[0.05] text-zinc-300 hover:bg-white/[0.12] hover:text-white'
+                }`}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+              </button>
             </div>
+
+            {/* Expandable inline fine-tuning drawer for Speed/Pitch & Reverb */}
+            <AnimatePresence initial={false}>
+              {showEffectTune && (
+                <motion.div
+                  key="effect-tune-drawer"
+                  initial={{ opacity: 0, height: 0, marginTop: 0 }}
+                  animate={{ opacity: 1, height: 'auto', marginTop: 10 }}
+                  exit={{ opacity: 0, height: 0, marginTop: 0 }}
+                  transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                  className="overflow-hidden"
+                >
+                  <div className="rounded-xl border border-white/[0.1] bg-black/30 px-3 py-2.5">
+                    {/* Speed / Pitch slider */}
+                    <div>
+                      <div className="mb-1 flex items-center justify-between text-[10.5px]">
+                        <span className="font-medium text-zinc-300">Скорость / Тон</span>
+                        <span className="font-mono text-zinc-200 tabular-nums">
+                          {effect.speed.toFixed(2)}x{' '}
+                          <span className="text-zinc-500">({semitoneText})</span>
+                        </span>
+                      </div>
+                      <div
+                        role="slider"
+                        tabIndex={0}
+                        aria-label="Скорость и тон"
+                        aria-valuemin={70}
+                        aria-valuemax={140}
+                        aria-valuenow={Math.round(effect.speed * 100)}
+                        {...speedHandlers}
+                        className="relative flex h-4 cursor-pointer touch-none items-center outline-none"
+                      >
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+                          <div
+                            className="pointer-events-none h-full rounded-full bg-gradient-to-r from-violet-500 via-sky-400 to-pink-500"
+                            style={{ width: `${speedPct}%` }}
+                          />
+                        </div>
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow"
+                          style={{ left: `${speedPct}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Reverb slider */}
+                    <div className="mt-2">
+                      <div className="mb-1 flex items-center justify-between text-[10.5px]">
+                        <span className="font-medium text-zinc-300">Глубина Reverb</span>
+                        <span className="font-mono text-zinc-200 tabular-nums">
+                          {Math.round(effect.reverb)}%
+                        </span>
+                      </div>
+                      <div
+                        role="slider"
+                        tabIndex={0}
+                        aria-label="Глубина Reverb"
+                        aria-valuemin={0}
+                        aria-valuemax={80}
+                        aria-valuenow={Math.round(effect.reverb)}
+                        {...reverbHandlers}
+                        className="relative flex h-4 cursor-pointer touch-none items-center outline-none"
+                      >
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+                          <div
+                            className="pointer-events-none h-full rounded-full bg-gradient-to-r from-sky-500 to-violet-400"
+                            style={{ width: `${reverbPct}%` }}
+                          />
+                        </div>
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow"
+                          style={{ left: `${reverbPct}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Reset & Save MP3 */}
+                    <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-white/[0.08] pt-2">
+                      <button
+                        type="button"
+                        onClick={() => window.api.playerSync.sendCommand({ type: 'resetEffect' })}
+                        className="flex items-center gap-1 rounded-md px-1.5 py-1 text-[10.5px] font-medium text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-white"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>Сбросить</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={!state.track?.file_path || isRenderingMp3}
+                        onClick={() => void handleRenderMp3()}
+                        className="flex items-center gap-1 rounded-lg border border-white/[0.12] bg-white/[0.07] px-2.5 py-1 text-[10.5px] font-medium text-white transition-colors hover:border-violet-400/50 hover:bg-violet-500/20 disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        {isRenderingMp3 ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Download className="h-3 w-3" />
+                        )}
+                        <span>
+                          {isRenderingMp3
+                            ? 'Рендер...'
+                            : renderFeedback ?? 'В MP3'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             {/* Controls row: Prev, big white circular Play/Pause, Next */}
             <div className="mt-3.5 flex items-center justify-center gap-7">

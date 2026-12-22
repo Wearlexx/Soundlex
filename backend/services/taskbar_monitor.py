@@ -9,12 +9,12 @@ from typing import Any
 
 # Widget layout constants — must stay in sync with src/main/widget.ts and FloatingWidget.tsx
 WIDGET_WIDTH_DIP = 360
-WIDGET_HEIGHT_DIP = 412
+WIDGET_HEIGHT_DIP = 496
 PILL_WIDTH_DIP = 248
 PILL_HEIGHT_DIP = 38
 PILL_BOTTOM_PAD_DIP = 5
 START_GAP_DIP = 10
-PILL_TOP_IN_WIN_DIP = WIDGET_HEIGHT_DIP - PILL_BOTTOM_PAD_DIP - PILL_HEIGHT_DIP  # 369
+PILL_TOP_IN_WIN_DIP = WIDGET_HEIGHT_DIP - PILL_BOTTOM_PAD_DIP - PILL_HEIGHT_DIP  # 453
 PILL_RIGHT_IN_WIN_DIP = (WIDGET_WIDTH_DIP + PILL_WIDTH_DIP) // 2  # 304
 FALLBACK_RIGHT_MARGIN_DIP = 180
 
@@ -86,6 +86,7 @@ _hook_thread: threading.Thread | None = None
 _hook_thread_id: int = 0
 _hook_callback_ref: Any = None
 _last_hook_top_px: int | None = None
+_last_hook_tick_at: float = 0.0
 
 
 def _record_trace(
@@ -490,7 +491,10 @@ def _start_win_event_hook_for_tray(tray_hwnd: int) -> None:
             visible_px = max(0, min(int(rc.bottom), geom["mon_bottom_px"]) - max(cur_top, 0))
 
             if abs(delta) < _JUMP_DELTA_PX:
+                global _last_hook_tick_at
                 _cancel_interpolation()
+                with _hook_lock:
+                    _last_hook_tick_at = time.monotonic()
                 ok = _move_widget_px(w_hwnd, win_left_px, win_top_px)
                 _record_trace("hook_tick", cur_top, visible_px, delta, win_top_px, ok)
             else:
@@ -823,38 +827,67 @@ def sync_widget_transform(
     if not is_expanded and is_interpolating(hwnd_key):
         return
 
-    win_left_px, win_top_px = compute_widget_rect_px(
-        tray_top_px=int(state.get("top_px", 0)),
-        tray_height_px=int(state.get("height_px", 48)),
-        mon_left_px=int(state.get("mon_left_px", 0)),
-        mon_right_px=int(state.get("mon_right_px", 1920)),
-        mon_bottom_px=int(state.get("mon_bottom_px", 1080)),
-        start_left_px=state.get("start_left_px"),
-        scale=float(state.get("scale", 1.0) or 1.0),
-        expanded=is_expanded,
+    now = time.monotonic()
+    tray_top_px = int(state.get("top_px", 0))
+    tray_height_px = int(state.get("height_px", 48))
+    live_tray_hwnd = 0
+
+    import ctypes.wintypes as wt
+
+    try:
+        u32 = ctypes.windll.user32
+        u32.FindWindowW.argtypes = [wt.LPCWSTR, wt.LPCWSTR]
+        u32.FindWindowW.restype = wt.HWND
+        u32.GetWindowRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
+        u32.GetWindowRect.restype = wt.BOOL
+        live_tray_hwnd = int(u32.FindWindowW("Shell_TrayWnd", None) or 0)
+        if live_tray_hwnd and not is_expanded:
+            live_rc = wt.RECT()
+            if u32.GetWindowRect(live_tray_hwnd, ctypes.byref(live_rc)):
+                # Use LIVE Shell_TrayWnd rect so a stale snapshot never rewinds Y after hide completes
+                tray_top_px = int(live_rc.top)
+                live_h = int(live_rc.bottom - live_rc.top)
+                if live_h > 0:
+                    tray_height_px = live_h
+    except Exception:
+        pass
+
+    with _hook_lock:
+        recent_hook = (now - _last_hook_tick_at) < 0.2
+        hook_top = _last_hook_top_px
+    skip_move = (
+        recent_hook
+        and not is_expanded
+        and not force_zorder
+        and hook_top is not None
+        and tray_top_px == hook_top
     )
 
-    with _last_transform_lock:
-        prev_pos = _last_transform.get(hwnd_key)
-    if prev_pos != (win_left_px, win_top_px):
-        _move_widget_px(hwnd_key, win_left_px, win_top_px)
+    if not skip_move:
+        win_left_px, win_top_px = compute_widget_rect_px(
+            tray_top_px=tray_top_px,
+            tray_height_px=tray_height_px,
+            mon_left_px=int(state.get("mon_left_px", 0)),
+            mon_right_px=int(state.get("mon_right_px", 1920)),
+            mon_bottom_px=int(state.get("mon_bottom_px", 1080)),
+            start_left_px=state.get("start_left_px"),
+            scale=float(state.get("scale", 1.0) or 1.0),
+            expanded=is_expanded,
+        )
 
-    if allow_zorder and not is_expanded:
-        now = time.monotonic()
+        with _last_transform_lock:
+            prev_pos = _last_transform.get(hwnd_key)
+        if prev_pos != (win_left_px, win_top_px):
+            _move_widget_px(hwnd_key, win_left_px, win_top_px)
+
+    if allow_zorder and not is_expanded and live_tray_hwnd:
         with _last_transform_lock:
             last_z = _last_zorder_at.get(hwnd_key, 0.0)
         if force_zorder or (now - last_z) >= _ZORDER_INTERVAL_SEC:
-            import ctypes.wintypes as wt
-
             try:
-                u32 = ctypes.windll.user32
-                u32.FindWindowW.argtypes = [wt.LPCWSTR, wt.LPCWSTR]
-                u32.FindWindowW.restype = wt.HWND
-                tray_hwnd = u32.FindWindowW("Shell_TrayWnd", None)
-                if tray_hwnd:
-                    _sync_zorder_only(hwnd_key, int(tray_hwnd))
-                    with _last_transform_lock:
-                        _last_zorder_at[hwnd_key] = now
+                _sync_zorder_only(hwnd_key, live_tray_hwnd)
+                with _last_transform_lock:
+                    _last_zorder_at[hwnd_key] = now
             except Exception:
                 pass
 
@@ -1092,14 +1125,30 @@ def get_taskbar_state(
         vis_threshold_px = max(4, round(4 * scale))
         visible = is_win_visible and (not fullscreen) and (visible_px >= vis_threshold_px)
 
-        # Fallback smooth hide if taskbar jumped hidden between polls without hook firing
-        if prev_visible is True and not visible and is_win_visible and not fullscreen and active_w_hwnd:
+        # Fallback smooth hide ONLY if WinEventHook did not already smoothly animate the slide
+        with _hook_lock:
+            hook_idle_long_enough = (time.monotonic() - _last_hook_tick_at) >= 1.0
+
+        if (
+            hook_idle_long_enough
+            and prev_visible is True
+            and not visible
+            and is_win_visible
+            and not fullscreen
+            and active_w_hwnd
+        ):
             with _expanded_hwnds_lock:
                 is_exp = active_w_hwnd in _expanded_hwnds
             if not is_exp and not is_interpolating(active_w_hwnd):
-                with _last_transform_lock:
-                    prev_pos = _last_transform.get(active_w_hwnd)
-                if prev_pos is not None:
+                actual_win_y: int | None = None
+                try:
+                    w_rc = wt.RECT()
+                    if u32.GetWindowRect(active_w_hwnd, ctypes.byref(w_rc)):
+                        actual_win_y = int(w_rc.top)
+                except Exception:
+                    actual_win_y = None
+
+                if actual_win_y is not None:
                     _, resting_y = compute_widget_rect_px(
                         tray_top_px=int(mon_rect.bottom - height_px),
                         tray_height_px=int(height_px),
@@ -1120,11 +1169,11 @@ def get_taskbar_state(
                         scale=scale,
                         expanded=False,
                     )
-                    if abs(prev_pos[1] - resting_y) < 12 and hidden_y > resting_y + 12:
+                    if abs(actual_win_y - resting_y) < 12 and hidden_y > resting_y + 12:
                         _start_smooth_slide(
                             active_w_hwnd,
                             hidden_x,
-                            prev_pos[1],
+                            actual_win_y,
                             hidden_y,
                             duration_ms=_SMOOTH_SLIDE_MS,
                             is_hiding=True,
@@ -1133,7 +1182,7 @@ def get_taskbar_state(
                             "poll_jump",
                             int(tray_rect.top),
                             int(visible_px),
-                            int(hidden_y - prev_pos[1]),
+                            int(hidden_y - actual_win_y),
                             hidden_y,
                             True,
                         )

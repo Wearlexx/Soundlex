@@ -6,7 +6,7 @@ import { getBackendUrl } from './backend'
 import { getLatestPlayerState } from './ipc'
 
 export const WIDGET_WIDTH = 360
-export const WIDGET_HEIGHT = 412
+export const WIDGET_HEIGHT = 496
 export const PILL_WIDTH = 248
 export const PILL_HEIGHT = 38
 const PILL_BOTTOM_PAD = 5
