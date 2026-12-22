@@ -3,9 +3,15 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Disc3,
+  Eye,
+  EyeOff,
+  Film,
+  Heart,
   ListMusic,
+  Loader2,
   Pause,
   Play,
+  RefreshCw,
   Repeat,
   Repeat1,
   Shuffle,
@@ -14,7 +20,7 @@ import {
   Sparkles,
   X
 } from 'lucide-react'
-import type { PlayerSyncState, Track } from '@shared/types'
+import type { MusicVideoResult, PlayerSyncState, ThemeConfig, Track } from '@shared/types'
 import { SeekBar } from '@renderer/components/SeekBar'
 import { rgbToCss } from '@renderer/utils/colorExtractor'
 import {
@@ -138,8 +144,20 @@ export function AmbientScreensaver(): React.JSX.Element {
   const [visible, setVisible] = useState(true)
   const [showVinyl, setShowVinyl] = useState(true)
   const [showQueue, setShowQueue] = useState(false)
+  const [showVideo, setShowVideo] = useState(false)
+  const [cinemaMode, setCinemaMode] = useState(false)
+  const [cinemaHintVisible, setCinemaHintVisible] = useState(false)
+  const [videoLoading, setVideoLoading] = useState(false)
+  const [videoInfo, setVideoInfo] = useState<MusicVideoResult | null>(null)
+  const [videoError, setVideoError] = useState<string | null>(null)
+  const [excludedVideoIds, setExcludedVideoIds] = useState<string[]>([])
+  const [themeConfig, setThemeConfig] = useState<ThemeConfig | null>(null)
+  const [videoReady, setVideoReady] = useState(false)
 
   const queueScrollRef = useRef<HTMLDivElement | null>(null)
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const cinemaHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const lastVideoTrackIdRef = useRef<number | null>(null)
   const bgCoverWrapRef = useRef<HTMLDivElement | null>(null)
   const vignetteRef = useRef<HTMLDivElement | null>(null)
   const dockCoverRef = useRef<HTMLDivElement | null>(null)
@@ -200,11 +218,116 @@ export function AmbientScreensaver(): React.JSX.Element {
       setState(next)
     })
 
+    void window.api.theme.get().then((cfg) => {
+      if (active) setThemeConfig(cfg)
+    })
+    const unsubTheme = window.api.theme.onUpdate((cfg) => {
+      setThemeConfig(cfg)
+    })
+
+    const unsubAutoVideo = window.api.screensaver.onAutoVideo(() => {
+      setShowVideo(true)
+      setCinemaMode(false)
+      setExcludedVideoIds([])
+    })
+
     return () => {
       active = false
       unsubState()
+      unsubTheme()
+      unsubAutoVideo()
     }
   }, [])
+
+  // Reset excluded clip candidates when switching tracks
+  useEffect(() => {
+    const tid = state.track?.id ?? null
+    if (tid !== lastVideoTrackIdRef.current) {
+      lastVideoTrackIdRef.current = tid
+      setExcludedVideoIds([])
+      setVideoInfo(null)
+      setVideoError(null)
+      setVideoReady(false)
+    }
+  }, [state.track?.id])
+
+  // Fetch matching YouTube music video when clip background mode is enabled
+  useEffect(() => {
+    if (!showVideo || !state.track) {
+      setVideoLoading(false)
+      setVideoReady(false)
+      return
+    }
+
+    const controller = new AbortController()
+    let active = true
+    setVideoLoading(true)
+    setVideoError(null)
+    setVideoReady(false)
+
+    const run = async (): Promise<void> => {
+      try {
+        const baseUrl = await window.api.backend.getUrl()
+        const resp = await fetch(`${baseUrl}/api/music-video/find`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            track_id: state.track?.id ?? null,
+            title: state.track?.title ?? '',
+            artist: state.track?.artist ?? '',
+            source_url: state.track?.source_url ?? null,
+            exclude_ids: excludedVideoIds,
+            force_refresh: excludedVideoIds.length > 0
+          })
+        })
+        if (!active) return
+        if (!resp.ok) {
+          throw new Error(`HTTP ${resp.status}`)
+        }
+        const data = (await resp.json()) as MusicVideoResult
+        if (!active) return
+        if (data.found && data.stream_url) {
+          setVideoInfo(data)
+          setVideoError(null)
+        } else {
+          setVideoInfo(null)
+          setVideoError(data.message || 'Клип на YouTube не найден')
+        }
+      } catch (err) {
+        if (!active || (err instanceof Error && err.name === 'AbortError')) return
+        setVideoInfo(null)
+        setVideoError('Не удалось найти клип на YouTube')
+      } finally {
+        if (active) setVideoLoading(false)
+      }
+    }
+
+    void run()
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [showVideo, state.track?.id, excludedVideoIds])
+
+  const handleNextClip = useCallback((): void => {
+    if (videoInfo?.video_id) {
+      setExcludedVideoIds((prev) =>
+        prev.includes(videoInfo.video_id as string) ? prev : [...prev, videoInfo.video_id as string]
+      )
+    } else {
+      setExcludedVideoIds((prev) => [...prev])
+    }
+  }, [videoInfo?.video_id])
+
+  const handleStageMouseMove = useCallback((): void => {
+    if (!cinemaMode) return
+    setCinemaHintVisible(true)
+    if (cinemaHintTimerRef.current) clearTimeout(cinemaHintTimerRef.current)
+    cinemaHintTimerRef.current = setTimeout(() => {
+      setCinemaHintVisible(false)
+    }, 2200)
+  }, [cinemaMode])
 
   // Live clock tick
   useEffect(() => {
@@ -229,6 +352,13 @@ export function AmbientScreensaver(): React.JSX.Element {
         window.api.playerSync.sendCommand({ type: 'prev' })
       } else if (e.key === 'q' || e.key === 'Q' || e.key === 'й' || e.key === 'Й') {
         setShowQueue((prev) => !prev)
+      } else if (e.key === 'v' || e.key === 'V' || e.key === 'м' || e.key === 'М') {
+        setShowVideo((prev) => {
+          if (prev) setCinemaMode(false)
+          return !prev
+        })
+      } else if (e.key === 'h' || e.key === 'H' || e.key === 'р' || e.key === 'Р') {
+        setCinemaMode((prev) => !prev)
       }
     }
 
@@ -237,8 +367,41 @@ export function AmbientScreensaver(): React.JSX.Element {
   }, [handleClose])
 
   const coverUrl = toMediaUrl(state.track?.cover_path)
-  const ambient = state.ambientColor ?? { r: 29, g: 185, b: 84 }
+  const customWallpaperUrl =
+    themeConfig?.applyWallpaperToScreensaver ? toMediaUrl(themeConfig.wallpaperPath) : null
+  const ambient =
+    themeConfig?.accentMode === 'custom'
+      ? themeConfig.customAccent
+      : (state.ambientColor ?? { r: 29, g: 185, b: 84 })
   const speed = Math.max(0.5, state.audioEffect?.speed ?? 1)
+
+  // Synchronize muted background YouTube video with audio play/pause, speed & large seeks
+  useEffect(() => {
+    const vid = videoRef.current
+    if (!vid || !showVideo || !videoInfo?.stream_url) return
+    vid.playbackRate = Math.max(0.5, Math.min(2.0, speed))
+    if (state.isPlaying) {
+      void vid.play().catch(() => {
+        // Ignore autoplay rejection before first load completes
+      })
+    } else {
+      vid.pause()
+    }
+  }, [showVideo, videoInfo?.stream_url, state.isPlaying, speed])
+
+  useEffect(() => {
+    const vid = videoRef.current
+    if (!vid || !showVideo || !videoInfo?.stream_url) return
+    if (vid.readyState < 2 || !Number.isFinite(vid.duration) || vid.duration <= 10) return
+    const target = state.currentTime % vid.duration
+    if (Math.abs(vid.currentTime - target) > 3.5) {
+      try {
+        vid.currentTime = target
+      } catch {
+        // Ignore seek error while buffering
+      }
+    }
+  }, [showVideo, videoInfo?.stream_url, state.currentTime])
   const effectLabel =
     state.audioEffect?.preset === 'slowed'
       ? 'Slowed + Reverb'
@@ -421,22 +584,25 @@ export function AmbientScreensaver(): React.JSX.Element {
       initial={{ opacity: 0 }}
       animate={{ opacity: visible ? 1 : 0 }}
       transition={{ duration: 0.28, ease: 'easeOut' }}
+      onMouseMove={handleStageMouseMove}
       className="fixed inset-0 h-screen w-screen overflow-hidden bg-[#05060a] text-white select-none"
     >
-      {/* Fullscreen heavily blurred & darkened cover background (bass-reactive wrapper) */}
+      {/* Fullscreen heavily blurred & darkened cover (or optional custom wallpaper) background */}
       <div
         ref={bgCoverWrapRef}
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 h-full w-full will-change-transform"
         style={{
-          filter: 'blur(60px) brightness(0.4) saturate(1.35)'
+          filter: customWallpaperUrl
+            ? `blur(${Math.min(themeConfig?.wallpaperBlur ?? 8, 28)}px) brightness(0.5) saturate(1.25)`
+            : 'blur(60px) brightness(0.4) saturate(1.35)'
         }}
       >
         <AnimatePresence mode="sync">
-          {coverUrl ? (
+          {(customWallpaperUrl ?? coverUrl) ? (
             <motion.img
-              key={coverUrl}
-              src={coverUrl}
+              key={customWallpaperUrl ?? coverUrl}
+              src={(customWallpaperUrl ?? coverUrl) as string}
               alt=""
               aria-hidden="true"
               initial={{ opacity: 0 }}
@@ -462,10 +628,46 @@ export function AmbientScreensaver(): React.JSX.Element {
         </AnimatePresence>
       </div>
 
+      {/* Fullscreen muted YouTube Music Video background */}
+      {showVideo && videoInfo?.stream_url && (
+        <video
+          ref={videoRef}
+          key={videoInfo.stream_url}
+          src={videoInfo.stream_url}
+          muted
+          playsInline
+          loop
+          autoPlay
+          onCanPlay={() => {
+            setVideoReady(true)
+            const vid = videoRef.current
+            if (vid) {
+              vid.playbackRate = Math.max(0.5, Math.min(2.0, speed))
+              if (state.isPlaying) {
+                void vid.play().catch(() => {})
+              } else {
+                vid.pause()
+              }
+            }
+          }}
+          onError={() => {
+            setVideoReady(false)
+            setVideoError('Ошибка воспроизведения видеопотока')
+          }}
+          className={`pointer-events-none fixed inset-0 z-[1] h-full w-full object-cover transition-opacity duration-700 ${
+            videoReady ? (cinemaMode ? 'opacity-100' : 'opacity-75') : 'opacity-0'
+          }`}
+        />
+      )}
+
       {/* Dark scrim for crisp typography */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 bg-gradient-to-b from-black/48 via-black/22 to-black/65"
+        className={`pointer-events-none fixed inset-0 z-[2] transition-opacity duration-500 ${
+          cinemaMode
+            ? 'bg-gradient-to-b from-black/15 via-transparent to-black/25'
+            : 'bg-gradient-to-b from-black/48 via-black/22 to-black/65'
+        }`}
       />
 
       {/* Dynamic bass-reactive neon edge glow / vignette tinted by current track's cover color */}
@@ -487,11 +689,82 @@ export function AmbientScreensaver(): React.JSX.Element {
       <canvas
         ref={ambientCanvasRef}
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-[5] h-full w-full"
+        className={`pointer-events-none fixed inset-0 z-[5] h-full w-full transition-opacity duration-500 ${
+          cinemaMode ? 'opacity-20' : 'opacity-100'
+        }`}
       />
 
+      {/* TOP LEFT: YouTube Music Video status & switcher chip */}
+      <AnimatePresence>
+        {showVideo && !cinemaMode && (
+          <motion.div
+            initial={{ opacity: 0, x: -20 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: -20 }}
+            transition={{ duration: 0.22 }}
+            className="fixed top-6 left-7 z-30 flex max-w-[340px] items-center gap-2 rounded-full border border-white/[0.14] bg-[rgba(12,14,22,0.72)] py-1.5 pr-1.5 pl-3 shadow-xl backdrop-blur-xl"
+          >
+            {videoLoading ? (
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-sky-400" />
+            ) : (
+              <Film className={`h-3.5 w-3.5 shrink-0 ${videoInfo ? 'text-sky-400' : 'text-amber-400'}`} />
+            )}
+            <span className="min-w-0 truncate text-[11px] font-medium text-white/90">
+              {videoLoading
+                ? 'Поиск клипа на YouTube...'
+                : videoInfo?.title
+                  ? videoInfo.title
+                  : (videoError ?? 'Клип не найден')}
+            </span>
+            <button
+              type="button"
+              disabled={videoLoading}
+              onClick={handleNextClip}
+              title="Найти другой клип"
+              aria-label="Другой клип"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-white/80 transition-colors hover:bg-white/[0.18] hover:text-white disabled:opacity-45"
+            >
+              <RefreshCw className={`h-3 w-3 ${videoLoading ? 'animate-spin' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowVideo(false)
+                setCinemaMode(false)
+              }}
+              title="Отключить клип"
+              aria-label="Отключить клип"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-white/80 transition-colors hover:bg-red-500/70 hover:text-white"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Exit Cinema mode floating pill when moving mouse */}
+      <AnimatePresence>
+        {cinemaMode && cinemaHintVisible && (
+          <motion.button
+            type="button"
+            initial={{ opacity: 0, y: -12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -12 }}
+            onClick={() => setCinemaMode(false)}
+            className="fixed top-6 right-7 z-40 flex items-center gap-1.5 rounded-full border border-white/20 bg-black/65 px-3.5 py-2 text-[11px] font-medium text-white shadow-2xl backdrop-blur-xl hover:bg-black/80"
+          >
+            <Eye className="h-3.5 w-3.5" />
+            <span>Показать интерфейс (H)</span>
+          </motion.button>
+        )}
+      </AnimatePresence>
+
       {/* TOP CENTER: Compact stylish date + clock */}
-      <header className="pointer-events-none fixed top-6 right-0 left-0 z-10 flex flex-col items-center text-center">
+      <header
+        className={`pointer-events-none fixed top-6 right-0 left-0 z-10 flex flex-col items-center text-center transition-all duration-500 ${
+          cinemaMode ? '-translate-y-4 opacity-0' : 'translate-y-0 opacity-100'
+        }`}
+      >
         <div className="text-xs font-medium tracking-wider text-white/80 uppercase drop-shadow">
           {formatRussianDate(now)}
         </div>
@@ -507,8 +780,45 @@ export function AmbientScreensaver(): React.JSX.Element {
         </div>
       </header>
 
-      {/* TOP RIGHT: Quick controls pill (Vinyl toggle + Queue drawer toggle) */}
-      <div className="fixed top-6 right-7 z-30 flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-[rgba(12,14,22,0.58)] p-1 backdrop-blur-xl">
+      {/* TOP RIGHT: Quick controls pill (YouTube Clip + Cinema + Vinyl + Queue) */}
+      <div
+        className={`fixed top-6 right-7 z-30 flex items-center gap-1 rounded-full border border-white/[0.12] bg-[rgba(12,14,22,0.58)] p-1 backdrop-blur-xl transition-all duration-500 ${
+          cinemaMode ? 'pointer-events-none -translate-y-4 opacity-0' : 'translate-y-0 opacity-100'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() =>
+            setShowVideo((prev) => {
+              if (prev) setCinemaMode(false)
+              return !prev
+            })
+          }
+          title="Найти клип на YouTube и поставить на фон (V)"
+          className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-medium transition-colors ${
+            showVideo
+              ? 'bg-sky-500/30 text-sky-200 ring-1 ring-sky-400/50'
+              : 'text-white/70 hover:bg-white/[0.08] hover:text-white'
+          }`}
+        >
+          {videoLoading ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Film className="h-3.5 w-3.5" />
+          )}
+          <span>Клип</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setCinemaMode((v) => !v)}
+          title="Режим кино — скрыть интерфейс (H)"
+          aria-label="Режим кино"
+          className="flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-medium text-white/65 transition-colors hover:bg-white/[0.08] hover:text-white"
+        >
+          <EyeOff className="h-3.5 w-3.5" />
+        </button>
+
         <button
           type="button"
           onClick={() => setShowVinyl((v) => !v)}
@@ -539,7 +849,7 @@ export function AmbientScreensaver(): React.JSX.Element {
 
       {/* LEFT PANEL: Collapsible "Сейчас играет" queue */}
       <AnimatePresence>
-        {showQueue && (
+        {showQueue && !cinemaMode && (
           <motion.aside
             initial={{ opacity: 0, x: -36 }}
             animate={{ opacity: 1, x: 0 }}
@@ -666,7 +976,9 @@ export function AmbientScreensaver(): React.JSX.Element {
       {/* CENTER STAGE: Orbital / Circular 3D Track Card Carousel */}
       <main
         onWheel={handleStageWheel}
-        className="fixed inset-0 z-20 flex flex-col items-center justify-center pt-10 pb-20"
+        className={`fixed inset-0 z-20 flex flex-col items-center justify-center pt-10 pb-20 transition-all duration-500 ${
+          cinemaMode ? 'pointer-events-none scale-95 opacity-0' : 'scale-100 opacity-100'
+        }`}
       >
         {carouselSlots.length === 0 ? (
           <div className="rounded-3xl border border-dashed border-white/15 bg-black/30 px-10 py-12 text-center backdrop-blur-xl">
@@ -881,7 +1193,11 @@ export function AmbientScreensaver(): React.JSX.Element {
       </main>
 
       {/* BOTTOM CENTER: Floating glass dock bar with synced progress */}
-      <footer className="fixed right-0 bottom-7 left-0 z-30 flex flex-col items-center gap-2.5 px-6">
+      <footer
+        className={`fixed right-0 bottom-7 left-0 z-30 flex flex-col items-center gap-2.5 px-6 transition-all duration-500 ${
+          cinemaMode ? 'pointer-events-none translate-y-6 opacity-0' : 'translate-y-0 opacity-100'
+        }`}
+      >
         {state.track && (
           <div className="flex w-full max-w-md items-center rounded-full border border-white/[0.1] bg-[rgba(14,16,24,0.58)] px-3.5 py-1 backdrop-blur-xl">
             <SeekBar
@@ -920,7 +1236,7 @@ export function AmbientScreensaver(): React.JSX.Element {
                 </div>
               )}
             </div>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="truncate text-[13px] font-semibold text-white">
                 {state.track?.title ?? 'Soundlex'}
               </div>
@@ -928,6 +1244,28 @@ export function AmbientScreensaver(): React.JSX.Element {
                 {state.track?.artist ?? 'Нет активного трека'}
               </div>
             </div>
+            {state.track && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (state.track) {
+                    window.api.playerSync.sendCommand({
+                      type: 'toggleFavorite',
+                      trackId: state.track.id
+                    })
+                  }
+                }}
+                title={state.track.is_favorite ? 'Убрать из избранного' : 'В избранное'}
+                aria-label="Избранное"
+                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-all active:scale-90 ${
+                  state.track.is_favorite
+                    ? 'text-rose-400 hover:bg-rose-500/20'
+                    : 'text-white/55 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <Heart className={`h-4 w-4 ${state.track.is_favorite ? 'fill-current' : ''}`} />
+              </button>
+            )}
           </div>
 
           <div className="h-7 w-px bg-white/10" />

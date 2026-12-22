@@ -1,5 +1,7 @@
 import {
   Disc3,
+  Film,
+  Heart,
   Maximize2,
   Pause,
   Play,
@@ -15,6 +17,7 @@ import { audioEngine } from '@renderer/audio/audioEngine'
 import { AudioEffectsControl } from '@renderer/components/AudioEffectsControl'
 import { SleepTimerControl } from '@renderer/components/SleepTimerControl'
 import { WaveformSeekBar } from '@renderer/components/WaveformSeekBar'
+import { useAppStore } from '@renderer/store/useAppStore'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
 import { toMediaUrl } from '@renderer/utils/format'
 
@@ -37,8 +40,10 @@ export function PlayerBar(): React.JSX.Element {
   const toggleMute = usePlayerStore((s) => s.toggleMute)
   const toggleShuffle = usePlayerStore((s) => s.toggleShuffle)
   const cycleRepeat = usePlayerStore((s) => s.cycleRepeat)
+  const toggleTrackFavorite = useAppStore((s) => s.toggleTrackFavorite)
 
   const coverUrl = toMediaUrl(currentTrack?.cover_path)
+  const isFav = Boolean(currentTrack?.is_favorite)
   const volumePct = (isMuted ? 0 : volume) * 100
 
   return (
@@ -70,7 +75,7 @@ export function PlayerBar(): React.JSX.Element {
           </div>
         </button>
 
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-medium text-zinc-100">
             {currentTrack?.title ?? 'Нет активного трека'}
           </div>
@@ -78,6 +83,22 @@ export function PlayerBar(): React.JSX.Element {
             {currentTrack?.artist ?? 'Выберите трек из медиатеки'}
           </div>
         </div>
+
+        {currentTrack && (
+          <button
+            type="button"
+            onClick={() => void toggleTrackFavorite(currentTrack.id)}
+            title={isFav ? 'Убрать из избранного' : 'В избранное'}
+            aria-label={isFav ? 'Убрать из избранного' : 'В избранное'}
+            className={`shrink-0 rounded-lg p-1.5 transition-all active:scale-90 ${
+              isFav
+                ? 'text-rose-400 hover:bg-rose-500/15'
+                : 'text-zinc-500 hover:bg-white/[0.08] hover:text-zinc-200'
+            }`}
+          >
+            <Heart className={`h-4 w-4 ${isFav ? 'fill-current' : ''}`} />
+          </button>
+        )}
       </div>
 
       {/* Controls + waveform seek bar */}
@@ -225,10 +246,21 @@ export function PlayerBar(): React.JSX.Element {
 
         <button
           type="button"
+          onClick={() => void window.api.screensaver.openWithVideo()}
+          disabled={!currentTrack}
+          title="Найти клип на YouTube и включить фоном в полном экране"
+          aria-label="Клип на YouTube"
+          className="ml-1 flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.05] text-zinc-300 transition-colors hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-sky-200 disabled:opacity-40"
+        >
+          <Film className="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          type="button"
           onClick={() => void window.api.screensaver.open()}
           title="Полноэкранный режим Ambient Screensaver (Alt+S)"
           aria-label="Ambient Screensaver"
-          className="ml-1 flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.05] text-zinc-300 transition-colors hover:bg-white/[0.12] hover:text-white"
+          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.05] text-zinc-300 transition-colors hover:bg-white/[0.12] hover:text-white"
         >
           <Maximize2 className="h-3.5 w-3.5" />
         </button>

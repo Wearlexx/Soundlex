@@ -10,17 +10,21 @@ import {
   Download,
   Eye,
   EyeOff,
+  Film,
   FolderOpen,
   FolderPlus,
   Globe,
   HardDrive,
   Headphones,
+  Heart,
+  ImagePlus,
   Keyboard,
   Link2,
   ListMusic,
   ListPlus,
   Loader2,
   MessageSquare,
+  Palette,
   PanelBottom,
   Pause,
   Play,
@@ -28,17 +32,21 @@ import {
   Save,
   Server,
   Shield,
+  Shuffle,
   Sparkles,
   Trash2,
   Upload,
+  Waves,
   X
 } from 'lucide-react'
 import type { DiscordStatus, Track } from '@shared/types'
 import { ImportQueuePanel } from '@renderer/components/ImportQueuePanel'
+import { LiveSpectrumBar } from '@renderer/components/LiveSpectrumBar'
 import { WrappedView } from '@renderer/components/WrappedView'
 import { useAppStore } from '@renderer/store/useAppStore'
 import { useImportStore } from '@renderer/store/useImportStore'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
+import { THEME_PRESETS, useThemeStore } from '@renderer/store/useThemeStore'
 import { formatDuration, formatTotalDuration, toMediaUrl } from '@renderer/utils/format'
 
 const TRACK_ROW_HEIGHT = 60
@@ -58,6 +66,7 @@ function TrackTable({
 }): React.JSX.Element {
   const playlists = useAppStore((s) => s.playlists)
   const deleteTrack = useAppStore((s) => s.deleteTrack)
+  const toggleTrackFavorite = useAppStore((s) => s.toggleTrackFavorite)
   const addTrackToPlaylist = useAppStore((s) => s.addTrackToPlaylist)
   const removeTrackFromPlaylist = useAppStore((s) => s.removeTrackFromPlaylist)
 
@@ -98,7 +107,7 @@ function TrackTable({
     <div
       className={`glass-card overflow-hidden rounded-2xl ${fullHeight ? 'flex min-h-0 flex-1 flex-col' : ''}`}
     >
-      <div className="grid shrink-0 grid-cols-[44px_minmax(0,2fr)_minmax(0,1.2fr)_64px_80px] items-center gap-3 border-b border-white/[0.06] px-4 py-2.5 text-[11px] font-medium tracking-wider text-zinc-500 uppercase">
+      <div className="grid shrink-0 grid-cols-[44px_minmax(0,2fr)_minmax(0,1.2fr)_64px_108px] items-center gap-3 border-b border-white/[0.06] px-4 py-2.5 text-[11px] font-medium tracking-wider text-zinc-500 uppercase">
         <span className="text-center">#</span>
         <span>Название</span>
         <span>Альбом</span>
@@ -128,7 +137,7 @@ function TrackTable({
               <div
                 key={track.id}
                 onDoubleClick={() => playTrack(track, items, contextLabel)}
-                className="group absolute top-0 left-0 grid w-full grid-cols-[44px_minmax(0,2fr)_minmax(0,1.2fr)_64px_80px] items-center gap-3 border-b border-white/[0.035] px-4 transition-colors hover:bg-white/[0.05]"
+                className="group absolute top-0 left-0 grid w-full grid-cols-[44px_minmax(0,2fr)_minmax(0,1.2fr)_64px_108px] items-center gap-3 border-b border-white/[0.035] px-4 transition-colors hover:bg-white/[0.05]"
                 style={{
                   height: `${vRow.size}px`,
                   transform: `translateY(${vRow.start}px)`,
@@ -242,6 +251,23 @@ function TrackTable({
 
                 {/* Actions */}
                 <div className="flex items-center justify-end gap-1">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void toggleTrackFavorite(track.id)
+                    }}
+                    title={track.is_favorite ? 'Убрать из избранного' : 'В избранное'}
+                    aria-label={track.is_favorite ? 'Убрать из избранного' : 'В избранное'}
+                    className={`rounded-md p-1.5 transition-all active:scale-90 ${
+                      track.is_favorite
+                        ? 'text-rose-400 opacity-100 hover:bg-rose-500/15'
+                        : 'text-zinc-500 opacity-0 hover:bg-white/10 hover:text-rose-300 group-hover:opacity-100'
+                    }`}
+                  >
+                    <Heart className={`h-3.5 w-3.5 ${track.is_favorite ? 'fill-current' : ''}`} />
+                  </button>
+
                   {playlists.length > 0 && !isPlaylistView && (
                     <button
                       type="button"
@@ -580,6 +606,11 @@ function SettingsView(): React.JSX.Element {
   const saveSettings = useImportStore((s) => s.saveSettings)
   const isSavingSettings = useImportStore((s) => s.isSavingSettings)
 
+  const setStudioOpen = useThemeStore((s) => s.setStudioOpen)
+  const themeConfig = useThemeStore((s) => s.config)
+  const applyPreset = useThemeStore((s) => s.applyPreset)
+  const selectWallpaper = useThemeStore((s) => s.selectWallpaper)
+
   const [musicDir, setMusicDir] = useState(settings.music_dir)
   const [proxy, setProxy] = useState(settings.proxy)
   const [vkToken, setVkToken] = useState(settings.vk_token)
@@ -699,6 +730,68 @@ function SettingsView(): React.JSX.Element {
               {dep.label} {dep.info.available ? 'OK' : '—'}
             </span>
           ))}
+        </div>
+      </div>
+
+      {/* Theme & Wallpaper quick card */}
+      <div className="glass-card rounded-2xl p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Palette
+              className="h-4 w-4"
+              style={{ color: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))' }}
+            />
+            <div>
+              <div className="text-xs font-semibold text-zinc-100">Оформление и свои обои</div>
+              <div className="text-[11px] text-zinc-400">
+                Пресеты тем, загрузка своих обоев (PNG/JPG/WEBP/GIF), размытие, стекло и Aurora-фон.
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void selectWallpaper()}
+              className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.06] px-3.5 py-1.5 text-[11px] font-medium text-zinc-100 transition-colors hover:bg-white/[0.12]"
+            >
+              <ImagePlus className="h-3.5 w-3.5" />
+              <span>{themeConfig.wallpaperPath ? 'Заменить обои' : 'Выбрать обои'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setStudioOpen(true)}
+              className="ambient-transition flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[11px] font-semibold text-black transition-transform hover:scale-[1.03]"
+              style={{
+                backgroundColor: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
+              }}
+            >
+              <Palette className="h-3.5 w-3.5" />
+              <span>Студия тем</span>
+            </button>
+          </div>
+        </div>
+        <div className="mt-3.5 flex flex-wrap gap-2">
+          {THEME_PRESETS.map((preset) => {
+            const isActive = themeConfig.presetId === preset.id
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => void applyPreset(preset.id)}
+                className={`flex items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-medium transition-all ${
+                  isActive
+                    ? 'border-white/35 bg-white/[0.12] text-white'
+                    : 'border-white/[0.08] bg-white/[0.03] text-zinc-300 hover:bg-white/[0.08]'
+                }`}
+              >
+                <span
+                  className="h-3 w-3 rounded-full border border-white/20"
+                  style={{ background: preset.previewGradient }}
+                />
+                <span>{preset.name}</span>
+              </button>
+            )
+          })}
         </div>
       </div>
 
@@ -1159,6 +1252,18 @@ export function MainContent(): React.JSX.Element {
   const backendOnline = useImportStore((s) => s.backendOnline)
 
   const playQueue = usePlayerStore((s) => s.playQueue)
+  const currentTrack = usePlayerStore((s) => s.currentTrack)
+  const isPlaying = usePlayerStore((s) => s.isPlaying)
+  const togglePlay = usePlayerStore((s) => s.togglePlay)
+  const ambientColor = usePlayerStore((s) => s.ambientColor)
+  const setEffectPreset = usePlayerStore((s) => s.setEffectPreset)
+  const setEqPreset = usePlayerStore((s) => s.setEqPreset)
+  const toggleShuffle = usePlayerStore((s) => s.toggleShuffle)
+  const shuffle = usePlayerStore((s) => s.shuffle)
+  const setStudioOpen = useThemeStore((s) => s.setStudioOpen)
+
+  const favoriteTracks = tracks.filter((t) => Boolean(t.is_favorite))
+  const heroCoverUrl = toMediaUrl(currentTrack?.cover_path ?? tracks[0]?.cover_path)
 
   const selectedPlaylist = playlists.find((p) => p.id === selectedPlaylistId) ?? null
   const isSyncingSelected = selectedPlaylist ? Boolean(syncingPlaylistIds[selectedPlaylist.id]) : false
@@ -1226,7 +1331,8 @@ export function MainContent(): React.JSX.Element {
     </div>
   )
 
-  const isFullHeightView = activeView === 'tracks' || activeView === 'playlist'
+  const isFullHeightView =
+    activeView === 'tracks' || activeView === 'playlist' || activeView === 'favorites'
 
   return (
     <main
@@ -1249,61 +1355,204 @@ export function MainContent(): React.JSX.Element {
 
           {activeView === 'home' && (
             <div className="space-y-6">
-              {/* Hero Card */}
+              {/* Bento Interactive Now-Playing Hero Stage */}
               <section
                 className="glass-card ambient-transition relative overflow-hidden rounded-3xl p-6"
                 style={{
                   background:
-                    'linear-gradient(125deg, rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.22), rgba(18, 18, 26, 0.65) 55%, rgba(255, 85, 0, 0.12))'
+                    'linear-gradient(125deg, rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.24), rgba(14, 15, 24, 0.72) 55%, rgba(139, 92, 246, 0.14))'
                 }}
               >
-                <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
-                  <div>
-                    <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-black/25 px-3 py-1 text-[10px] font-medium tracking-wider text-zinc-300 uppercase">
-                      <span
-                        className="ambient-transition h-1.5 w-1.5 rounded-full"
-                        style={{
-                          backgroundColor:
-                            'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
-                        }}
-                      />
-                      Soundlex Studio
+                <div className="relative z-10 flex flex-wrap items-center justify-between gap-6">
+                  <div className="flex min-w-0 flex-1 items-center gap-5">
+                    {/* Glowing active cover */}
+                    <div
+                      className="ambient-transition hidden h-24 w-24 shrink-0 overflow-hidden rounded-2xl border border-white/15 bg-black/40 sm:block"
+                      style={{
+                        boxShadow:
+                          '0 14px 36px -10px rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.55)'
+                      }}
+                    >
+                      {heroCoverUrl ? (
+                        <img
+                          src={heroCoverUrl}
+                          alt=""
+                          className="h-full w-full object-cover"
+                          draggable={false}
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-violet-600/35 to-sky-500/20">
+                          <Disc3
+                            className={`h-10 w-10 text-zinc-200 ${isPlaying ? 'animate-spin' : ''}`}
+                            style={{ animationDuration: '8s' }}
+                          />
+                        </div>
+                      )}
                     </div>
-                    <h1 className="text-3xl font-bold tracking-tight text-white">
-                      Твоя музыка, твоя атмосфера
-                    </h1>
-                    <p className="mt-1.5 max-w-lg text-xs leading-relaxed text-zinc-300/80">
-                      Перетащи аудиофайлы или папки в окно для мгновенного импорта, либо открой режим Ambient Screensaver для визуализации звука.
-                    </p>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="mb-1.5 inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-black/25 px-3 py-0.5 text-[10px] font-medium tracking-wider text-zinc-300 uppercase">
+                        <span
+                          className={`ambient-transition h-1.5 w-1.5 rounded-full ${isPlaying ? 'animate-pulse' : ''}`}
+                          style={{
+                            backgroundColor:
+                              'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
+                          }}
+                        />
+                        {currentTrack ? (isPlaying ? 'Сейчас играет' : 'На паузе') : 'Soundlex Studio'}
+                      </div>
+                      <h1 className="truncate text-2xl font-bold tracking-tight text-white sm:text-3xl">
+                        {currentTrack ? currentTrack.title : 'Твоя музыка, твоя атмосфера'}
+                      </h1>
+                      <p className="mt-1 truncate text-xs text-zinc-300/80">
+                        {currentTrack
+                          ? `${currentTrack.artist} • ${currentTrack.album}`
+                          : 'Перетащи аудиофайлы или папки в окно, либо нажми Ctrl+K для быстрого поиска.'}
+                      </p>
+
+                      {/* Live Audio Spectrum Visualizer */}
+                      <div className="mt-3 max-w-md">
+                        <LiveSpectrumBar
+                          isPlaying={isPlaying}
+                          ambientColor={ambientColor}
+                          bars={38}
+                          className="h-8"
+                        />
+                      </div>
+                    </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    {tracks.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {currentTrack ? (
                       <button
                         type="button"
-                        onClick={() => playQueue(tracks, 0, null)}
+                        onClick={togglePlay}
                         className="ambient-transition flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold text-black shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98]"
                         style={{
                           backgroundColor:
                             'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
                         }}
                       >
-                        <Play className="h-3.5 w-3.5 fill-current" />
-                        <span>Слушать</span>
+                        {isPlaying ? (
+                          <Pause className="h-3.5 w-3.5 fill-current" />
+                        ) : (
+                          <Play className="h-3.5 w-3.5 fill-current" />
+                        )}
+                        <span>{isPlaying ? 'Пауза' : 'Играть'}</span>
                       </button>
+                    ) : (
+                      tracks.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => playQueue(tracks, 0, null)}
+                          className="ambient-transition flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold text-black shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98]"
+                          style={{
+                            backgroundColor:
+                              'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
+                          }}
+                        >
+                          <Play className="h-3.5 w-3.5 fill-current" />
+                          <span>Слушать</span>
+                        </button>
+                      )
                     )}
+
+                    <button
+                      type="button"
+                      disabled={!currentTrack}
+                      onClick={() => void window.api.screensaver.openWithVideo()}
+                      title="Найти клип на YouTube и включить фоном в полном экране"
+                      className="flex items-center gap-1.5 rounded-full border border-sky-400/30 bg-sky-500/15 px-3.5 py-2.5 text-xs font-medium text-sky-100 backdrop-blur transition-colors hover:bg-sky-500/25 disabled:opacity-45"
+                    >
+                      <Film className="h-3.5 w-3.5" />
+                      <span>Клип</span>
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => void window.api.screensaver.open()}
                       title="Ambient Screensaver (Alt+S)"
-                      className="flex items-center gap-2 rounded-full border border-white/15 bg-black/30 px-4 py-2.5 text-xs font-medium text-zinc-100 backdrop-blur transition-colors hover:bg-white/10"
+                      className="flex items-center gap-1.5 rounded-full border border-white/15 bg-black/30 px-3.5 py-2.5 text-xs font-medium text-zinc-100 backdrop-blur transition-colors hover:bg-white/10"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
                       <span>Ambient</span>
                     </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setStudioOpen(true)}
+                      title="Студия тем и обоев"
+                      className="flex items-center gap-1.5 rounded-full border border-white/15 bg-black/30 px-3.5 py-2.5 text-xs font-medium text-zinc-100 backdrop-blur transition-colors hover:bg-white/10"
+                    >
+                      <Palette className="h-3.5 w-3.5" />
+                      <span>Тема</span>
+                    </button>
                   </div>
                 </div>
               </section>
+
+              {/* Quick Vibe Launcher */}
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+                <button
+                  type="button"
+                  onClick={() => setEffectPreset('slowed')}
+                  className="glass-card group flex items-center gap-2.5 rounded-2xl px-3.5 py-3 text-left transition-all hover:border-violet-400/40 hover:bg-violet-500/15"
+                >
+                  <Waves className="h-4 w-4 shrink-0 text-violet-400" />
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-semibold text-white">Slowed</div>
+                    <div className="truncate text-[10px] text-zinc-400">0.85x + Reverb</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEffectPreset('nightcore')}
+                  className="glass-card group flex items-center gap-2.5 rounded-2xl px-3.5 py-3 text-left transition-all hover:border-pink-400/40 hover:bg-pink-500/15"
+                >
+                  <Sparkles className="h-4 w-4 shrink-0 text-pink-400" />
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-semibold text-white">Nightcore</div>
+                    <div className="truncate text-[10px] text-zinc-400">1.22x энергия</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEqPreset('bass')}
+                  className="glass-card group flex items-center gap-2.5 rounded-2xl px-3.5 py-3 text-left transition-all hover:border-amber-400/40 hover:bg-amber-500/15"
+                >
+                  <Headphones className="h-4 w-4 shrink-0 text-amber-400" />
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-semibold text-white">Bass Boost</div>
+                    <div className="truncate text-[10px] text-zinc-400">Мощный низ</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveView('favorites')}
+                  className="glass-card group flex items-center gap-2.5 rounded-2xl px-3.5 py-3 text-left transition-all hover:border-rose-400/40 hover:bg-rose-500/15"
+                >
+                  <Heart className="h-4 w-4 shrink-0 text-rose-400" />
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-semibold text-white">Избранное</div>
+                    <div className="truncate text-[10px] text-zinc-400">{favoriteTracks.length} трек(ов)</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (tracks.length === 0) return
+                    if (!shuffle) toggleShuffle()
+                    playQueue(tracks, Math.floor(Math.random() * tracks.length), 'Все треки')
+                  }}
+                  className="glass-card group flex items-center gap-2.5 rounded-2xl px-3.5 py-3 text-left transition-all hover:border-emerald-400/40 hover:bg-emerald-500/15"
+                >
+                  <Shuffle className="h-4 w-4 shrink-0 text-emerald-400" />
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-semibold text-white">Микс</div>
+                    <div className="truncate text-[10px] text-zinc-400">Случайный старт</div>
+                  </div>
+                </button>
+              </div>
 
               {/* Quick Stats */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -1343,6 +1592,57 @@ export function MainContent(): React.JSX.Element {
                   <TrackTable items={tracks.slice(0, 8)} isPlaylistView={false} playlistId={null} contextLabel={null} />
                 )}
               </section>
+            </div>
+          )}
+
+          {activeView === 'favorites' && (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="mb-5 flex shrink-0 flex-wrap items-end justify-between gap-4">
+                <div>
+                  <div className="mb-1 inline-flex items-center gap-1.5 rounded-full border border-rose-500/25 bg-rose-500/15 px-2.5 py-0.5 text-[10px] font-medium tracking-wide text-rose-300 uppercase">
+                    <Heart className="h-3 w-3 fill-current" />
+                    Избранное
+                  </div>
+                  <h1 className="text-2xl font-bold tracking-tight text-white">
+                    Любимые треки
+                  </h1>
+                  <p className="mt-1 text-xs text-zinc-400">
+                    {favoriteTracks.length} трек(ов) отмечено сердцем
+                  </p>
+                </div>
+                {favoriteTracks.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => playQueue(favoriteTracks, 0, 'Избранное')}
+                    className="ambient-transition flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold text-black shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98]"
+                    style={{
+                      backgroundColor: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
+                    }}
+                  >
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                    <span>Слушать избранное</span>
+                  </button>
+                )}
+              </div>
+              {favoriteTracks.length === 0 ? (
+                <div className="glass-card flex flex-col items-center justify-center rounded-3xl px-8 py-14 text-center">
+                  <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-500/15 ring-1 ring-rose-400/25">
+                    <Heart className="h-7 w-7 text-rose-400" />
+                  </div>
+                  <h3 className="text-base font-semibold text-white">Пока нет любимых треков</h3>
+                  <p className="mt-1.5 max-w-md text-xs text-zinc-400">
+                    Нажмите на сердечко рядом с треком в медиатеке, плеере или в полноэкранной заставке.
+                  </p>
+                </div>
+              ) : (
+                <TrackTable
+                  items={favoriteTracks}
+                  isPlaylistView={false}
+                  playlistId={null}
+                  fullHeight
+                  contextLabel="Избранное"
+                />
+              )}
             </div>
           )}
 

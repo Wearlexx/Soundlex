@@ -1,11 +1,14 @@
-import { Copy, Minus, Search, Square, X } from 'lucide-react'
+import { Copy, Minus, Palette, Search, Square, X } from 'lucide-react'
 import { useAppStore } from '@renderer/store/useAppStore'
+import { useThemeStore } from '@renderer/store/useThemeStore'
 
-export function TitleBar(): React.JSX.Element {
+export function TitleBar({ onOpenCommandPalette }: { onOpenCommandPalette?: () => void }): React.JSX.Element {
   const searchQuery = useAppStore((s) => s.searchQuery)
   const setSearchQuery = useAppStore((s) => s.setSearchQuery)
   const isMaximized = useAppStore((s) => s.isMaximized)
   const setIsMaximized = useAppStore((s) => s.setIsMaximized)
+  const toggleStudio = useThemeStore((s) => s.toggleStudio)
+  const studioOpen = useThemeStore((s) => s.studioOpen)
 
   const handleToggleMaximize = async (): Promise<void> => {
     const maximized = await window.api.window.toggleMaximize()
@@ -56,9 +59,9 @@ export function TitleBar(): React.JSX.Element {
               void setSearchQuery(e.target.value)
             }}
             placeholder="Поиск треков, исполнителей, альбомов..."
-            className="h-7 w-full rounded-full border border-white/[0.07] bg-white/[0.05] pr-3 pl-8 text-xs text-zinc-200 placeholder-zinc-500 outline-none transition-all focus:border-[#1DB954]/50 focus:bg-white/[0.08]"
+            className="h-7 w-full rounded-full border border-white/[0.07] bg-white/[0.05] pr-16 pl-8 text-xs text-zinc-200 placeholder-zinc-500 outline-none transition-all focus:border-white/25 focus:bg-white/[0.08]"
           />
-          {searchQuery && (
+          {searchQuery ? (
             <button
               type="button"
               onClick={() => {
@@ -69,12 +72,45 @@ export function TitleBar(): React.JSX.Element {
             >
               <X className="h-3 w-3" />
             </button>
+          ) : (
+            onOpenCommandPalette && (
+              <button
+                type="button"
+                onClick={onOpenCommandPalette}
+                title="Быстрый поиск и команды (Ctrl+K)"
+                className="absolute top-1/2 right-2 -translate-y-1/2 rounded border border-white/10 bg-white/[0.06] px-1.5 py-0.5 font-mono text-[9px] text-zinc-400 transition-colors hover:bg-white/[0.12] hover:text-white"
+              >
+                Ctrl K
+              </button>
+            )
           )}
         </div>
       </div>
 
       {/* Window controls */}
       <div className="app-no-drag flex min-w-[160px] items-center justify-end gap-0.5">
+        <button
+          type="button"
+          onClick={toggleStudio}
+          title="Студия тем и обоев"
+          aria-label="Студия тем и обоев"
+          className={`mr-1 flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-all ${
+            studioOpen
+              ? 'border-white/25 bg-white/[0.14] text-white'
+              : 'border-white/[0.08] bg-white/[0.04] text-zinc-300 hover:bg-white/[0.1] hover:text-white'
+          }`}
+          style={
+            studioOpen
+              ? { boxShadow: '0 0 14px rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.35)' }
+              : undefined
+          }
+        >
+          <Palette
+            className="h-3.5 w-3.5"
+            style={{ color: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))' }}
+          />
+          <span className="hidden sm:inline">Тема</span>
+        </button>
         <button
           type="button"
           onClick={() => void window.api.window.minimize()}

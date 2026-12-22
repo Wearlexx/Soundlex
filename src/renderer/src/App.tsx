@@ -8,10 +8,13 @@ import { Sidebar } from '@renderer/components/Sidebar'
 import { MainContent } from '@renderer/components/MainContent'
 import { PlayerBar } from '@renderer/components/PlayerBar'
 import { DropZoneOverlay } from '@renderer/components/DropZoneOverlay'
+import { ThemeStudioDrawer } from '@renderer/components/ThemeStudioDrawer'
+import { CommandPalette } from '@renderer/components/CommandPalette'
 import { useAppStore } from '@renderer/store/useAppStore'
 import { useImportStore } from '@renderer/store/useImportStore'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
-import { getTrackContextLabel } from '@renderer/utils/format'
+import { getThemePreset, useThemeStore } from '@renderer/store/useThemeStore'
+import { getTrackContextLabel, toMediaUrl } from '@renderer/utils/format'
 
 export function App(): React.JSX.Element {
   const initialize = useAppStore((s) => s.initialize)
@@ -34,9 +37,26 @@ export function App(): React.JSX.Element {
   const isPlaying = usePlayerStore((s) => s.isPlaying)
   const togglePlay = usePlayerStore((s) => s.togglePlay)
 
+  const themeConfig = useThemeStore((s) => s.config)
+  const initTheme = useThemeStore((s) => s.initTheme)
+  const themePreset = getThemePreset(themeConfig.presetId)
+  const wallpaperUrl = toMediaUrl(themeConfig.wallpaperPath)
+
   const [isDragging, setIsDragging] = useState(false)
   const [screensaverOpen, setScreensaverOpen] = useState(false)
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
   const dragDepthRef = useRef(0)
+
+  // Initialize Theme Studio config & live cross-window listener
+  useEffect(() => {
+    let cleanup: (() => void) | undefined
+    void initTheme().then((unsub) => {
+      cleanup = unsub
+    })
+    return () => {
+      cleanup?.()
+    }
+  }, [initTheme])
 
   // Track Ambient Screensaver open state so bass analyser loop runs ONLY while open
   useEffect(() => {
@@ -232,8 +252,14 @@ export function App(): React.JSX.Element {
         case 'resetEffect':
           player.resetEffect()
           break
+        case 'toggleFavorite':
+          void useAppStore.getState().toggleTrackFavorite(cmd.trackId)
+          break
         case 'openScreensaver':
           void window.api.screensaver.open()
+          break
+        case 'openScreensaverWithVideo':
+          void window.api.screensaver.openWithVideo()
           break
         case 'toggleScreensaver':
           void window.api.screensaver.toggle()
@@ -258,6 +284,12 @@ export function App(): React.JSX.Element {
         target?.tagName === 'INPUT' ||
         target?.tagName === 'TEXTAREA' ||
         target?.isContentEditable
+
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K' || e.key === 'л' || e.key === 'Л')) {
+        e.preventDefault()
+        setCommandPaletteOpen((prev) => !prev)
+        return
+      }
 
       if (e.code === 'Space' && !isEditable) {
         e.preventDefault()
@@ -339,10 +371,50 @@ export function App(): React.JSX.Element {
 
   return (
     <div
-      className={`relative flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg-shell)] text-zinc-100 shadow-2xl backdrop-blur-2xl transition-[border-radius] duration-150 ${
+      className={`relative flex h-screen w-screen flex-col overflow-hidden text-zinc-100 shadow-2xl backdrop-blur-2xl transition-[border-radius] duration-150 ${
         isMaximized ? 'rounded-none border-0' : 'rounded-2xl border border-white/[0.08]'
       }`}
+      style={{
+        background: wallpaperUrl ? '#07080d' : themePreset.gradient
+      }}
     >
+      {/* Custom Wallpaper layer (PNG / JPG / WEBP / animated GIF) */}
+      {wallpaperUrl && (
+        <>
+          <img
+            src={wallpaperUrl}
+            alt=""
+            aria-hidden="true"
+            draggable={false}
+            className="pointer-events-none fixed inset-0 z-0 h-full w-full scale-105 object-cover"
+            style={{
+              filter: `blur(${themeConfig.wallpaperBlur}px) saturate(1.15)`
+            }}
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-0 z-0"
+            style={{
+              backgroundColor: `rgba(7, 8, 14, ${themeConfig.wallpaperDim / 100})`
+            }}
+          />
+        </>
+      )}
+
+      {/* Animated Aurora Mesh backdrop orbs */}
+      {themeConfig.auroraMesh && (
+        <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
+          <div
+            className="aurora-orb-a absolute -top-[20%] -left-[10%] h-[58vw] w-[58vw] rounded-full blur-[110px]"
+            style={{ background: themePreset.auroraColors[0] }}
+          />
+          <div
+            className="aurora-orb-b absolute -right-[12%] -bottom-[22%] h-[54vw] w-[54vw] rounded-full blur-[115px]"
+            style={{ background: themePreset.auroraColors[1] }}
+          />
+        </div>
+      )}
+
       {/* Dynamic Ambient Glow backdrop */}
       {ambientGlowEnabled && (
         <div
@@ -351,20 +423,23 @@ export function App(): React.JSX.Element {
           style={{
             background: [
               'radial-gradient(ellipse 60% 45% at 20% 0%, rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.22), transparent 65%)',
-              'radial-gradient(ellipse 45% 40% at 90% 10%, rgba(255, 85, 0, 0.10), transparent 60%)',
+              'radial-gradient(ellipse 45% 40% at 90% 10%, rgba(255, 85, 0, 0.08), transparent 60%)',
               'radial-gradient(ellipse 55% 35% at 50% 100%, rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.14), transparent 70%)'
             ].join(', ')
           }}
         />
       )}
 
-      <TitleBar />
+      <TitleBar onOpenCommandPalette={() => setCommandPaletteOpen(true)} />
       <DependencyBanner />
       <div className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
         <Sidebar />
         <MainContent />
       </div>
       <PlayerBar />
+
+      <ThemeStudioDrawer />
+      <CommandPalette open={commandPaletteOpen} onClose={() => setCommandPaletteOpen(false)} />
 
       <DropZoneOverlay visible={isDragging} />
 

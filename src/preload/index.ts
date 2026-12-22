@@ -1,5 +1,11 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { DiscordStatus, ElectronAPI, PlayerCommand, PlayerSyncState } from '@shared/types'
+import type {
+  DiscordStatus,
+  ElectronAPI,
+  PlayerCommand,
+  PlayerSyncState,
+  ThemeConfig
+} from '@shared/types'
 
 const api: ElectronAPI = {
   window: {
@@ -65,6 +71,7 @@ const api: ElectronAPI = {
   },
   screensaver: {
     open: () => ipcRenderer.invoke('screensaver:open'),
+    openWithVideo: () => ipcRenderer.invoke('screensaver:open-with-video'),
     close: () => ipcRenderer.invoke('screensaver:close'),
     minimize: () => ipcRenderer.invoke('screensaver:minimize'),
     toggle: () => ipcRenderer.invoke('screensaver:toggle'),
@@ -78,6 +85,15 @@ const api: ElectronAPI = {
         ipcRenderer.removeListener('screensaver:open-state', listener)
       }
     },
+    onAutoVideo: (cb) => {
+      const listener = () => {
+        cb()
+      }
+      ipcRenderer.on('screensaver:auto-video', listener)
+      return () => {
+        ipcRenderer.removeListener('screensaver:auto-video', listener)
+      }
+    },
     publishBassLevel: (level) => {
       ipcRenderer.send('screensaver:bass-level', level)
     },
@@ -88,6 +104,22 @@ const api: ElectronAPI = {
       ipcRenderer.on('screensaver:bass-level', listener)
       return () => {
         ipcRenderer.removeListener('screensaver:bass-level', listener)
+      }
+    }
+  },
+  theme: {
+    get: () => ipcRenderer.invoke('theme:get'),
+    update: (patch) => ipcRenderer.invoke('theme:update', patch),
+    selectWallpaper: () => ipcRenderer.invoke('theme:select-wallpaper'),
+    clearWallpaper: () => ipcRenderer.invoke('theme:clear-wallpaper'),
+    reset: () => ipcRenderer.invoke('theme:reset'),
+    onUpdate: (cb) => {
+      const listener = (_event: Electron.IpcRendererEvent, config: ThemeConfig) => {
+        cb(config)
+      }
+      ipcRenderer.on('theme:updated', listener)
+      return () => {
+        ipcRenderer.removeListener('theme:updated', listener)
       }
     }
   },
@@ -148,7 +180,8 @@ const api: ElectronAPI = {
     importFolder: () => ipcRenderer.invoke('tracks:import-folder'),
     importPaths: (paths) => ipcRenderer.invoke('tracks:import-paths', paths),
     addFromUrl: (input) => ipcRenderer.invoke('tracks:add-url', input),
-    delete: (id) => ipcRenderer.invoke('tracks:delete', id)
+    delete: (id) => ipcRenderer.invoke('tracks:delete', id),
+    toggleFavorite: (id) => ipcRenderer.invoke('tracks:toggle-favorite', id)
   },
   playlists: {
     getAll: () => ipcRenderer.invoke('playlists:get-all'),

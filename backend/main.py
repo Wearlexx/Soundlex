@@ -6,9 +6,10 @@ import time
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+import httpx
 from pydantic import BaseModel
 
 from config import DB_PATH, DEFAULT_PORT, ensure_dirs, load_settings, save_settings
@@ -43,6 +44,7 @@ from services.taskbar_monitor import (
     wait_for_taskbar_change,
 )
 from services.text_utils import format_user_error
+from services.video_service import find_and_resolve_music_video, get_cached_or_extract_stream
 from services.waveform_service import waveform_analyzer
 from ws_manager import broadcaster
 
@@ -145,6 +147,102 @@ async def import_media(payload: ImportRequest) -> ImportResponse:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+class FindMusicVideoRequest(BaseModel):
+    track_id: int | None = None
+    title: str
+    artist: str = ""
+    source_url: str | None = None
+    exclude_ids: list[str] = []
+    force_refresh: bool = False
+
+
+@app.post("/api/music-video/find")
+async def find_music_video(payload: FindMusicVideoRequest) -> dict:
+    try:
+        result = await asyncio.to_thread(
+            find_and_resolve_music_video,
+            track_id=payload.track_id,
+            title=payload.title,
+            artist=payload.artist,
+            source_url=payload.source_url,
+            exclude_ids=payload.exclude_ids,
+            force_refresh=payload.force_refresh,
+        )
+        if result.get("found") and result.get("video_id"):
+            result["stream_url"] = (
+                f"http://127.0.0.1:{DEFAULT_PORT}/api/music-video/stream/{result['video_id']}"
+            )
+        return result
+    except Exception as exc:
+        return {"found": False, "message": format_user_error(exc)}
+
+
+@app.get("/api/music-video/stream/{video_id}")
+async def stream_music_video(video_id: str, request: Request) -> StreamingResponse:
+    try:
+        stream_info = await asyncio.to_thread(get_cached_or_extract_stream, video_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=format_user_error(exc)) from exc
+
+    settings = load_settings()
+    proxy = (settings.get("proxy") or "").strip() or None
+    headers = dict(stream_info.get("headers") or {})
+    range_header = request.headers.get("range")
+    if range_header:
+        headers["Range"] = range_header
+
+    client = httpx.AsyncClient(
+        follow_redirects=True,
+        timeout=httpx.Timeout(30.0, connect=12.0),
+        proxy=proxy,
+    )
+    try:
+        req = client.build_request("GET", stream_info["url"], headers=headers)
+        upstream = await client.send(req, stream=True)
+    except Exception as exc:
+        await client.aclose()
+        raise HTTPException(status_code=502, detail=format_user_error(exc)) from exc
+
+    if upstream.status_code >= 400:
+        status_code = upstream.status_code
+        await upstream.aclose()
+        await client.aclose()
+        raise HTTPException(status_code=status_code, detail="Поток клипа временно недоступен")
+
+    out_headers: dict[str, str] = {
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "no-store",
+        "Access-Control-Allow-Origin": "*",
+    }
+    content_type = upstream.headers.get("content-type") or stream_info.get("content_type") or "video/mp4"
+    for h_name, out_name in (
+        ("content-length", "Content-Length"),
+        ("content-range", "Content-Range"),
+    ):
+        val = upstream.headers.get(h_name)
+        if val:
+            out_headers[out_name] = val
+
+    async def _body_iter() -> AsyncGenerator[bytes, None]:
+        try:
+            async for chunk in upstream.aiter_bytes(chunk_size=128 * 1024):
+                if await request.is_disconnected():
+                    break
+                yield chunk
+        finally:
+            await upstream.aclose()
+            await client.aclose()
+
+    return StreamingResponse(
+        _body_iter(),
+        status_code=upstream.status_code,
+        media_type=content_type,
+        headers=out_headers,
+    )
 
 
 @app.post("/api/render-effect", response_model=RenderEffectResponse)

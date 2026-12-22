@@ -6,8 +6,26 @@ export interface RgbColor {
 
 export const DEFAULT_AMBIENT_COLOR: RgbColor = { r: 29, g: 185, b: 84 }
 
+let lastDynamicAmbient: RgbColor = DEFAULT_AMBIENT_COLOR
+let accentOverride: RgbColor | null = null
+
 function clampChannel(value: number): number {
   return Math.max(0, Math.min(255, Math.round(value)))
+}
+
+export function rgbToHex(rgb: RgbColor): string {
+  const toHex = (n: number): string => clampChannel(n).toString(16).padStart(2, '0')
+  return `#${toHex(rgb.r)}${toHex(rgb.g)}${toHex(rgb.b)}`
+}
+
+export function hexToRgb(hex: string): RgbColor | null {
+  const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex.trim())
+  if (!m) return null
+  return {
+    r: Number.parseInt(m[1], 16),
+    g: Number.parseInt(m[2], 16),
+    b: Number.parseInt(m[3], 16)
+  }
 }
 
 function boostVibrancy(r: number, g: number, b: number): RgbColor {
@@ -37,12 +55,23 @@ function boostVibrancy(r: number, g: number, b: number): RgbColor {
   }
 }
 
-export function applyAmbientCssVars(rgb: RgbColor): void {
+function writeAmbientVars(rgb: RgbColor): void {
   if (typeof document === 'undefined' || !document.documentElement) return
   const root = document.documentElement.style
   root.setProperty('--ambient-r', String(clampChannel(rgb.r)))
   root.setProperty('--ambient-g', String(clampChannel(rgb.g)))
   root.setProperty('--ambient-b', String(clampChannel(rgb.b)))
+}
+
+export function applyAmbientCssVars(rgb: RgbColor): void {
+  lastDynamicAmbient = rgb
+  if (accentOverride) return
+  writeAmbientVars(rgb)
+}
+
+export function setAmbientAccentOverride(rgb: RgbColor | null): void {
+  accentOverride = rgb
+  writeAmbientVars(rgb ?? lastDynamicAmbient)
 }
 
 export function rgbToCss(rgb: RgbColor, alpha = 1): string {

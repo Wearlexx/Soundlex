@@ -92,7 +92,8 @@ function restoreWidgetAfterScreensaver(): void {
   setWidgetHiddenForScreensaver(false)
 }
 
-export function openScreensaverWindow(): BrowserWindow {
+export function openScreensaverWindow(options?: { autoVideo?: boolean }): BrowserWindow {
+  const autoVideo = Boolean(options?.autoVideo)
   const existing = getScreensaverWindow()
   if (existing) {
     hideWidgetForScreensaver()
@@ -104,6 +105,9 @@ export function openScreensaverWindow(): BrowserWindow {
     existing.focus()
     existing.webContents.send('player:state-updated', getLatestPlayerState())
     existing.webContents.send('screensaver:visibility', true)
+    if (autoVideo) {
+      existing.webContents.send('screensaver:auto-video')
+    }
     notifyScreensaverOpenState(true)
     return existing
   }
@@ -173,6 +177,9 @@ export function openScreensaverWindow(): BrowserWindow {
       win.focus()
       win.webContents.send('player:state-updated', getLatestPlayerState())
       win.webContents.send('screensaver:visibility', true)
+      if (autoVideo) {
+        win.webContents.send('screensaver:auto-video')
+      }
     }
   })
 

@@ -14,9 +14,17 @@ import {
   removeTrackFromPlaylist,
   searchTracks,
   setPlaylistAutoSync,
+  toggleTrackFavorite,
   updatePlayHistory,
   upsertTrack
 } from './db'
+import {
+  clearWallpaper,
+  getThemeConfig,
+  resetThemeConfig,
+  selectWallpaperFile,
+  updateThemeConfig
+} from './theme'
 import { collectAudioFiles, extractTrackMetadata } from './metadata'
 import { getBackendUrl } from './backend'
 import {
@@ -57,6 +65,7 @@ import type {
   PlayerSyncState,
   Playlist,
   RecordPlayInput,
+  ThemeConfig,
   Track,
   WrappedStats
 } from '@shared/types'
@@ -86,6 +95,11 @@ export function dispatchPlayerCommand(
 ): void {
   if (command.type === 'openScreensaver') {
     openScreensaverWindow()
+    return
+  }
+
+  if (command.type === 'openScreensaverWithVideo') {
+    openScreensaverWindow({ autoVideo: true })
     return
   }
 
@@ -198,6 +212,10 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
     openScreensaverWindow()
   })
 
+  ipcMain.handle('screensaver:open-with-video', () => {
+    openScreensaverWindow({ autoVideo: true })
+  })
+
   ipcMain.handle('screensaver:close', () => {
     closeScreensaverWindow()
   })
@@ -212,6 +230,27 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
 
   ipcMain.handle('screensaver:is-open', (): boolean => {
     return isScreensaverOpen()
+  })
+
+  // Theme Studio & custom wallpapers
+  ipcMain.handle('theme:get', (): ThemeConfig => {
+    return getThemeConfig()
+  })
+
+  ipcMain.handle('theme:update', (_event, patch: Partial<ThemeConfig>): ThemeConfig => {
+    return updateThemeConfig(patch && typeof patch === 'object' ? patch : {})
+  })
+
+  ipcMain.handle('theme:select-wallpaper', async (): Promise<ThemeConfig | null> => {
+    return selectWallpaperFile(getWindow())
+  })
+
+  ipcMain.handle('theme:clear-wallpaper', (): ThemeConfig => {
+    return clearWallpaper()
+  })
+
+  ipcMain.handle('theme:reset', (): ThemeConfig => {
+    return resetThemeConfig()
   })
 
   ipcMain.on('screensaver:bass-level', (_event, level: unknown) => {
@@ -370,6 +409,33 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
 
   ipcMain.handle('tracks:delete', (_event, id: number): void => {
     deleteTrack(Number(id))
+  })
+
+  ipcMain.handle('tracks:toggle-favorite', (_event, id: number): Track | null => {
+    const updated = toggleTrackFavorite(Number(id))
+    if (updated) {
+      if (latestPlayerState.track && latestPlayerState.track.id === updated.id) {
+        latestPlayerState = {
+          ...latestPlayerState,
+          track: updated
+        }
+      }
+      if (latestPlayerState.queue.some((t) => t.id === updated.id)) {
+        latestPlayerState = {
+          ...latestPlayerState,
+          queue: latestPlayerState.queue.map((t) => (t.id === updated.id ? updated : t))
+        }
+      }
+      const widget = getWidgetWindow()
+      if (widget && !widget.isDestroyed()) {
+        widget.webContents.send('player:state-updated', latestPlayerState)
+      }
+      const screensaver = getScreensaverWindow()
+      if (screensaver && !screensaver.isDestroyed()) {
+        screensaver.webContents.send('player:state-updated', latestPlayerState)
+      }
+    }
+    return updated
   })
 
   // Playlists

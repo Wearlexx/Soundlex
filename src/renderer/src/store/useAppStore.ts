@@ -2,7 +2,14 @@ import { create } from 'zustand'
 import type { AddUrlTrackInput, AppInfo, Playlist, Track } from '@shared/types'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
 
-export type ActiveView = 'home' | 'tracks' | 'import-url' | 'wrapped' | 'settings' | 'playlist'
+export type ActiveView =
+  | 'home'
+  | 'favorites'
+  | 'tracks'
+  | 'import-url'
+  | 'wrapped'
+  | 'settings'
+  | 'playlist'
 
 export interface ToastMessage {
   id: number
@@ -31,6 +38,7 @@ interface AppState {
   importDroppedPaths: (paths: string[]) => Promise<void>
   addTrackFromUrl: (input: AddUrlTrackInput) => Promise<Track>
   deleteTrack: (id: number) => Promise<void>
+  toggleTrackFavorite: (id: number) => Promise<void>
   createPlaylist: (name: string) => Promise<Playlist>
   deletePlaylist: (id: number) => Promise<void>
   setActiveView: (view: Exclude<ActiveView, 'playlist'>) => void
@@ -230,6 +238,23 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ playlistTracks })
     }
     get().showToast('Трек удалён из медиатеки', 'info')
+  },
+
+  toggleTrackFavorite: async (id) => {
+    const updated = await window.api.tracks.toggleFavorite(id)
+    if (!updated) return
+    set((state) => ({
+      tracks: state.tracks.map((t) => (t.id === updated.id ? updated : t)),
+      playlistTracks: state.playlistTracks.map((t) => (t.id === updated.id ? updated : t))
+    }))
+    usePlayerStore.setState((ps) => ({
+      currentTrack: ps.currentTrack?.id === updated.id ? updated : ps.currentTrack,
+      queue: ps.queue.map((t) => (t.id === updated.id ? updated : t))
+    }))
+    get().showToast(
+      updated.is_favorite ? `«${updated.title}» добавлен в избранное` : `«${updated.title}» убран из избранного`,
+      'info'
+    )
   },
 
   createPlaylist: async (name) => {

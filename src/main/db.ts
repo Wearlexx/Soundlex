@@ -126,6 +126,9 @@ export function initDatabase(): Database.Database {
       source_url TEXT,
       lufs REAL,
       waveform_json TEXT,
+      is_favorite INTEGER NOT NULL DEFAULT 0,
+      music_video_id TEXT,
+      music_video_title TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -179,6 +182,15 @@ export function initDatabase(): Database.Database {
   if (!columns.some((c) => c.name === 'public_cover_url')) {
     db.exec(`ALTER TABLE tracks ADD COLUMN public_cover_url TEXT`)
   }
+  if (!columns.some((c) => c.name === 'is_favorite')) {
+    db.exec(`ALTER TABLE tracks ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0`)
+  }
+  if (!columns.some((c) => c.name === 'music_video_id')) {
+    db.exec(`ALTER TABLE tracks ADD COLUMN music_video_id TEXT`)
+  }
+  if (!columns.some((c) => c.name === 'music_video_title')) {
+    db.exec(`ALTER TABLE tracks ADD COLUMN music_video_title TEXT`)
+  }
 
   // Safe idempotent migration for existing databases without playlist sync columns
   const plColumns = db.prepare(`PRAGMA table_info(playlists)`).all() as Array<{ name: string }>
@@ -214,7 +226,7 @@ export function getTableNames(): string[] {
 export function getAllTracks(): Track[] {
   return ensureDb()
     .prepare(
-      `SELECT id, title, artist, album, duration, file_path, cover_path, public_cover_url, source_url, lufs, waveform_json, created_at
+      `SELECT id, title, artist, album, duration, file_path, cover_path, public_cover_url, source_url, lufs, waveform_json, is_favorite, music_video_id, music_video_title, created_at
        FROM tracks
        ORDER BY created_at DESC, id DESC`
     )
@@ -228,7 +240,7 @@ export function searchTracks(query: string): Track[] {
   const pattern = `%${trimmed}%`
   return ensureDb()
     .prepare(
-      `SELECT id, title, artist, album, duration, file_path, cover_path, public_cover_url, source_url, lufs, waveform_json, created_at
+      `SELECT id, title, artist, album, duration, file_path, cover_path, public_cover_url, source_url, lufs, waveform_json, is_favorite, music_video_id, music_video_title, created_at
        FROM tracks
        WHERE title LIKE ? OR artist LIKE ? OR album LIKE ?
        ORDER BY created_at DESC, id DESC`
@@ -287,7 +299,7 @@ export function upsertTrack(input: CreateTrackInput): Track {
 
     return database
       .prepare(
-        `SELECT id, title, artist, album, duration, file_path, cover_path, public_cover_url, source_url, lufs, waveform_json, created_at
+        `SELECT id, title, artist, album, duration, file_path, cover_path, public_cover_url, source_url, lufs, waveform_json, is_favorite, music_video_id, music_video_title, created_at
          FROM tracks WHERE file_path = ?`
       )
       .get(filePath) as Track
@@ -313,10 +325,28 @@ export function upsertTrack(input: CreateTrackInput): Track {
 
   return database
     .prepare(
-      `SELECT id, title, artist, album, duration, file_path, cover_path, public_cover_url, source_url, lufs, waveform_json, created_at
+      `SELECT id, title, artist, album, duration, file_path, cover_path, public_cover_url, source_url, lufs, waveform_json, is_favorite, music_video_id, music_video_title, created_at
        FROM tracks WHERE id = ?`
     )
     .get(info.lastInsertRowid) as Track
+}
+
+export function toggleTrackFavorite(trackId: number): Track | null {
+  const database = ensureDb()
+  const row = database
+    .prepare(`SELECT is_favorite FROM tracks WHERE id = ?`)
+    .get(Number(trackId)) as { is_favorite: number } | undefined
+  if (!row) return null
+  const next = row.is_favorite ? 0 : 1
+  database
+    .prepare(`UPDATE tracks SET is_favorite = ? WHERE id = ?`)
+    .run(next, Number(trackId))
+  return database
+    .prepare(
+      `SELECT id, title, artist, album, duration, file_path, cover_path, public_cover_url, source_url, lufs, waveform_json, is_favorite, music_video_id, music_video_title, created_at
+       FROM tracks WHERE id = ?`
+    )
+    .get(Number(trackId)) as Track
 }
 
 export function deleteTrack(id: number): void {
@@ -404,7 +434,7 @@ export function deletePlaylist(id: number): void {
 export function getPlaylistTracks(playlistId: number): Track[] {
   return ensureDb()
     .prepare(
-      `SELECT t.id, t.title, t.artist, t.album, t.duration, t.file_path, t.cover_path, t.public_cover_url, t.source_url, t.lufs, t.waveform_json, t.created_at
+      `SELECT t.id, t.title, t.artist, t.album, t.duration, t.file_path, t.cover_path, t.public_cover_url, t.source_url, t.lufs, t.waveform_json, t.is_favorite, t.music_video_id, t.music_video_title, t.created_at
        FROM playlist_tracks pt
        INNER JOIN tracks t ON t.id = pt.track_id
        WHERE pt.playlist_id = ?

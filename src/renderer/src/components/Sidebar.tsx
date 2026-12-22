@@ -2,8 +2,10 @@ import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   BarChart3,
+  Disc3,
   FolderOpen,
   FolderPlus,
+  Heart,
   Home,
   Link2,
   ListMusic,
@@ -14,12 +16,18 @@ import {
   Trash2
 } from 'lucide-react'
 import { useAppStore } from '@renderer/store/useAppStore'
+import { usePlayerStore } from '@renderer/store/usePlayerStore'
+import { toMediaUrl } from '@renderer/utils/format'
 
 export function Sidebar(): React.JSX.Element {
   const activeView = useAppStore((s) => s.activeView)
   const selectedPlaylistId = useAppStore((s) => s.selectedPlaylistId)
   const playlists = useAppStore((s) => s.playlists)
-  const tracksCount = useAppStore((s) => s.tracks.length)
+  const tracks = useAppStore((s) => s.tracks)
+  const tracksCount = tracks.length
+  const favoritesCount = tracks.filter((t) => Boolean(t.is_favorite)).length
+  const currentTrack = usePlayerStore((s) => s.currentTrack)
+  const isPlaying = usePlayerStore((s) => s.isPlaying)
   const isImporting = useAppStore((s) => s.isImporting)
   const setActiveView = useAppStore((s) => s.setActiveView)
   const selectPlaylist = useAppStore((s) => s.selectPlaylist)
@@ -43,6 +51,7 @@ export function Sidebar(): React.JSX.Element {
 
   const navItems = [
     { id: 'home' as const, label: 'Главная', icon: Home },
+    { id: 'favorites' as const, label: 'Избранное', icon: Heart, badge: favoritesCount },
     { id: 'tracks' as const, label: 'Все треки', icon: Music2, badge: tracksCount },
     { id: 'import-url' as const, label: 'Импорт по ссылке', icon: Link2 },
     { id: 'wrapped' as const, label: 'Итоги', icon: BarChart3 },
@@ -246,6 +255,56 @@ export function Sidebar(): React.JSX.Element {
           })
         )}
       </div>
+
+      {/* Mini Now Playing Card */}
+      {currentTrack && (
+        <button
+          type="button"
+          onClick={() => void window.api.screensaver.open()}
+          title="Открыть полноэкранный режим (Alt+S)"
+          className="glass-card ambient-transition group mt-3 flex shrink-0 items-center gap-2.5 rounded-2xl p-2 text-left transition-all hover:bg-white/[0.08]"
+          style={{
+            boxShadow: isPlaying
+              ? '0 8px 24px -10px rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.5)'
+              : undefined
+          }}
+        >
+          <div className="h-9 w-9 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-zinc-900">
+            {toMediaUrl(currentTrack.cover_path) ? (
+              <img
+                src={toMediaUrl(currentTrack.cover_path) ?? ''}
+                alt=""
+                className="h-full w-full object-cover"
+                draggable={false}
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-violet-600/30 to-sky-600/20">
+                <Disc3 className={`h-4 w-4 text-zinc-300 ${isPlaying ? 'animate-spin' : ''}`} />
+              </div>
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[11px] font-semibold text-white">
+              {currentTrack.title}
+            </div>
+            <div className="truncate text-[10px] text-zinc-400">{currentTrack.artist}</div>
+          </div>
+          <div className="flex h-3.5 shrink-0 items-end gap-[2px] pr-1">
+            {[0, 0.2, 0.4].map((delay, i) => (
+              <span
+                key={i}
+                className="w-[2.5px] rounded-full"
+                style={{
+                  height: isPlaying ? '100%' : '35%',
+                  backgroundColor: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))',
+                  animation: isPlaying ? `eq-bounce 0.75s ease-in-out ${delay}s infinite` : 'none',
+                  transformOrigin: 'bottom'
+                }}
+              />
+            ))}
+          </div>
+        </button>
+      )}
     </aside>
   )
 }

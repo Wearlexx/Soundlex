@@ -10,6 +10,9 @@ export interface Track {
   source_url: string | null
   lufs?: number | null
   waveform_json?: string | null
+  is_favorite?: number
+  music_video_id?: string | null
+  music_video_title?: string | null
   created_at: string
 }
 
@@ -158,8 +161,35 @@ export type PlayerCommand =
   | { type: 'setEffectParams'; speed?: number; reverb?: number }
   | { type: 'resetEffect' }
   | { type: 'openScreensaver' }
+  | { type: 'openScreensaverWithVideo' }
   | { type: 'toggleScreensaver' }
   | { type: 'openMainWindow' }
+  | { type: 'toggleFavorite'; trackId: number }
+
+export type ThemePresetId = 'obsidian' | 'cyber-neon' | 'sakura' | 'aurora' | 'sunset' | 'ocean'
+
+export interface ThemeConfig {
+  presetId: ThemePresetId
+  accentMode: 'dynamic' | 'custom'
+  customAccent: { r: number; g: number; b: number }
+  wallpaperPath: string | null
+  wallpaperBlur: number
+  wallpaperDim: number
+  glassOpacity: number
+  auroraMesh: boolean
+  applyWallpaperToScreensaver: boolean
+}
+
+export interface MusicVideoResult {
+  found: boolean
+  video_id?: string | null
+  title?: string | null
+  channel?: string | null
+  duration?: number
+  webpage_url?: string | null
+  stream_url?: string | null
+  message?: string | null
+}
 
 export interface DiscordConfig {
   enabled: boolean
@@ -193,13 +223,23 @@ export interface ElectronAPI {
   }
   screensaver: {
     open: () => Promise<void>
+    openWithVideo: () => Promise<void>
     close: () => Promise<void>
     minimize: () => Promise<void>
     toggle: () => Promise<void>
     isOpen: () => Promise<boolean>
     onOpenStateChange: (cb: (open: boolean) => void) => () => void
+    onAutoVideo: (cb: () => void) => () => void
     publishBassLevel: (level: number) => void
     onBassLevel: (cb: (level: number) => void) => () => void
+  }
+  theme: {
+    get: () => Promise<ThemeConfig>
+    update: (patch: Partial<ThemeConfig>) => Promise<ThemeConfig>
+    selectWallpaper: () => Promise<ThemeConfig | null>
+    clearWallpaper: () => Promise<ThemeConfig>
+    reset: () => Promise<ThemeConfig>
+    onUpdate: (cb: (config: ThemeConfig) => void) => () => void
   }
   discord: {
     getConfig: () => Promise<DiscordConfig>
@@ -231,6 +271,7 @@ export interface ElectronAPI {
     importPaths: (paths: string[]) => Promise<ImportResult>
     addFromUrl: (input: AddUrlTrackInput) => Promise<Track>
     delete: (id: number) => Promise<void>
+    toggleFavorite: (id: number) => Promise<Track | null>
   }
   playlists: {
     getAll: () => Promise<Playlist[]>

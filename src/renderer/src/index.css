@@ -1,6 +1,8 @@
 @import "tailwindcss";
 
 :root {
+  --glass-alpha: 0.52;
+  --glass-card-bg: rgba(255, 255, 255, 0.04);
   --bg-shell: rgba(10, 10, 15, 0.9);
   --bg-sidebar: rgba(12, 12, 18, 0.56);
   --bg-elevated: rgba(24, 24, 34, 0.72);
@@ -37,17 +39,17 @@ body,
 }
 
 .glass-panel {
-  background: rgba(20, 20, 28, 0.52);
-  backdrop-filter: blur(22px) saturate(135%);
-  -webkit-backdrop-filter: blur(22px) saturate(135%);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(18, 18, 26, var(--glass-alpha, 0.52));
+  backdrop-filter: blur(24px) saturate(140%);
+  -webkit-backdrop-filter: blur(24px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
 }
 
 .glass-card {
-  background: rgba(255, 255, 255, 0.035);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: var(--glass-card-bg, rgba(255, 255, 255, 0.04));
+  backdrop-filter: blur(18px) saturate(125%);
+  -webkit-backdrop-filter: blur(18px) saturate(125%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .ambient-transition {
@@ -116,6 +118,35 @@ input[type="range"].sw-range:hover::-webkit-slider-thumb {
   50% {
     transform: scaleY(1);
   }
+}
+
+/* Smooth GPU-composited Aurora Mesh background orbs */
+@keyframes aurora-drift-a {
+  0%, 100% {
+    transform: translate3d(-4%, -3%, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(8%, 6%, 0) scale(1.14);
+  }
+}
+
+@keyframes aurora-drift-b {
+  0%, 100% {
+    transform: translate3d(5%, 4%, 0) scale(1.06);
+  }
+  50% {
+    transform: translate3d(-7%, -6%, 0) scale(0.95);
+  }
+}
+
+.aurora-orb-a {
+  animation: aurora-drift-a 16s ease-in-out infinite;
+  will-change: transform;
+}
+
+.aurora-orb-b {
+  animation: aurora-drift-b 21s ease-in-out infinite;
+  will-change: transform;
 }
 
 .eq-bar {
