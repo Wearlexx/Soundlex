@@ -15,7 +15,8 @@ import {
   VolumeX
 } from 'lucide-react'
 import type { PlayerSyncState } from '@shared/types'
-import { toMediaUrl } from '@renderer/utils/format'
+import { rgbToCss } from '@renderer/utils/colorExtractor'
+import { formatDuration, toMediaUrl } from '@renderer/utils/format'
 
 const INITIAL_STATE: PlayerSyncState = {
   track: null,
@@ -27,7 +28,7 @@ const INITIAL_STATE: PlayerSyncState = {
   isMuted: false,
   shuffle: false,
   repeat: 'off',
-  ambientColor: { r: 29, g: 185, b: 84 },
+  ambientColor: { r: 56, g: 189, b: 248 },
   sourceLabel: 'Soundlex',
   audioEffect: { preset: 'normal', speed: 1.0, reverb: 0 }
 }
@@ -63,15 +64,25 @@ const EQ_BARS = [
   { keyframes: [0.68, 0.4, 0.82, 0.26, 0.68], duration: 0.68 }
 ]
 
-function BlueEqualizer({ isPlaying }: { isPlaying: boolean }): React.JSX.Element {
+function AmbientEqualizer({
+  isPlaying,
+  color
+}: {
+  isPlaying: boolean
+  color: { r: number; g: number; b: number }
+}): React.JSX.Element {
   return (
     <div className="flex h-3.5 shrink-0 items-end gap-[2.5px]" aria-hidden="true">
       {EQ_BARS.map((bar, idx) => (
         <motion.span
           key={idx}
-          className="w-[3px] origin-bottom rounded-full bg-gradient-to-t from-blue-500 to-sky-300 shadow-[0_0_8px_rgba(56,189,248,0.55)]"
-          style={{ height: '100%' }}
-          animate={isPlaying ? { scaleY: bar.keyframes } : { scaleY: 0.24 }}
+          className="w-[2.5px] origin-bottom rounded-full"
+          style={{
+            height: '100%',
+            background: `linear-gradient(to top, ${rgbToCss(color, 0.85)}, rgba(255,255,255,0.92))`,
+            boxShadow: isPlaying ? `0 0 6px ${rgbToCss(color, 0.55)}` : undefined
+          }}
+          animate={isPlaying ? { scaleY: bar.keyframes } : { scaleY: 0.26 }}
           transition={
             isPlaying
               ? {
@@ -90,12 +101,15 @@ function BlueEqualizer({ isPlaying }: { isPlaying: boolean }): React.JSX.Element
 export function FloatingWidget(): React.JSX.Element {
   const [state, setState] = useState<PlayerSyncState>(INITIAL_STATE)
   const [expanded, setExpanded] = useState(false)
+  const [pillHovered, setPillHovered] = useState(false)
   const [showEffectTune, setShowEffectTune] = useState(false)
   const [isRenderingMp3, setIsRenderingMp3] = useState(false)
   const [renderFeedback, setRenderFeedback] = useState<string | null>(null)
+  const [scrubTime, setScrubTime] = useState<number | null>(null)
 
   const isDraggingVolumeRef = useRef(false)
   const isDraggingEffectRef = useRef(false)
+  const isDraggingSeekRef = useRef(false)
   const expandedRef = useRef(false)
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -117,7 +131,8 @@ export function FloatingWidget(): React.JSX.Element {
       setState((prev) => ({
         ...next,
         ...(isDraggingVolumeRef.current ? { volume: prev.volume, isMuted: prev.isMuted } : {}),
-        ...(isDraggingEffectRef.current ? { audioEffect: prev.audioEffect } : {})
+        ...(isDraggingEffectRef.current ? { audioEffect: prev.audioEffect } : {}),
+        ...(isDraggingSeekRef.current ? { currentTime: prev.currentTime } : {})
       }))
     })
 
@@ -130,6 +145,7 @@ export function FloatingWidget(): React.JSX.Element {
     const unsubTaskbarVis = window.api.widget.onTaskbarVisibilityChange((visible) => {
       if (!visible) {
         setExpanded(false)
+        setPillHovered(false)
         setShowEffectTune(false)
         window.api.widget.setIgnoreMouseEvents(true)
       }
@@ -144,7 +160,6 @@ export function FloatingWidget(): React.JSX.Element {
     }
     window.addEventListener('blur', onWindowBlur)
 
-    // Ensure transparent outer canvas starts click-through
     window.api.widget.setIgnoreMouseEvents(true)
 
     return () => {
@@ -162,20 +177,33 @@ export function FloatingWidget(): React.JSX.Element {
   }
 
   const handleMouseLeaveSurface = (): void => {
-    if (!isDraggingVolumeRef.current && !isDraggingEffectRef.current) {
+    if (
+      !isDraggingVolumeRef.current &&
+      !isDraggingEffectRef.current &&
+      !isDraggingSeekRef.current
+    ) {
       window.api.widget.setIgnoreMouseEvents(true)
     }
   }
 
-  const volumeFromEvent = (e: React.PointerEvent<HTMLDivElement>): number => {
+  const ratioFromEvent = (e: React.PointerEvent<HTMLDivElement>): number => {
     const rect = e.currentTarget.getBoundingClientRect()
-    if (rect.width <= 0) return state.volume
+    if (rect.width <= 0) return 0
     return Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
   }
 
   const applyVolume = (nextVol: number): void => {
-    setState((prev) => ({ ...prev, volume: nextVol, isMuted: nextVol === 0 }))
-    window.api.playerSync.sendCommand({ type: 'setVolume', volume: nextVol })
+    const clamped = Math.max(0, Math.min(1, nextVol))
+    setState((prev) => ({ ...prev, volume: clamped, isMuted: clamped === 0 }))
+    window.api.playerSync.sendCommand({ type: 'setVolume', volume: clamped })
+  }
+
+  const handlePillWheel = (e: React.WheelEvent<HTMLDivElement>): void => {
+    if (Math.abs(e.deltaY) < 4) return
+    e.stopPropagation()
+    const base = state.isMuted ? 0 : state.volume
+    const delta = e.deltaY < 0 ? 0.05 : -0.05
+    applyVolume(base + delta)
   }
 
   const handleVolumePointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
@@ -189,13 +217,13 @@ export function FloatingWidget(): React.JSX.Element {
       // Ignore capture errors
     }
     window.api.widget.setIgnoreMouseEvents(false)
-    applyVolume(volumeFromEvent(e))
+    applyVolume(ratioFromEvent(e))
   }
 
   const handleVolumePointerMove = (e: React.PointerEvent<HTMLDivElement>): void => {
     if (!isDraggingVolumeRef.current) return
     e.stopPropagation()
-    applyVolume(volumeFromEvent(e))
+    applyVolume(ratioFromEvent(e))
   }
 
   const handleVolumePointerUp = (e: React.PointerEvent<HTMLDivElement>): void => {
@@ -208,14 +236,46 @@ export function FloatingWidget(): React.JSX.Element {
     } catch {
       // Ignore release errors
     }
-    applyVolume(volumeFromEvent(e))
+    applyVolume(ratioFromEvent(e))
     isDraggingVolumeRef.current = false
   }
 
-  const ratioFromEvent = (e: React.PointerEvent<HTMLDivElement>): number => {
-    const rect = e.currentTarget.getBoundingClientRect()
-    if (rect.width <= 0) return 0
-    return Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
+  // Interactive seek bar in the flyout card
+  const handleSeekPointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (e.button !== 0 || !state.track || state.duration <= 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    isDraggingSeekRef.current = true
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      // Ignore
+    }
+    window.api.widget.setIgnoreMouseEvents(false)
+    setScrubTime(ratioFromEvent(e) * state.duration)
+  }
+
+  const handleSeekPointerMove = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (!isDraggingSeekRef.current || state.duration <= 0) return
+    e.stopPropagation()
+    setScrubTime(ratioFromEvent(e) * state.duration)
+  }
+
+  const handleSeekPointerUp = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (!isDraggingSeekRef.current) return
+    e.stopPropagation()
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId)
+      }
+    } catch {
+      // Ignore
+    }
+    const targetSec = ratioFromEvent(e) * Math.max(0, state.duration)
+    isDraggingSeekRef.current = false
+    setScrubTime(null)
+    setState((prev) => ({ ...prev, currentTime: targetSec }))
+    window.api.playerSync.sendCommand({ type: 'seek', time: targetSec })
   }
 
   const applySpeedFromRatio = (ratio: number): void => {
@@ -245,7 +305,7 @@ export function FloatingWidget(): React.JSX.Element {
       try {
         e.currentTarget.setPointerCapture(e.pointerId)
       } catch {
-        // Ignore capture errors
+        // Ignore
       }
       window.api.widget.setIgnoreMouseEvents(false)
       apply(ratioFromEvent(e))
@@ -263,7 +323,7 @@ export function FloatingWidget(): React.JSX.Element {
           e.currentTarget.releasePointerCapture(e.pointerId)
         }
       } catch {
-        // Ignore release errors
+        // Ignore
       }
       apply(ratioFromEvent(e))
       isDraggingEffectRef.current = false
@@ -276,7 +336,7 @@ export function FloatingWidget(): React.JSX.Element {
           e.currentTarget.releasePointerCapture(e.pointerId)
         }
       } catch {
-        // Ignore release errors
+        // Ignore
       }
     }
   })
@@ -317,37 +377,47 @@ export function FloatingWidget(): React.JSX.Element {
   }
 
   const coverUrl = toMediaUrl(state.track?.cover_path)
+  const ambient = state.ambientColor ?? { r: 56, g: 189, b: 248 }
   const effectiveVolume = state.isMuted ? 0 : state.volume
   const volumePct = Math.round(effectiveVolume * 100)
   const title = state.track?.title ?? 'Soundlex'
   const artist = state.track?.artist ?? 'Нет активного трека'
 
   const effect = state.audioEffect ?? { preset: 'normal', speed: 1.0, reverb: 0 }
-  const semitones = 12 * Math.log2(Math.max(0.5, effect.speed))
+  const safeRate = Math.max(0.5, effect.speed || 1)
+  const semitones = 12 * Math.log2(safeRate)
   const semitoneText = `${semitones >= 0 ? '+' : ''}${semitones.toFixed(1)} st`
   const speedPct = Math.max(0, Math.min(100, ((effect.speed - 0.7) / 0.7) * 100))
   const reverbPct = Math.max(0, Math.min(100, (effect.reverb / 80) * 100))
+
+  const displayTime = scrubTime !== null ? scrubTime : state.currentTime
+  const progressRatio =
+    state.duration > 0 ? Math.max(0, Math.min(1, displayTime / state.duration)) : 0
+  const progressPct = progressRatio * 100
 
   const speedHandlers = makeEffectSliderHandlers(applySpeedFromRatio)
   const reverbHandlers = makeEffectSliderHandlers(applyReverbFromRatio)
 
   return (
-    <div className="pointer-events-none flex h-screen w-screen flex-col items-center justify-end bg-transparent pb-[5px]">
-      {/* Popup card directly above the docked taskbar pill */}
+    <div className="pointer-events-none flex h-screen w-screen flex-col items-center justify-end bg-transparent pb-[4px]">
+      {/* Windows 11 acrylic flyout card anchored directly above the taskbar tile */}
       <AnimatePresence>
         {expanded && (
           <motion.div
             key="popover-card"
             data-widget-part="card"
-            initial={{ opacity: 0, y: 14, scale: 0.96 }}
+            initial={{ opacity: 0, y: 12, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 12, scale: 0.96 }}
+            exit={{ opacity: 0, y: 10, scale: 0.97 }}
             transition={{ type: 'spring', stiffness: 460, damping: 34 }}
             onMouseEnter={handleMouseEnterSurface}
             onMouseLeave={handleMouseLeaveSurface}
-            className="pointer-events-auto mb-3 w-[328px] overflow-hidden rounded-[22px] border border-white/[0.2] bg-[rgba(15,18,28,0.88)] p-3.5 text-zinc-100 shadow-[0_24px_60px_-10px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-2xl"
+            className="pointer-events-auto relative mb-3 w-[332px] overflow-hidden rounded-2xl border border-white/[0.16] bg-[rgba(18,20,30,0.9)] p-3.5 text-zinc-100 shadow-[0_24px_60px_-10px_rgba(0,0,0,0.88),inset_0_1px_0_rgba(255,255,255,0.14)] backdrop-blur-2xl"
+            style={{
+              backgroundImage: `radial-gradient(ellipse 90% 55% at 25% 0%, ${rgbToCss(ambient, 0.2)}, transparent 70%)`
+            }}
           >
-            {/* Top row: < collapse + source label | animated blue equalizer */}
+            {/* Top row */}
             <div className="flex items-center justify-between">
               <div className="flex min-w-0 items-center gap-1">
                 <button
@@ -368,12 +438,12 @@ export function FloatingWidget(): React.JSX.Element {
                   {state.sourceLabel || 'Soundlex'}
                 </button>
               </div>
-              <BlueEqualizer isPlaying={state.isPlaying} />
+              <AmbientEqualizer isPlaying={state.isPlaying} color={ambient} />
             </div>
 
-            {/* Middle row: large square cover + bold title/artist */}
-            <div className="mt-3 flex items-center gap-3.5">
-              <div className="h-[100px] w-[100px] shrink-0 overflow-hidden rounded-2xl border border-white/10 bg-zinc-900/90 shadow-lg">
+            {/* Cover + Title / Artist */}
+            <div className="mt-2.5 flex items-center gap-3.5">
+              <div className="h-[88px] w-[88px] shrink-0 overflow-hidden rounded-xl border border-white/12 bg-zinc-900/90 shadow-lg">
                 {coverUrl ? (
                   <img
                     src={coverUrl}
@@ -382,9 +452,9 @@ export function FloatingWidget(): React.JSX.Element {
                     draggable={false}
                   />
                 ) : (
-                  <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-sky-500/25 via-blue-600/20 to-indigo-900/45">
+                  <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-sky-500/25 via-violet-600/20 to-emerald-900/40">
                     <Disc3
-                      className={`h-10 w-10 text-sky-300/90 ${state.isPlaying ? 'animate-spin' : ''}`}
+                      className={`h-9 w-9 text-sky-300/90 ${state.isPlaying ? 'animate-spin' : ''}`}
                       style={{ animationDuration: '6s' }}
                     />
                   </div>
@@ -392,17 +462,57 @@ export function FloatingWidget(): React.JSX.Element {
               </div>
 
               <div className="min-w-0 flex-1">
-                <div className="line-clamp-2 text-[15px] leading-snug font-bold tracking-tight text-white">
+                <div className="line-clamp-2 text-[14.5px] leading-snug font-bold tracking-tight text-white">
                   {title}
                 </div>
-                <div className="mt-1 truncate text-[12.5px] font-medium text-zinc-400">
+                <div className="mt-1 truncate text-[12px] font-medium text-zinc-400">
                   {artist}
                 </div>
               </div>
             </div>
 
-            {/* Audio effect mode switcher + tune drawer toggle */}
-            <div className="mt-3 flex items-center gap-1.5">
+            {/* Compact interactive SeekBar inside the taskbar flyout */}
+            {state.track && state.duration > 0 && (
+              <div className="mt-3">
+                <div
+                  role="slider"
+                  tabIndex={0}
+                  aria-label="Перемотка трека"
+                  aria-valuemin={0}
+                  aria-valuemax={Math.round(state.duration)}
+                  aria-valuenow={Math.round(displayTime)}
+                  onPointerDown={handleSeekPointerDown}
+                  onPointerMove={handleSeekPointerMove}
+                  onPointerUp={handleSeekPointerUp}
+                  onPointerCancel={handleSeekPointerUp}
+                  className="group relative flex h-4 cursor-pointer touch-none items-center outline-none"
+                >
+                  <div className="h-1 w-full overflow-hidden rounded-full bg-white/15">
+                    <div
+                      className="pointer-events-none h-full rounded-full"
+                      style={{
+                        width: `${progressPct}%`,
+                        backgroundColor: rgbToCss(ambient, 0.96)
+                      }}
+                    />
+                  </div>
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white opacity-0 shadow transition-opacity group-hover:opacity-100"
+                    style={{ left: `${progressPct}%` }}
+                  />
+                </div>
+                <div className="mt-0.5 flex justify-between font-mono text-[10px] text-zinc-400 tabular-nums">
+                  <span>{formatDuration(displayTime / safeRate)}</span>
+                  <span>
+                    -{formatDuration(Math.max(0, state.duration - displayTime) / safeRate)}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Audio effect mode switcher + fine-tune drawer toggle */}
+            <div className="mt-2.5 flex items-center gap-1.5">
               <div className="flex flex-1 items-center gap-1 rounded-xl border border-white/[0.1] bg-white/[0.04] p-0.5">
                 {WIDGET_EFFECT_PRESETS.map((p) => {
                   const isActive = effect.preset === p.id
@@ -441,7 +551,7 @@ export function FloatingWidget(): React.JSX.Element {
               </button>
             </div>
 
-            {/* Expandable inline fine-tuning drawer for Speed/Pitch & Reverb */}
+            {/* Expandable inline fine-tuning drawer */}
             <AnimatePresence initial={false}>
               {showEffectTune && (
                 <motion.div
@@ -453,7 +563,6 @@ export function FloatingWidget(): React.JSX.Element {
                   className="overflow-hidden"
                 >
                   <div className="rounded-xl border border-white/[0.1] bg-black/30 px-3 py-2.5">
-                    {/* Speed / Pitch slider */}
                     <div>
                       <div className="mb-1 flex items-center justify-between text-[10.5px]">
                         <span className="font-medium text-zinc-300">Скорость / Тон</span>
@@ -486,7 +595,6 @@ export function FloatingWidget(): React.JSX.Element {
                       </div>
                     </div>
 
-                    {/* Reverb slider */}
                     <div className="mt-2">
                       <div className="mb-1 flex items-center justify-between text-[10.5px]">
                         <span className="font-medium text-zinc-300">Глубина Reverb</span>
@@ -518,7 +626,6 @@ export function FloatingWidget(): React.JSX.Element {
                       </div>
                     </div>
 
-                    {/* Reset & Save MP3 */}
                     <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-white/[0.08] pt-2">
                       <button
                         type="button"
@@ -541,9 +648,7 @@ export function FloatingWidget(): React.JSX.Element {
                           <Download className="h-3 w-3" />
                         )}
                         <span>
-                          {isRenderingMp3
-                            ? 'Рендер...'
-                            : renderFeedback ?? 'В MP3'}
+                          {isRenderingMp3 ? 'Рендер...' : renderFeedback ?? 'В MP3'}
                         </span>
                       </button>
                     </div>
@@ -552,8 +657,8 @@ export function FloatingWidget(): React.JSX.Element {
               )}
             </AnimatePresence>
 
-            {/* Controls row: Prev, big white circular Play/Pause, Next */}
-            <div className="mt-3.5 flex items-center justify-center gap-7">
+            {/* Controls row */}
+            <div className="mt-3 flex items-center justify-center gap-7">
               <button
                 type="button"
                 onClick={() => window.api.playerSync.sendCommand({ type: 'prev' })}
@@ -569,7 +674,7 @@ export function FloatingWidget(): React.JSX.Element {
                 onClick={() => window.api.playerSync.sendCommand({ type: 'togglePlay' })}
                 title={state.isPlaying ? 'Пауза' : 'Плей'}
                 aria-label={state.isPlaying ? 'Пауза' : 'Плей'}
-                className="flex h-[46px] w-[46px] items-center justify-center rounded-full bg-white text-black shadow-[0_8px_24px_rgba(255,255,255,0.24)] transition-transform hover:scale-105 active:scale-95"
+                className="flex h-[44px] w-[44px] items-center justify-center rounded-full bg-white text-black shadow-[0_8px_24px_rgba(255,255,255,0.22)] transition-transform hover:scale-105 active:scale-95"
               >
                 {state.isPlaying ? (
                   <Pause className="h-5 w-5 fill-current" />
@@ -589,8 +694,8 @@ export function FloatingWidget(): React.JSX.Element {
               </button>
             </div>
 
-            {/* Bottom row: speaker icon + thick rounded white pill volume bar */}
-            <div className="mt-3.5 flex items-center gap-3">
+            {/* Volume bar */}
+            <div className="mt-3 flex items-center gap-3">
               <button
                 type="button"
                 onClick={() => window.api.playerSync.sendCommand({ type: 'toggleMute' })}
@@ -625,19 +730,22 @@ export function FloatingWidget(): React.JSX.Element {
                     applyVolume(Math.min(1, effectiveVolume + 0.05))
                   }
                 }}
-                className="relative h-6 flex-1 cursor-pointer touch-none overflow-hidden rounded-lg bg-white/[0.14] outline-none"
+                className="relative h-5 flex-1 cursor-pointer touch-none overflow-hidden rounded-lg bg-white/[0.14] outline-none"
               >
                 <div
                   className="pointer-events-none h-full rounded-lg bg-white/95"
                   style={{ width: `${volumePct}%` }}
                 />
               </div>
+              <span className="w-8 shrink-0 text-right font-mono text-[10px] text-zinc-400 tabular-nums">
+                {volumePct}%
+              </span>
             </div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Native-feeling taskbar pill locked 10px left of WIN button (no drag, no extra slide/fade lag) */}
+      {/* Native Windows 11 Taskbar Tile (transparent at rest, blends seamlessly into taskbar acrylic) */}
       <div
         role="button"
         tabIndex={0}
@@ -645,17 +753,32 @@ export function FloatingWidget(): React.JSX.Element {
         aria-label={expanded ? 'Свернуть мини-плеер' : 'Открыть мини-плеер'}
         aria-expanded={expanded}
         onClick={() => setExpanded((prev) => !prev)}
+        onWheel={handlePillWheel}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault()
             setExpanded((prev) => !prev)
           }
         }}
-        onMouseEnter={handleMouseEnterSurface}
-        onMouseLeave={handleMouseLeaveSurface}
-        className="pointer-events-auto flex h-[38px] w-[248px] shrink-0 cursor-pointer select-none items-center gap-2.5 rounded-full border border-white/[0.16] bg-[rgba(14,17,26,0.86)] py-1 pr-3 pl-1.5 text-zinc-100 shadow-[0_1px_6px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-2xl transition-colors hover:border-white/[0.26] hover:bg-[rgba(22,26,38,0.94)]"
+        onMouseEnter={() => {
+          setPillHovered(true)
+          handleMouseEnterSurface()
+        }}
+        onMouseLeave={() => {
+          setPillHovered(false)
+          handleMouseLeaveSurface()
+        }}
+        title="Клик — открыть карточку • Колёсико — громкость"
+        className={`pointer-events-auto relative flex h-[40px] w-[248px] shrink-0 cursor-pointer select-none items-center gap-2.5 rounded-[6px] border px-2 text-zinc-100 transition-all duration-150 ${
+          expanded
+            ? 'border-white/[0.1] bg-white/[0.1]'
+            : pillHovered
+              ? 'border-white/[0.08] bg-white/[0.07]'
+              : 'border-transparent bg-transparent'
+        }`}
       >
-        <div className="h-[26px] w-[26px] shrink-0 overflow-hidden rounded-md border border-white/10 bg-zinc-900">
+        {/* Crisp rounded-square cover art */}
+        <div className="h-[28px] w-[28px] shrink-0 overflow-hidden rounded-[6px] border border-white/10 bg-zinc-900/80 shadow-sm">
           {coverUrl ? (
             <img
               src={coverUrl}
@@ -664,22 +787,81 @@ export function FloatingWidget(): React.JSX.Element {
               draggable={false}
             />
           ) : (
-            <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-sky-500/30 to-blue-700/30">
-              <Disc3 className="h-3.5 w-3.5 text-sky-300" />
+            <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-sky-500/35 via-violet-600/30 to-emerald-600/30">
+              <Disc3 className="h-3.5 w-3.5 text-white/90" />
             </div>
           )}
         </div>
 
+        {/* Track title & artist */}
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[12px] leading-tight font-bold text-white">
+          <div className="truncate text-[12px] leading-[1.15] font-semibold text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]">
             {title}
           </div>
-          <div className="truncate text-[10.5px] leading-tight text-zinc-400">
+          <div className="truncate text-[10.5px] leading-[1.15] text-white/65 drop-shadow-[0_1px_2px_rgba(0,0,0,0.55)]">
             {artist}
           </div>
         </div>
 
-        <BlueEqualizer isPlaying={state.isPlaying} />
+        {/* Right slot: animated equalizer at rest, inline Play/Pause + Next on hover */}
+        {pillHovered && state.track ? (
+          <div className="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                window.api.playerSync.sendCommand({ type: 'togglePlay' })
+              }}
+              title={state.isPlaying ? 'Пауза' : 'Плей'}
+              aria-label={state.isPlaying ? 'Пауза' : 'Плей'}
+              className="flex h-6 w-6 items-center justify-center rounded-[5px] text-white/90 transition-colors hover:bg-white/[0.14] hover:text-white"
+            >
+              {state.isPlaying ? (
+                <Pause className="h-3.5 w-3.5 fill-current" />
+              ) : (
+                <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                window.api.playerSync.sendCommand({ type: 'next' })
+              }}
+              title="Следующий трек"
+              aria-label="Следующий трек"
+              className="flex h-6 w-6 items-center justify-center rounded-[5px] text-white/85 transition-colors hover:bg-white/[0.14] hover:text-white"
+            >
+              <SkipForward className="h-3.5 w-3.5 fill-current" />
+            </button>
+          </div>
+        ) : (
+          <AmbientEqualizer isPlaying={state.isPlaying} color={ambient} />
+        )}
+
+        {/* Native Win11 bottom indicator / subtle ambient playback progress hairline */}
+        {state.track && state.duration > 0 && state.isPlaying ? (
+          <div className="pointer-events-none absolute right-2 bottom-[1.5px] left-2 h-[2px] overflow-hidden rounded-full bg-white/[0.16]">
+            <div
+              className="h-full rounded-full transition-[width] duration-200"
+              style={{
+                width: `${progressPct}%`,
+                backgroundColor: rgbToCss(ambient, 0.96)
+              }}
+            />
+          </div>
+        ) : (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-[1.5px] left-1/2 h-[2.5px] -translate-x-1/2 rounded-full transition-all duration-200"
+            style={{
+              width: expanded ? '18px' : state.track ? '10px' : '0px',
+              backgroundColor: expanded
+                ? rgbToCss(ambient, 0.95)
+                : 'rgba(255, 255, 255, 0.45)'
+            }}
+          />
+        )}
       </div>
     </div>
   )

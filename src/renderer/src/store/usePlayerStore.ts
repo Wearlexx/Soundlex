@@ -28,11 +28,56 @@ export const AUDIO_EFFECT_PRESETS = {
   nightcore: { speed: 1.22, reverb: 5 }
 } as const
 
+export const EQ_PRESETS: Array<{ id: string; label: string; gains: number[] }> = [
+  { id: 'flat', label: 'Flat', gains: [0, 0, 0, 0, 0] },
+  { id: 'bass', label: 'Bass Boost', gains: [7, 4, -1, 1, 2] },
+  { id: 'vocal', label: 'Вокал', gains: [-2, 1, 4, 4, 1] },
+  { id: 'club', label: 'Клуб', gains: [6, 3, -2, 3, 5] },
+  { id: 'crystal', label: 'Кристал', gains: [1, -1, 1, 5, 6] }
+]
+
 const VOLUME_STORAGE_KEY = 'soundwave.volume'
 const AMBIENT_STORAGE_KEY = 'soundwave.ambientGlow'
 const AUDIO_EFFECT_STORAGE_KEY = 'soundwave.audioEffect'
 const LOUDNESS_NORM_STORAGE_KEY = 'soundwave.loudnessNormalization'
 const CROSSFADE_STORAGE_KEY = 'soundwave.crossfadeSeconds'
+const EQ_BANDS_STORAGE_KEY = 'soundwave.eqBands'
+
+function clampEqGain(db: number): number {
+  return Math.round(Math.max(-10, Math.min(10, db)) * 2) / 2
+}
+
+function detectEqPreset(gains: number[]): string {
+  for (const p of EQ_PRESETS) {
+    if (p.gains.every((v, idx) => Math.abs((gains[idx] ?? 0) - v) < 0.1)) {
+      return p.id
+    }
+  }
+  return 'custom'
+}
+
+function readStoredEqBands(): number[] {
+  try {
+    if (typeof localStorage === 'undefined') return [0, 0, 0, 0, 0]
+    const raw = localStorage.getItem(EQ_BANDS_STORAGE_KEY)
+    if (!raw) return [0, 0, 0, 0, 0]
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed) || parsed.length !== 5) return [0, 0, 0, 0, 0]
+    return parsed.map((v) => (typeof v === 'number' && Number.isFinite(v) ? clampEqGain(v) : 0))
+  } catch {
+    return [0, 0, 0, 0, 0]
+  }
+}
+
+function saveStoredEqBands(gains: number[]): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(EQ_BANDS_STORAGE_KEY, JSON.stringify(gains))
+    }
+  } catch {
+    // Ignore storage error
+  }
+}
 
 const MANUAL_MICRO_CROSSFADE_SEC = 0.15
 
@@ -159,6 +204,8 @@ interface PlayerState {
   ambientColor: RgbColor
   ambientGlowEnabled: boolean
   audioEffect: AudioEffectState
+  eqBands: number[]
+  eqPreset: string
   loudnessNormalization: boolean
   crossfadeSeconds: number
   audioContext: AudioContext | null
@@ -180,6 +227,9 @@ interface PlayerState {
   setEffectPreset: (preset: 'normal' | 'slowed' | 'nightcore') => void
   setEffectParams: (params: { speed?: number; reverb?: number }) => void
   resetEffect: () => void
+  setEqBand: (index: number, db: number) => void
+  setEqPreset: (presetId: string) => void
+  resetEq: () => void
   setLoudnessNormalization: (enabled: boolean) => void
   setCrossfadeSeconds: (seconds: number) => void
   updateTrackLufs: (trackId: number, lufs: number) => void
@@ -525,6 +575,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     audioEngine.setLoudnessNormalization(get().loudnessNormalization)
     audioEngine.setCrossfadeSeconds(get().crossfadeSeconds)
     audioEngine.setAudioEffect(initialEffect.speed, initialEffect.reverb, false)
+    audioEngine.setEqBands(get().eqBands)
     applyAmbientCssVars(get().ambientColor)
 
     audioEngine.on({
@@ -622,6 +673,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     ambientColor: DEFAULT_AMBIENT_COLOR,
     ambientGlowEnabled: readStoredAmbientEnabled(),
     audioEffect: readStoredAudioEffect(),
+    eqBands: readStoredEqBands(),
+    eqPreset: detectEqPreset(readStoredEqBands()),
     loudnessNormalization: readStoredLoudnessNorm(),
     crossfadeSeconds: readStoredCrossfadeSeconds(),
     audioContext: null,
@@ -906,6 +959,30 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
 
     resetEffect: () => {
       get().setEffectPreset('normal')
+    },
+
+    setEqBand: (index, db) => {
+      if (index < 0 || index > 4) return
+      ensureEngineInitialized()
+      const next = get().eqBands.slice()
+      next[index] = clampEqGain(db)
+      set({ eqBands: next, eqPreset: detectEqPreset(next) })
+      saveStoredEqBands(next)
+      audioEngine.setEqBands(next)
+    },
+
+    setEqPreset: (presetId) => {
+      const found = EQ_PRESETS.find((p) => p.id === presetId)
+      if (!found) return
+      ensureEngineInitialized()
+      const next = found.gains.slice()
+      set({ eqBands: next, eqPreset: found.id })
+      saveStoredEqBands(next)
+      audioEngine.setEqBands(next)
+    },
+
+    resetEq: () => {
+      get().setEqPreset('flat')
     },
 
     setLoudnessNormalization: (enabled) => {

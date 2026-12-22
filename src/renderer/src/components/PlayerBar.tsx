@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { audioEngine } from '@renderer/audio/audioEngine'
 import { AudioEffectsControl } from '@renderer/components/AudioEffectsControl'
+import { SleepTimerControl } from '@renderer/components/SleepTimerControl'
 import { WaveformSeekBar } from '@renderer/components/WaveformSeekBar'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
 import { toMediaUrl } from '@renderer/utils/format'
@@ -179,9 +180,10 @@ export function PlayerBar(): React.JSX.Element {
         />
       </div>
 
-      {/* Effects + Volume + Screensaver */}
-      <div className="flex shrink-0 items-center justify-end gap-2.5">
+      {/* Effects + EQ + Sleep Timer + Volume + Screensaver */}
+      <div className="flex shrink-0 items-center justify-end gap-2">
         <AudioEffectsControl />
+        <SleepTimerControl />
 
         <div className="h-5 w-px bg-white/[0.08]" />
 

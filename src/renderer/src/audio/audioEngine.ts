@@ -97,6 +97,8 @@ class AudioEngine {
   private activeDeckId: DeckId = 'A'
   private audioCtx: AudioContext | null = null
   private effectsBusNode: GainNode | null = null
+  private eqFilters: BiquadFilterNode[] = []
+  private eqGains: number[] = [0, 0, 0, 0, 0]
   private dryGainNode: GainNode | null = null
   private convolverNode: ConvolverNode | null = null
   private wetGainNode: GainNode | null = null
@@ -107,6 +109,7 @@ class AudioEngine {
   private callbacks: AudioEngineCallbacks = {}
 
   private volume = 0.75
+  private masterFadeFactor = 1.0
   private muted = false
   private playbackRate = 1.0
   private reverbPercent = 0
@@ -398,7 +401,28 @@ class AudioEngine {
       analyser.smoothingTimeConstant = 0.82
       masterGain.gain.value = this.muted ? 0 : this.volume
 
-      // Connect both decks into shared effects bus (createMediaElementSource called ONCE per deck!)
+      // Build 5-band graphic equalizer chain (60Hz, 230Hz, 910Hz, 3.6kHz, 14kHz)
+      const eqSpecs: Array<{ freq: number; type: BiquadFilterType; q?: number }> = [
+        { freq: 60, type: 'lowshelf' },
+        { freq: 230, type: 'peaking', q: 1.1 },
+        { freq: 910, type: 'peaking', q: 1.1 },
+        { freq: 3600, type: 'peaking', q: 1.1 },
+        { freq: 14000, type: 'highshelf' }
+      ]
+      const eqFilters = eqSpecs.map((spec, idx) => {
+        const f = ctx.createBiquadFilter()
+        f.type = spec.type
+        f.frequency.value = spec.freq
+        if (spec.q) f.Q.value = spec.q
+        f.gain.value = this.eqGains[idx] ?? 0
+        return f
+      })
+      for (let i = 0; i < eqFilters.length - 1; i++) {
+        eqFilters[i].connect(eqFilters[i + 1])
+      }
+      eqFilters[eqFilters.length - 1].connect(effectsBus)
+
+      // Connect both decks into the EQ input -> shared effects bus (createMediaElementSource called ONCE per deck!)
       for (const id of ['A', 'B'] as const) {
         const deck = decks[id]
         const source = ctx.createMediaElementSource(deck.audio)
@@ -408,7 +432,7 @@ class AudioEngine {
             ? computeNormalizationGain(deck.lufs, this.loudnessNormalization)
             : 0
         source.connect(deckGain)
-        deckGain.connect(effectsBus)
+        deckGain.connect(eqFilters[0])
         deck.sourceNode = source
         deck.gainNode = deckGain
         deck.audio.volume = 1
@@ -428,6 +452,7 @@ class AudioEngine {
       analyser.connect(ctx.destination)
 
       this.audioCtx = ctx
+      this.eqFilters = eqFilters
       this.effectsBusNode = effectsBus
       this.dryGainNode = dryGain
       this.convolverNode = convolver
@@ -857,10 +882,32 @@ class AudioEngine {
     this.applyGain()
   }
 
-  private applyGain(): void {
-    const effective = this.muted ? 0 : this.volume
+  public setMasterFadeFactor(factor: number, rampSec = 0.05): void {
+    this.masterFadeFactor = Number.isFinite(factor)
+      ? Math.max(0, Math.min(1, factor))
+      : 1
+    this.applyGain(rampSec)
+  }
+
+  public setEqBands(gainsDb: number[]): void {
+    const next = [0, 1, 2, 3, 4].map((i) => {
+      const raw = gainsDb[i]
+      return typeof raw === 'number' && Number.isFinite(raw)
+        ? Math.max(-10, Math.min(10, raw))
+        : 0
+    })
+    this.eqGains = next
+    if (!this.audioCtx || this.eqFilters.length !== 5) return
+    const now = this.audioCtx.currentTime
+    for (let i = 0; i < 5; i++) {
+      this.eqFilters[i].gain.setTargetAtTime(next[i], now, 0.025)
+    }
+  }
+
+  private applyGain(rampSec = 0.015): void {
+    const effective = this.muted ? 0 : this.volume * this.masterFadeFactor
     if (this.gainNode && this.audioCtx) {
-      this.gainNode.gain.setTargetAtTime(effective, this.audioCtx.currentTime, 0.015)
+      this.gainNode.gain.setTargetAtTime(effective, this.audioCtx.currentTime, Math.max(0.008, rampSec))
     } else if (this.decks) {
       this.decks[this.activeDeckId].audio.volume = effective
     }

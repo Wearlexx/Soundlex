@@ -8,8 +8,8 @@ import { getLatestPlayerState } from './ipc'
 export const WIDGET_WIDTH = 360
 export const WIDGET_HEIGHT = 496
 export const PILL_WIDTH = 248
-export const PILL_HEIGHT = 38
-const PILL_BOTTOM_PAD = 5
+export const PILL_HEIGHT = 40
+const PILL_BOTTOM_PAD = 4
 const START_BUTTON_GAP = 10
 const BOUNDS_VERSION = 3
 const DEFAULT_TRAY_OFFSET = 180
