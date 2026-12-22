@@ -1,14 +1,64 @@
 import { app } from 'electron'
 import { spawn, type ChildProcess } from 'child_process'
 import fs from 'fs'
+import http from 'http'
 import net from 'net'
 import path from 'path'
 import { getDbPath } from './db'
 
 const DEFAULT_PORT = 18473
+const MAX_RESTARTS_PER_MINUTE = 5
 let backendProcess: ChildProcess | null = null
 let backendPort = DEFAULT_PORT
 let backendUrl = `http://127.0.0.1:${DEFAULT_PORT}`
+let isStopping = false
+let restartTimestamps: number[] = []
+let restartTimer: ReturnType<typeof setTimeout> | null = null
+
+function probeBackendHealth(url: string, timeoutMs = 1500): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false
+    const finish = (ok: boolean): void => {
+      if (settled) return
+      settled = true
+      resolve(ok)
+    }
+
+    try {
+      const req = http.get(`${url}/api/health`, { timeout: timeoutMs }, (res) => {
+        res.resume()
+        finish(res.statusCode === 200)
+      })
+      req.once('timeout', () => {
+        req.destroy()
+        finish(false)
+      })
+      req.once('error', () => {
+        finish(false)
+      })
+    } catch {
+      finish(false)
+    }
+  })
+}
+
+function scheduleAutoRestart(): void {
+  if (isStopping || restartTimer) return
+  const now = Date.now()
+  restartTimestamps = restartTimestamps.filter((ts) => now - ts < 60_000)
+  if (restartTimestamps.length >= MAX_RESTARTS_PER_MINUTE) {
+    console.warn('[backend] too many restarts in the last minute; pausing auto-restart')
+    return
+  }
+  restartTimestamps.push(now)
+  restartTimer = setTimeout(() => {
+    restartTimer = null
+    if (!isStopping && (!backendProcess || backendProcess.killed)) {
+      console.log('[backend] auto-restarting Python backend...')
+      void startPythonBackend()
+    }
+  }, 1500)
+}
 
 function isPortFree(port: number): Promise<boolean> {
   return new Promise((resolve) => {
@@ -69,6 +119,11 @@ export function getBackendUrl(): string {
 }
 
 export async function startPythonBackend(): Promise<string> {
+  isStopping = false
+  if (restartTimer) {
+    clearTimeout(restartTimer)
+    restartTimer = null
+  }
   if (backendProcess && !backendProcess.killed) {
     return backendUrl
   }
@@ -120,17 +175,57 @@ export async function startPythonBackend(): Promise<string> {
   backendProcess.once('exit', (code) => {
     console.log(`[backend] exited with code ${code ?? 'null'}`)
     backendProcess = null
+    if (!isStopping) {
+      scheduleAutoRestart()
+    }
   })
 
   backendProcess.once('error', (err) => {
     console.error('[backend] failed to start:', err)
     backendProcess = null
+    if (!isStopping) {
+      scheduleAutoRestart()
+    }
   })
 
   return backendUrl
 }
 
+export async function ensurePythonBackend(
+  waitMs = 15000
+): Promise<{ url: string; online: boolean }> {
+  if (await probeBackendHealth(backendUrl, 1500)) {
+    return { url: backendUrl, online: true }
+  }
+
+  isStopping = false
+  if (!backendProcess || backendProcess.killed) {
+    await startPythonBackend()
+  }
+
+  const deadline = Date.now() + waitMs
+  let retriedSpawn = false
+  while (Date.now() < deadline) {
+    if (await probeBackendHealth(backendUrl, 1200)) {
+      return { url: backendUrl, online: true }
+    }
+    if (!isStopping && !retriedSpawn && (!backendProcess || backendProcess.killed)) {
+      retriedSpawn = true
+      await startPythonBackend()
+    }
+    await new Promise((resolve) => setTimeout(resolve, 400))
+  }
+
+  const online = await probeBackendHealth(backendUrl, 1500)
+  return { url: backendUrl, online }
+}
+
 export function stopPythonBackend(): void {
+  isStopping = true
+  if (restartTimer) {
+    clearTimeout(restartTimer)
+    restartTimer = null
+  }
   const proc = backendProcess
   backendProcess = null
   if (!proc || !proc.pid) return

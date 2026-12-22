@@ -5,11 +5,16 @@ import importlib.util
 import subprocess
 import sys
 import threading
+import time
 from typing import Any, Callable
 
 from services.ffmpeg_utils import find_ffmpeg
 
 _install_lock = threading.Lock()
+_cache_lock = threading.Lock()
+_cached_deps: dict[str, Any] | None = None
+_cached_deps_ts: float = 0.0
+_CACHE_TTL_SEC = 60.0
 
 _PACKAGE_MAP: dict[str, str] = {
     "ffmpeg": "imageio-ffmpeg",
@@ -27,7 +32,20 @@ def _pkg_version(dist_name: str) -> str | None:
         return None
 
 
-def check_dependencies() -> dict[str, Any]:
+def check_dependencies(force: bool = False) -> dict[str, Any]:
+    global _cached_deps, _cached_deps_ts
+    now = time.monotonic()
+    if not force:
+        with _cache_lock:
+            if _cached_deps is not None and (now - _cached_deps_ts) < _CACHE_TTL_SEC:
+                return {
+                    "all_ok": _cached_deps["all_ok"],
+                    "missing": list(_cached_deps["missing"]),
+                    "dependencies": {
+                        k: dict(v) for k, v in _cached_deps["dependencies"].items()
+                    },
+                }
+
     ffmpeg_path = find_ffmpeg()
     ffmpeg_info = {
         "name": "ffmpeg",
@@ -58,10 +76,18 @@ def check_dependencies() -> dict[str, Any]:
         "spotdl": spotdl_info,
     }
     missing = [key for key, info in deps.items() if not info["available"]]
-    return {
+    result = {
         "all_ok": len(missing) == 0,
         "missing": missing,
         "dependencies": deps,
+    }
+    with _cache_lock:
+        _cached_deps = result
+        _cached_deps_ts = now
+    return {
+        "all_ok": result["all_ok"],
+        "missing": list(result["missing"]),
+        "dependencies": {k: dict(v) for k, v in result["dependencies"].items()},
     }
 
 
@@ -111,7 +137,10 @@ def install_dependencies(
             raise RuntimeError(f"Ошибка установки зависимостей: {err or 'неизвестная ошибка pip'}")
 
         importlib.invalidate_caches()
-        updated = check_dependencies()
+        with _cache_lock:
+            _cached_deps = None
+            _cached_deps_ts = 0.0
+        updated = check_dependencies(force=True)
         if progress_cb:
             progress_cb("done" if updated["all_ok"] else "partial", "Зависимости проверены")
         return updated

@@ -264,11 +264,12 @@ def download_youtube_track(
                 raise last_exc
             raise RuntimeError("yt-dlp не вернул данные о треке")
 
-        # Handle ytsearch1: returning a playlist wrapper with 1 entry
-        if "entries" in info and info["entries"]:
-            info = next((e for e in info["entries"] if e), None)
-            if not info:
+        # Handle ytsearch1: / scsearch1: returning a playlist wrapper (including empty entries)
+        if "entries" in info:
+            entries = [e for e in (info.get("entries") or []) if e]
+            if not entries:
                 raise RuntimeError("Не удалось найти подходящее аудио")
+            info = entries[0]
 
         mp3_candidates = list(tmp_dir.glob("*.mp3"))
         if not mp3_candidates:

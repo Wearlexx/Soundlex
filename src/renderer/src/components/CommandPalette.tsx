@@ -84,7 +84,7 @@ export function CommandPalette({
       {
         id: 'act-karaoke',
         group: 'Действия',
-        title: 'Караоке — синхронный текст песни',
+        title: 'Текст песни — синхронный показ',
         subtitle: 'Вывод текста в такт песне в полном экране (L)',
         icon: <Mic2 className="h-4 w-4 text-violet-400" />,
         run: () => void window.api.screensaver.openWithKaraoke()

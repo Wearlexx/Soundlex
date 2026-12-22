@@ -362,8 +362,8 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
               type="button"
               onClick={() => void window.api.screensaver.openWithKaraoke()}
               disabled={!currentTrack}
-              title="Караоке — синхронный текст песни"
-              aria-label="Караоке"
+              title="Текст песни — синхронно в такт"
+              aria-label="Текст песни"
               className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-violet-500/20 hover:text-violet-200 disabled:opacity-40"
             >
               <Mic2 className="h-3.5 w-3.5" />

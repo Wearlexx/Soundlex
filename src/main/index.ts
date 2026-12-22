@@ -39,6 +39,11 @@ let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 let isQuitting = false
 
+app.setName('Soundlex')
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.soundlex.app')
+}
+
 const singleInstanceLock = isSmokeTest ? true : app.requestSingleInstanceLock()
 
 if (!singleInstanceLock) {
@@ -252,6 +257,7 @@ function resolveWindowIcon(): string | undefined {
 function createMainWindow(): BrowserWindow {
   const iconPath = resolveWindowIcon()
   const win = new BrowserWindow({
+    title: 'Soundlex',
     width: 1280,
     height: 820,
     minWidth: 960,

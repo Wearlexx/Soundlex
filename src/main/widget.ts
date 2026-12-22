@@ -477,6 +477,7 @@ export function createWidgetWindow(): BrowserWindow {
 
   const pos = getInitialPosition()
   const win = new BrowserWindow({
+    title: 'Soundlex',
     width: WIDGET_WIDTH,
     height: WIDGET_HEIGHT,
     x: pos.x,

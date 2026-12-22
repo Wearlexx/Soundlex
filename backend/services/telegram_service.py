@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import re
+import time
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 import mutagen
@@ -28,10 +29,27 @@ _NON_AUDIO_EXTENSIONS = (
     ".pdf", ".zip", ".rar", ".7z", ".apk", ".exe", ".dmg", ".doc", ".docx",
     ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".json", ".csv", ".jpg", ".jpeg",
     ".png", ".webp", ".gif", ".mp4", ".mov", ".mkv", ".avi", ".webm",
+    ".torrent", ".iso", ".msi", ".bat", ".sh", ".py", ".js", ".ts", ".html",
+    ".xml", ".svg", ".psd", ".ai", ".bin", ".dat", ".db", ".sqlite", ".cfg",
+    ".ini", ".lua", ".jar", ".deb", ".rpm", ".tar", ".gz", ".bz2", ".xz",
+    ".epub", ".fb2", ".djvu", ".rtf", ".odt", ".ods", ".key", ".sketch",
+    ".fig", ".blend", ".obj", ".fbx", ".stl", ".ttf", ".otf", ".woff", ".woff2",
+    ".ico", ".bmp", ".tiff", ".heic", ".3gp", ".flv", ".wmv", ".m4v",
+    ".srt", ".ass", ".vtt", ".lrc",
 )
 _DURATION_RE = re.compile(r"\b(\d{1,2}):(\d{2})(?::(\d{2}))?\b")
 _SIZE_RE = re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:kb|mb|gb|кб|мб|гб|b)\b", re.IGNORECASE)
+_TRAILING_EXT_RE = re.compile(r"\.([a-z0-9]{2,5})$", re.IGNORECASE)
+_NOISE_HANDLE_RE = re.compile(r"(?<!\w)@[A-Za-z0-9_]{3,}\b")
+_NOISE_TAG_RE = re.compile(r"(?<!\w)#[^\s#]+")
+_NOISE_BITRATE_RE = re.compile(r"[\(\[]?\s*(?:128|192|256|320)\s*(?:kbps|кбит/с|кб/с)\s*[\)\]]?", re.IGNORECASE)
 _DATA_POST_RE = re.compile(r"^([^/]+)/(\d+)$")
+_RETRY_STATUS_CODES = {429, 500, 502, 503, 504}
+_RETRY_BACKOFFS = (1.0, 2.0, 3.5)
+
+_TG_CONNECT_ERR_MSG = (
+    "Не удалось подключиться к Telegram (t.me). Проверьте интернет, VPN или укажите HTTP/SOCKS5 прокси в Настройках"
+)
 
 _USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -40,16 +58,49 @@ _USER_AGENT = (
 )
 
 
-def _make_client(proxy: str | None = None, timeout: float = 15.0) -> httpx.Client:
+def _make_client(proxy: str | None = None, timeout: float = 25.0) -> httpx.Client:
     return httpx.Client(
         headers={
             "User-Agent": _USER_AGENT,
             "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
         },
         follow_redirects=True,
-        timeout=httpx.Timeout(timeout, connect=8.0),
+        timeout=httpx.Timeout(timeout, connect=12.0),
         proxy=(proxy or "").strip() or None,
     )
+
+
+def _http_get_with_retry(
+    client: httpx.Client,
+    url: str,
+    retries: int = 3,
+) -> httpx.Response:
+    last_exc: Exception | None = None
+    last_resp: httpx.Response | None = None
+    for attempt in range(max(1, retries)):
+        try:
+            resp = client.get(url)
+            if resp.status_code not in _RETRY_STATUS_CODES or attempt >= retries - 1:
+                return resp
+            last_resp = resp
+            retry_after = resp.headers.get("retry-after")
+            delay = _RETRY_BACKOFFS[min(attempt, len(_RETRY_BACKOFFS) - 1)]
+            if retry_after:
+                try:
+                    delay = min(10.0, max(0.5, float(retry_after)))
+                except ValueError:
+                    pass
+            time.sleep(delay)
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            last_exc = exc
+            if attempt >= retries - 1:
+                raise
+            time.sleep(_RETRY_BACKOFFS[min(attempt, len(_RETRY_BACKOFFS) - 1)])
+    if last_resp is not None:
+        return last_resp
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError(_TG_CONNECT_ERR_MSG)
 
 
 def _parse_duration_sec(text: str) -> float:
@@ -73,22 +124,33 @@ def _strip_audio_ext(name: str) -> str:
     return clean
 
 
+def _clean_trailing_noise(text: str) -> str:
+    cleaned = _NOISE_HANDLE_RE.sub(" ", text or "")
+    cleaned = _NOISE_TAG_RE.sub(" ", cleaned)
+    cleaned = _NOISE_BITRATE_RE.sub(" ", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" -–—•·,|/")
+    return cleaned
+
+
+def _clean_search_query(text: str) -> str:
+    cleaned = _strip_audio_ext(text or "")
+    cleaned = _clean_trailing_noise(cleaned)
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
+
+
 def _split_artist_title(raw_title: str, raw_extra: str = "") -> tuple[str, str]:
-    title_clean = _strip_audio_ext(raw_title)
+    title_clean = _clean_trailing_noise(_strip_audio_ext(raw_title))
     # Remove file size / duration noise from extra metadata
     extra_clean = _SIZE_RE.sub(" ", raw_extra or "")
     extra_clean = _DURATION_RE.sub(" ", extra_clean)
     extra_clean = re.sub(r"[•·,|/]+", " ", extra_clean)
-    extra_clean = re.sub(r"\s{2,}", " ", extra_clean).strip(" -–—")
+    extra_clean = _clean_trailing_noise(extra_clean)
 
-    if " - " in title_clean:
-        left, right = title_clean.split(" - ", 1)
-        if left.strip() and right.strip():
-            return right.strip(), left.strip()
-    if " — " in title_clean:
-        left, right = title_clean.split(" — ", 1)
-        if left.strip() and right.strip():
-            return right.strip(), left.strip()
+    for sep in (" - ", " — ", " – "):
+        if sep in title_clean:
+            left, right = title_clean.split(sep, 1)
+            if left.strip() and right.strip():
+                return right.strip(), left.strip()
 
     if extra_clean and len(extra_clean) <= 64 and not extra_clean.isdigit():
         return title_clean or "Telegram Audio", extra_clean
@@ -126,25 +188,51 @@ def _extract_audios_from_message(
     found: list[dict[str, Any]] = []
     seen_audio_keys: set[str] = set()
 
-    # 1. Audio/document blocks (.tgme_widget_message_document / _wrap)
-    doc_blocks = msg_el.select(".tgme_widget_message_document")
+    # 1. Audio/document blocks (.tgme_widget_message_document / _audio / _voice)
+    raw_doc_blocks = msg_el.select(
+        ".tgme_widget_message_document, .tgme_widget_message_audio, .tgme_widget_message_voice"
+    )
+    doc_blocks: list[Tag] = []
+    seen_block_ids: set[int] = set()
+    for block in raw_doc_blocks:
+        # Skip nested matches inside an already-selected container
+        parent_match = block.find_parent(
+            class_=["tgme_widget_message_document", "tgme_widget_message_audio", "tgme_widget_message_voice"]
+        )
+        if parent_match is not None and parent_match in raw_doc_blocks:
+            continue
+        bid = id(block)
+        if bid in seen_block_ids:
+            continue
+        seen_block_ids.add(bid)
+        doc_blocks.append(block)
+
     for idx, doc in enumerate(doc_blocks):
-        title_el = doc.select_one(".tgme_widget_message_document_title")
-        extra_el = doc.select_one(".tgme_widget_message_document_extra")
+        title_el = (
+            doc.select_one(".tgme_widget_message_document_title")
+            or doc.select_one(".tgme_widget_message_audio_title")
+        )
+        extra_el = (
+            doc.select_one(".tgme_widget_message_document_extra")
+            or doc.select_one(".tgme_widget_message_audio_extra")
+            or doc.select_one(".tgme_widget_message_voice_duration")
+        )
         raw_title = title_el.get_text(" ", strip=True) if title_el else ""
         raw_extra = extra_el.get_text(" ", strip=True) if extra_el else ""
 
         audio_tag = doc.select_one("audio")
         source_tag = audio_tag.select_one("source") if audio_tag else None
         audio_url = None
-        if audio_tag and audio_tag.get("src"):
-            cand = str(audio_tag["src"]).strip()
+        for cand_raw in (
+            audio_tag.get("src") if audio_tag else None,
+            audio_tag.get("data-src") if audio_tag else None,
+            source_tag.get("src") if source_tag else None,
+            doc.get("data-src"),
+        ):
+            cand = str(cand_raw or "").strip()
             if _is_direct_media_url(cand):
                 audio_url = cand
-        elif source_tag and source_tag.get("src"):
-            cand = str(source_tag["src"]).strip()
-            if _is_direct_media_url(cand):
-                audio_url = cand
+                break
 
         # Also check direct href on document link/wrap if pointing to CDN media
         if not audio_url:
@@ -155,18 +243,34 @@ def _extract_audios_from_message(
                     audio_url = href
                     break
 
-        classes = " ".join(doc.get("class") or []).lower()
-        lower_title = raw_title.lower()
-        is_explicit_non_audio = any(lower_title.endswith(ext) for ext in _NON_AUDIO_EXTENSIONS)
+        class_parts: list[str] = list(doc.get("class") or [])
+        wrap_parent = doc.find_parent(class_="tgme_widget_message_document_wrap")
+        if wrap_parent:
+            class_parts.extend(wrap_parent.get("class") or [])
+        icon_el = doc.select_one(".tgme_widget_message_document_icon")
+        if icon_el:
+            class_parts.extend(icon_el.get("class") or [])
+        classes = " ".join(class_parts).lower()
+
+        lower_title = raw_title.lower().strip()
+        ext_match = _TRAILING_EXT_RE.search(lower_title)
+        trailing_ext = f".{ext_match.group(1).lower()}" if ext_match else ""
+        is_explicit_non_audio = bool(trailing_ext and trailing_ext in _NON_AUDIO_EXTENSIONS)
+        is_explicit_audio_ext = bool(trailing_ext and trailing_ext in _AUDIO_EXTENSIONS)
+
         if is_explicit_non_audio and not audio_url:
             continue
 
+        # Telegram renders ID3-tagged music files on t.me/s/ without file extensions (often size-only in extra)
+        has_no_extension_title = bool(raw_title.strip()) and not trailing_ext
         is_audio = (
             bool(audio_url)
             or "audio" in classes
             or "music" in classes
-            or any(lower_title.endswith(ext) for ext in _AUDIO_EXTENSIONS)
-            or (bool(_DURATION_RE.search(raw_extra)) and not is_explicit_non_audio)
+            or "voice" in classes
+            or is_explicit_audio_ext
+            or bool(_DURATION_RE.search(raw_extra))
+            or has_no_extension_title
         )
         if not is_audio:
             continue
@@ -192,11 +296,13 @@ def _extract_audios_from_message(
             }
         )
 
-    # 2. Standalone <audio src="..."> tags outside .tgme_widget_message_document
+    # 2. Standalone <audio src="..."> tags outside selected doc/audio/voice blocks
     for audio_tag in msg_el.select("audio"):
-        if audio_tag.find_parent(class_="tgme_widget_message_document"):
+        if audio_tag.find_parent(
+            class_=["tgme_widget_message_document", "tgme_widget_message_audio", "tgme_widget_message_voice"]
+        ):
             continue
-        src = str(audio_tag.get("src") or "").strip()
+        src = str(audio_tag.get("src") or audio_tag.get("data-src") or "").strip()
         if not src:
             source_el = audio_tag.select_one("source[src]")
             if source_el:
@@ -243,17 +349,43 @@ def _parse_channel_page(html: str, username: str) -> dict[str, Any]:
             "channel_title": "",
             "avatar_url": None,
             "min_msg_id": None,
+            "more_before_id": None,
             "tracks": [],
+            "message_count": 0,
         }
 
     if not channel_title:
         channel_title = username
 
+    more_before_id: int | None = None
+    more_el = soup.select_one("a.tme_messages_more")
+    if more_el:
+        raw_before = str(more_el.get("data-before") or "").strip()
+        if raw_before.isdigit():
+            more_before_id = int(raw_before)
+        else:
+            href = str(more_el.get("href") or "").strip()
+            if href:
+                qs = parse_qs(urlparse(href).query)
+                before_vals = qs.get("before") or []
+                if before_vals and before_vals[0].isdigit():
+                    more_before_id = int(before_vals[0])
+
     min_msg_id: int | None = None
     tracks: list[dict[str, Any]] = []
+    username_lower = username.lower()
     for msg_el in messages:
+        if msg_el.find_parent(class_="tgme_channel_info"):
+            continue
+        data_post = str(msg_el.get("data-post") or "").strip()
+        m_post = _DATA_POST_RE.match(data_post)
         msg_id, items = _extract_audios_from_message(msg_el, username, channel_title)
-        if msg_id is not None and (min_msg_id is None or msg_id < min_msg_id):
+        if (
+            msg_id is not None
+            and m_post
+            and m_post.group(1).lower() == username_lower
+            and (min_msg_id is None or msg_id < min_msg_id)
+        ):
             min_msg_id = msg_id
         tracks.extend(items)
 
@@ -262,6 +394,7 @@ def _parse_channel_page(html: str, username: str) -> dict[str, Any]:
         "channel_title": channel_title,
         "avatar_url": avatar_url,
         "min_msg_id": min_msg_id,
+        "more_before_id": more_before_id,
         "tracks": tracks,
         "message_count": len(messages),
     }
@@ -298,7 +431,10 @@ def inspect_telegram(
                 f"https://t.me/{username}/{msg_id}?embed=1",
                 f"https://t.me/s/{username}/{msg_id}",
             ):
-                resp = client.get(candidate_url)
+                try:
+                    resp = _http_get_with_retry(client, candidate_url)
+                except (httpx.TimeoutException, httpx.TransportError) as exc:
+                    raise ValueError(_TG_CONNECT_ERR_MSG) from exc
                 if resp.status_code == 200 and "tgme_widget_message" in resp.text:
                     html = resp.text
                     break
@@ -330,7 +466,10 @@ def inspect_telegram(
 
         # 2. Whole public channel: https://t.me/s/<username>
         first_url = f"https://t.me/s/{username}"
-        resp = client.get(first_url)
+        try:
+            resp = _http_get_with_retry(client, first_url)
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            raise ValueError(_TG_CONNECT_ERR_MSG) from exc
         final_path = urlparse(str(resp.url)).path.lower()
         # Telegram redirects private or preview-disabled channels away from /s/<username>
         if resp.status_code >= 400 or "/s/" not in final_path:
@@ -354,22 +493,27 @@ def inspect_telegram(
                 all_tracks.append(item)
 
         _append_page_tracks(page["tracks"])
-        before_id = page["min_msg_id"]
-        max_pages = 60
+        before_id = page["more_before_id"] or page["min_msg_id"]
+        max_pages = 120
 
         for _ in range(max_pages - 1):
             if limit is not None and len(all_tracks) >= limit:
                 break
             if not before_id or before_id <= 1:
                 break
-            p_resp = client.get(f"https://t.me/s/{username}?before={before_id}")
+            try:
+                p_resp = _http_get_with_retry(client, f"https://t.me/s/{username}?before={before_id}")
+            except (httpx.TimeoutException, httpx.TransportError):
+                if all_tracks:
+                    break
+                raise ValueError(_TG_CONNECT_ERR_MSG)
             if p_resp.status_code != 200:
                 break
             next_page = _parse_channel_page(p_resp.text, username)
             if not next_page["message_count"]:
                 break
             _append_page_tracks(next_page["tracks"])
-            next_before = next_page["min_msg_id"]
+            next_before = next_page["more_before_id"] or next_page["min_msg_id"]
             if not next_before or next_before >= before_id:
                 break
             before_id = next_before
@@ -501,13 +645,14 @@ def download_telegram_track(
     # One quick embed probe if audio_url wasn't in the channel feed page
     if not audio_url and track_meta.get("embed_url"):
         try:
-            with _make_client(proxy=proxy, timeout=10.0) as client:
-                r = client.get(str(track_meta["embed_url"]))
+            with _make_client(proxy=proxy, timeout=15.0) as client:
+                r = _http_get_with_retry(client, str(track_meta["embed_url"]), retries=2)
                 if r.status_code == 200:
                     soup = BeautifulSoup(r.text, "html.parser")
-                    audio_tag = soup.select_one("audio[src]") or soup.select_one("audio source[src]")
-                    if audio_tag and _is_direct_media_url(str(audio_tag.get("src") or "")):
-                        audio_url = str(audio_tag["src"]).strip()
+                    audio_tag = soup.select_one("audio[src]") or soup.select_one("audio[data-src]") or soup.select_one("audio source[src]")
+                    cand = str((audio_tag.get("src") or audio_tag.get("data-src") or "") if audio_tag else "").strip()
+                    if cand and _is_direct_media_url(cand):
+                        audio_url = cand
         except Exception:
             audio_url = None
 
@@ -555,20 +700,53 @@ def download_telegram_track(
             "source_url": source_url or audio_url,
         }
 
-    # Smart fallback when Telegram web preview hides the direct CDN URL for a document
-    query = f"{artist} {title}".strip() if artist != "Unknown Artist" else title
-    cb("Поиск аудиопотока...", 10.0)
-    result = download_youtube_track(
-        url=f"ytsearch1:{query} audio",
-        music_dir=music_dir,
-        covers_dir=covers_dir,
-        proxy=proxy,
-        progress_cb=cb,
-        override_title=title,
-        override_artist=artist,
-        override_album=album,
-        crop_cover_square=True,
-    )
-    if source_url:
-        result["source_url"] = source_url
-    return result
+    # Smart multi-source fallback when Telegram web preview hides the direct CDN URL for a document
+    clean_title = _clean_search_query(title) or title
+    clean_artist = "" if artist.lower() == "unknown artist" else _clean_search_query(artist)
+
+    raw_candidates: list[str] = []
+    if clean_artist:
+        raw_candidates.append(f"ytsearch1:{clean_artist} {clean_title}")
+        raw_candidates.append(f"scsearch1:{clean_artist} {clean_title}")
+        raw_candidates.append(f"ytsearch1:{clean_artist} {clean_title} audio")
+    raw_candidates.append(f"ytsearch1:{clean_title}")
+    raw_candidates.append(f"scsearch1:{clean_title}")
+
+    search_targets: list[str] = []
+    seen_targets: set[str] = set()
+    for target in raw_candidates:
+        norm = target.lower().strip()
+        if norm and norm not in seen_targets:
+            seen_targets.add(norm)
+            search_targets.append(target)
+
+    last_exc: Exception | None = None
+    for idx, search_url in enumerate(search_targets):
+        stage_label = (
+            "Поиск аудиопотока..."
+            if idx == 0
+            else "Поиск на SoundCloud..."
+            if search_url.startswith("scsearch")
+            else "Повторный поиск аудио..."
+        )
+        cb(stage_label, min(20.0, 8.0 + idx * 3.0))
+        try:
+            result = download_youtube_track(
+                url=search_url,
+                music_dir=music_dir,
+                covers_dir=covers_dir,
+                proxy=proxy,
+                progress_cb=cb,
+                override_title=title,
+                override_artist=artist,
+                override_album=album,
+                crop_cover_square=True,
+            )
+            if source_url:
+                result["source_url"] = source_url
+            return result
+        except Exception as exc:
+            last_exc = exc
+            continue
+
+    raise RuntimeError(f"Не удалось найти трек «{title}» на YouTube и SoundCloud") from last_exc

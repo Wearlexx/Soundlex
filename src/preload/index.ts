@@ -182,7 +182,8 @@ const api: ElectronAPI = {
     selectDirectory: () => ipcRenderer.invoke('dialog:select-directory')
   },
   backend: {
-    getUrl: () => ipcRenderer.invoke('backend:get-url')
+    getUrl: () => ipcRenderer.invoke('backend:get-url'),
+    ensure: () => ipcRenderer.invoke('backend:ensure')
   },
   tracks: {
     getAll: () => ipcRenderer.invoke('tracks:get-all'),

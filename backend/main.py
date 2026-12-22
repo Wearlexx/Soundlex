@@ -80,9 +80,11 @@ app.add_middleware(
 
 @app.get("/api/health", response_model=HealthResponse)
 async def health() -> HealthResponse:
-    settings = load_settings()
-    ffmpeg = find_ffmpeg()
-    deps_status = check_dependencies()
+    settings, ffmpeg, deps_status = await asyncio.gather(
+        asyncio.to_thread(load_settings),
+        asyncio.to_thread(find_ffmpeg),
+        asyncio.to_thread(check_dependencies),
+    )
     return HealthResponse(
         status="ok",
         port=DEFAULT_PORT,
@@ -97,7 +99,8 @@ async def health() -> HealthResponse:
 
 @app.get("/api/dependencies", response_model=DependenciesStatus)
 async def get_dependencies() -> DependenciesStatus:
-    return DependenciesStatus(**check_dependencies())
+    status = await asyncio.to_thread(check_dependencies, True)
+    return DependenciesStatus(**status)
 
 
 @app.post("/api/dependencies/install", response_model=DependenciesStatus)

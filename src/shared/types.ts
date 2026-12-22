@@ -284,6 +284,7 @@ export interface ElectronAPI {
   }
   backend: {
     getUrl: () => Promise<string>
+    ensure: () => Promise<{ url: string; online: boolean }>
   }
   tracks: {
     getAll: () => Promise<Track[]>

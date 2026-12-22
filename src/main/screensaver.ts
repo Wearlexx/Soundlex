@@ -124,6 +124,7 @@ export function openScreensaverWindow(options?: {
   const bounds = getTargetDisplayBounds()
   const iconPath = resolveScreensaverIcon()
   const win = new BrowserWindow({
+    title: 'Soundlex',
     x: bounds.x,
     y: bounds.y,
     width: bounds.width,

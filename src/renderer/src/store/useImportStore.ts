@@ -99,6 +99,7 @@ interface ImportState {
   initialized: boolean
 
   initBackend: () => Promise<void>
+  ensureBackendOnline: () => Promise<boolean>
   checkHealth: () => Promise<boolean>
   checkDependencies: () => Promise<void>
   installMissingDependencies: (packages?: string[]) => Promise<void>
@@ -114,6 +115,8 @@ let ws: WebSocket | null = null
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 let healthPollTimer: ReturnType<typeof setTimeout> | null = null
 let channelProgressClearTimer: ReturnType<typeof setTimeout> | null = null
+let offlineFailures = 0
+let settingsLoaded = false
 const notifiedErrorIds = new Set<string>()
 
 export const useImportStore = create<ImportState>((set, get) => {
@@ -139,6 +142,74 @@ export const useImportStore = create<ImportState>((set, get) => {
     })
   }
 
+  const scheduleReconnect = (delayMs?: number): void => {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer)
+      reconnectTimer = null
+    }
+    if (healthPollTimer) {
+      clearTimeout(healthPollTimer)
+      healthPollTimer = null
+    }
+    const wait =
+      typeof delayMs === 'number'
+        ? delayMs
+        : Math.min(5000, 1500 + offlineFailures * 700)
+
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null
+      void (async () => {
+        try {
+          if (typeof window !== 'undefined' && window.api?.backend?.getUrl) {
+            const url = await window.api.backend.getUrl()
+            if (url && url !== get().backendUrl) {
+              set({ backendUrl: url })
+            }
+          }
+        } catch {
+          // Keep current URL
+        }
+
+        const online = await get().checkHealth()
+        if (online) {
+          offlineFailures = 0
+          if (!settingsLoaded) {
+            await get().loadSettings()
+          }
+          connectWebSocket(get().backendUrl)
+          return
+        }
+
+        offlineFailures += 1
+        if (offlineFailures % 3 === 0) {
+          try {
+            if (typeof window !== 'undefined' && window.api?.backend?.ensure) {
+              const res = await window.api.backend.ensure()
+              if (res?.url && res.url !== get().backendUrl) {
+                set({ backendUrl: res.url })
+              }
+              if (res?.online) {
+                const rechecked = await get().checkHealth()
+                if (rechecked) {
+                  offlineFailures = 0
+                  if (!settingsLoaded) {
+                    await get().loadSettings()
+                  }
+                  connectWebSocket(get().backendUrl)
+                  return
+                }
+              }
+            }
+          } catch {
+            // Will retry on next tick
+          }
+        }
+
+        scheduleReconnect()
+      })()
+    }, wait)
+  }
+
   const connectWebSocket = (baseUrl: string): void => {
     if (typeof WebSocket === 'undefined') return
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
@@ -151,6 +222,7 @@ export const useImportStore = create<ImportState>((set, get) => {
       ws = socket
 
       socket.onopen = () => {
+        offlineFailures = 0
         set({ backendOnline: true })
       }
 
@@ -310,12 +382,7 @@ export const useImportStore = create<ImportState>((set, get) => {
       socket.onclose = () => {
         if (ws === socket) ws = null
         set({ backendOnline: false })
-        if (reconnectTimer) clearTimeout(reconnectTimer)
-        reconnectTimer = setTimeout(() => {
-          void get().checkHealth().then((online) => {
-            if (online) connectWebSocket(get().backendUrl)
-          })
-        }, 2500)
+        scheduleReconnect(2000)
       }
 
       socket.onerror = () => {
@@ -365,30 +432,48 @@ export const useImportStore = create<ImportState>((set, get) => {
         // Keep default URL
       }
 
-      const attemptConnect = async (retriesLeft: number): Promise<void> => {
-        const online = await get().checkHealth()
-        if (online) {
-          await get().loadSettings()
-          await get().checkDependencies()
-          connectWebSocket(get().backendUrl)
-          return
-        }
-        if (retriesLeft > 0) {
-          healthPollTimer = setTimeout(() => {
-            void attemptConnect(retriesLeft - 1)
-          }, 1200)
-        }
-      }
-
-      await attemptConnect(10)
-      if (!get().backendOnline) {
+      const online = await get().checkHealth()
+      if (online) {
+        offlineFailures = 0
+        await get().loadSettings()
+        await get().checkDependencies()
         connectWebSocket(get().backendUrl)
+        return
       }
+      scheduleReconnect(800)
+    },
+
+    ensureBackendOnline: async () => {
+      try {
+        if (typeof window !== 'undefined' && window.api?.backend?.ensure) {
+          const res = await window.api.backend.ensure()
+          if (res?.url && res.url !== get().backendUrl) {
+            set({ backendUrl: res.url })
+          }
+        }
+      } catch {
+        // Fallback to direct health check
+      }
+      const online = await get().checkHealth()
+      if (online) {
+        offlineFailures = 0
+        if (!settingsLoaded) {
+          await get().loadSettings()
+        }
+        connectWebSocket(get().backendUrl)
+      } else {
+        scheduleReconnect(1500)
+      }
+      return online
     },
 
     checkHealth: async () => {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 4000)
       try {
-        const res = await fetch(`${get().backendUrl}/api/health`)
+        const res = await fetch(`${get().backendUrl}/api/health`, {
+          signal: controller.signal
+        })
         if (!res.ok) {
           set({ backendOnline: false })
           return false
@@ -418,6 +503,8 @@ export const useImportStore = create<ImportState>((set, get) => {
       } catch {
         set({ backendOnline: false })
         return false
+      } finally {
+        clearTimeout(timer)
       }
     },
 
@@ -479,6 +566,7 @@ export const useImportStore = create<ImportState>((set, get) => {
         const res = await fetch(`${get().backendUrl}/api/settings`)
         if (!res.ok) return
         const data = (await res.json()) as BackendSettings
+        settingsLoaded = true
         set({ settings: data })
       } catch {
         // Backend offline
@@ -507,8 +595,8 @@ export const useImportStore = create<ImportState>((set, get) => {
 
     importUrl: async (url, limit) => {
       set({ isSubmitting: true })
-      try {
-        const res = await fetch(`${get().backendUrl}/api/import`, {
+      const doImport = async (): Promise<Response> => {
+        return fetch(`${get().backendUrl}/api/import`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -516,6 +604,29 @@ export const useImportStore = create<ImportState>((set, get) => {
             limit: typeof limit === 'number' && limit > 0 ? limit : null
           })
         })
+      }
+
+      try {
+        if (!get().backendOnline) {
+          await get().ensureBackendOnline()
+        }
+
+        let res: Response
+        try {
+          res = await doImport()
+        } catch (firstErr) {
+          if (firstErr instanceof TypeError) {
+            const recovered = await get().ensureBackendOnline()
+            if (recovered) {
+              res = await doImport()
+            } else {
+              throw firstErr
+            }
+          } else {
+            throw firstErr
+          }
+        }
+
         const data = (await res.json().catch(() => ({}))) as ImportResultPayload & {
           detail?: string
         }
@@ -566,10 +677,33 @@ export const useImportStore = create<ImportState>((set, get) => {
       set((state) => ({
         syncingPlaylistIds: { ...state.syncingPlaylistIds, [playlistId]: true }
       }))
-      try {
-        const res = await fetch(`${get().backendUrl}/api/sync-playlist/${playlistId}`, {
+      const doSync = async (): Promise<Response> => {
+        return fetch(`${get().backendUrl}/api/sync-playlist/${playlistId}`, {
           method: 'POST'
         })
+      }
+
+      try {
+        if (!get().backendOnline) {
+          await get().ensureBackendOnline()
+        }
+
+        let res: Response
+        try {
+          res = await doSync()
+        } catch (firstErr) {
+          if (firstErr instanceof TypeError) {
+            const recovered = await get().ensureBackendOnline()
+            if (recovered) {
+              res = await doSync()
+            } else {
+              throw firstErr
+            }
+          } else {
+            throw firstErr
+          }
+        }
+
         const data = (await res.json().catch(() => ({}))) as { detail?: string }
         if (!res.ok) {
           throw new Error(data.detail || 'Не удалось синхронизировать плейлист')

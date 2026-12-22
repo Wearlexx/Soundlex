@@ -26,7 +26,7 @@ import {
   updateThemeConfig
 } from './theme'
 import { collectAudioFiles, extractTrackMetadata } from './metadata'
-import { getBackendUrl } from './backend'
+import { ensurePythonBackend, getBackendUrl } from './backend'
 import {
   getDiscordConfig,
   getDiscordStatus,
@@ -540,6 +540,10 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
   // App info & backend
   ipcMain.handle('backend:get-url', (): string => {
     return getBackendUrl()
+  })
+
+  ipcMain.handle('backend:ensure', async (): Promise<{ url: string; online: boolean }> => {
+    return ensurePythonBackend()
   })
 
   ipcMain.handle('dialog:select-directory', async (): Promise<string | null> => {

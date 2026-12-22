@@ -2,6 +2,7 @@ appId: com.soundlex.app
 productName: Soundlex
 compression: normal
 npmRebuild: false
+afterPack: build/afterPack.cjs
 directories:
   buildResources: build
   output: dist

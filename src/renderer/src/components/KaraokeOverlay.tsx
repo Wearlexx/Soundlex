@@ -165,10 +165,10 @@ export function KaraokeOverlay({
             {lyrics?.synced
               ? lyrics.source === 'local-lrc'
                 ? 'Синхр. (.lrc)'
-                : 'Синхр. караоке'
+                : 'Синхр. текст'
               : lyrics?.found
                 ? 'Без таймкодов'
-                : 'Караоке'}
+                : 'Текст песни'}
           </span>
         </span>
 
@@ -219,8 +219,8 @@ export function KaraokeOverlay({
         <button
           type="button"
           onClick={onClose}
-          title="Выключить караоке (L)"
-          aria-label="Закрыть караоке"
+          title="Скрыть текст песни (L)"
+          aria-label="Закрыть текст песни"
           className="flex h-6 w-6 items-center justify-center rounded-full bg-white/[0.08] text-white/80 transition-colors hover:bg-red-500/70 hover:text-white"
         >
           <X className="h-3 w-3" />

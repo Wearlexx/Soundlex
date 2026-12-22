@@ -109,7 +109,14 @@ def format_user_error(exc: Exception | str) -> str:
     ):
         return "Трек недоступен, удалён или ограничен на площадке"
 
-    if any(tok in lower for tok in ("ffmpeg", "no such file", "ffprobe")):
+    if (
+        "ffprobe and ffmpeg not found" in lower
+        or "ffmpeg not found" in lower
+        or "ffmpeg is not installed" in lower
+        or "cannot find ffmpeg" in lower
+        or "ffprobe not found" in lower
+        or ("no such file" in lower and ("ffmpeg" in lower or "ffprobe" in lower))
+    ):
         return "Не найден ffmpeg — установите зависимости в настройках"
 
     if any(

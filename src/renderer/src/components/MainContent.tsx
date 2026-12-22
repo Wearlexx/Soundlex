@@ -410,6 +410,7 @@ function ImportUrlView(): React.JSX.Element {
   const addTrackFromUrl = useAppStore((s) => s.addTrackFromUrl)
   const setActiveView = useAppStore((s) => s.setActiveView)
   const backendOnline = useImportStore((s) => s.backendOnline)
+  const ensureBackendOnline = useImportStore((s) => s.ensureBackendOnline)
   const isSubmitting = useImportStore((s) => s.isSubmitting)
   const importUrl = useImportStore((s) => s.importUrl)
 
@@ -495,20 +496,22 @@ function ImportUrlView(): React.JSX.Element {
           </p>
         </div>
 
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium ${
-            backendOnline
-              ? 'bg-[#1DB954]/15 text-[#4ae07f]'
-              : 'bg-amber-500/15 text-amber-300'
-          }`}
-        >
-          <span
-            className={`h-1.5 w-1.5 rounded-full ${
-              backendOnline ? 'bg-[#1DB954]' : 'bg-amber-400'
-            }`}
-          />
-          {backendOnline ? 'FastAPI Онлайн' : 'Ожидание бэкенда...'}
-        </span>
+        {backendOnline ? (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#1DB954]/15 px-3 py-1 text-[11px] font-medium text-[#4ae07f]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#1DB954]" />
+            FastAPI Онлайн
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={() => void ensureBackendOnline()}
+            title="Нажмите, чтобы переподключить сервер загрузки"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-amber-500/15 px-3 py-1 text-[11px] font-medium text-amber-300 transition-colors hover:bg-amber-500/25"
+          >
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-400" />
+            Ожидание бэкенда...
+          </button>
+        )}
       </div>
 
       {/* Main universal URL import form */}
@@ -536,7 +539,7 @@ function ImportUrlView(): React.JSX.Element {
           </div>
           <button
             type="submit"
-            disabled={isSubmitting || !backendOnline}
+            disabled={isSubmitting || !url.trim()}
             className="ambient-transition flex items-center gap-2 rounded-xl px-5 py-3 text-xs font-semibold text-black shadow-lg transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
             style={{
               backgroundColor: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
@@ -1640,11 +1643,11 @@ export function MainContent(): React.JSX.Element {
                       type="button"
                       disabled={!currentTrack}
                       onClick={() => void window.api.screensaver.openWithKaraoke()}
-                      title="Караоке — синхронный текст песни в полном экране"
+                      title="Синхронный текст песни в полном экране"
                       className="flex items-center gap-1.5 rounded-full border border-violet-400/35 bg-violet-500/15 px-3.5 py-2.5 text-xs font-medium text-violet-100 backdrop-blur transition-colors hover:bg-violet-500/25 disabled:opacity-45"
                     >
                       <Mic2 className="h-3.5 w-3.5" />
-                      <span>Караоке</span>
+                      <span>Текст песни</span>
                     </button>
 
                     <button

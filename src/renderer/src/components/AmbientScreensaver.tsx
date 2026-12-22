@@ -908,7 +908,7 @@ export function AmbientScreensaver(): React.JSX.Element {
         <button
           type="button"
           onClick={() => setShowKaraoke((prev) => !prev)}
-          title="Караоке — синхронный текст песни (L)"
+          title="Текст песни — синхронно в такт (L)"
           className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-medium transition-colors ${
             showKaraoke
               ? 'bg-violet-500/30 text-violet-100 ring-1 ring-violet-400/55'
@@ -920,7 +920,7 @@ export function AmbientScreensaver(): React.JSX.Element {
           ) : (
             <Mic2 className="h-3.5 w-3.5" />
           )}
-          <span>Караоке</span>
+          <span>Текст песни</span>
         </button>
 
         <button
