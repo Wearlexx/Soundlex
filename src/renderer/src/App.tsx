@@ -30,6 +30,7 @@ export function App(): React.JSX.Element {
 
   const initBackend = useImportStore((s) => s.initBackend)
   const queueItems = useImportStore((s) => s.items)
+  const channelProgress = useImportStore((s) => s.channelProgress)
   const activeDownloads = queueItems.filter(
     (i) => i.status === 'queued' || i.status === 'inspecting' || i.status === 'downloading' || i.status === 'converting'
   )
@@ -472,8 +473,9 @@ export function App(): React.JSX.Element {
               style={{ backgroundColor: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))' }}
             />
             <span>
-              Загрузка: {activeDownloads.length} трек(ов) •{' '}
-              {Math.round(activeDownloads[0]?.progress ?? 0)}%
+              {channelProgress
+                ? channelProgress.message
+                : `Загрузка: ${activeDownloads.length} трек(ов) • ${Math.round(activeDownloads[0]?.progress ?? 0)}%`}
             </span>
           </motion.button>
         )}

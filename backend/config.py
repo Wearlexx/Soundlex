@@ -24,6 +24,7 @@ def default_music_dir() -> Path:
 USER_DATA_DIR: Path = _default_user_data_dir()
 COVERS_DIR: Path = USER_DATA_DIR / "covers"
 SETTINGS_PATH: Path = USER_DATA_DIR / "settings.json"
+TELEGRAM_SESSION_PATH: Path = USER_DATA_DIR / "telegram"
 DB_PATH: Path = Path(
     os.environ.get("SOUNDLEX_DB_PATH")
     or os.environ.get("SOUNDWAVE_DB_PATH")
@@ -47,11 +48,16 @@ def ensure_dirs(music_dir: str | None = None) -> None:
         pass
 
 
+_SETTING_KEYS = ("music_dir", "proxy", "vk_token", "telegram_api_id", "telegram_api_hash")
+
+
 def _defaults() -> dict[str, str]:
     return {
         "music_dir": str(default_music_dir()),
         "proxy": "",
         "vk_token": "",
+        "telegram_api_id": "",
+        "telegram_api_hash": "",
     }
 
 
@@ -63,10 +69,10 @@ def load_settings() -> dict[str, str]:
             try:
                 loaded = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
                 if isinstance(loaded, dict):
-                    for key in ("music_dir", "proxy", "vk_token"):
+                    for key in _SETTING_KEYS:
                         val = loaded.get(key)
-                        if isinstance(val, str):
-                            data[key] = val
+                        if isinstance(val, (str, int)):
+                            data[key] = str(val)
             except Exception:
                 pass
         if not data["music_dir"].strip():
@@ -78,7 +84,7 @@ def load_settings() -> dict[str, str]:
 def save_settings(updates: dict[str, Any]) -> dict[str, str]:
     current = load_settings()
     with _settings_lock:
-        for key in ("music_dir", "proxy", "vk_token"):
+        for key in _SETTING_KEYS:
             if key in updates and updates[key] is not None:
                 current[key] = str(updates[key]).strip()
         if not current["music_dir"]:

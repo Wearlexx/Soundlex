@@ -44,6 +44,7 @@ import {
 import type { DiscordStatus, Track } from '@shared/types'
 import { ImportQueuePanel } from '@renderer/components/ImportQueuePanel'
 import { LiveSpectrumBar } from '@renderer/components/LiveSpectrumBar'
+import { TelegramAuthCard } from '@renderer/components/TelegramAuthCard'
 import { WrappedView } from '@renderer/components/WrappedView'
 import { useAppStore } from '@renderer/store/useAppStore'
 import { useImportStore } from '@renderer/store/useImportStore'
@@ -373,6 +374,9 @@ function detectPlatformBadge(url: string): string | null {
   if (lower.includes('open.spotify.com')) return 'Spotify'
   if (lower.includes('music.apple.com')) return 'Apple Music'
   if (lower.includes('vk.com') || lower.includes('vk.ru') || lower.startsWith('vk://')) return 'VK Музыка'
+  if (lower.includes('t.me/') || lower.includes('telegram.me/') || lower.includes('telegram.dog/')) {
+    return /\/\d+(?:\?|$)/.test(lower) ? 'Telegram' : 'Telegram Канал'
+  }
   return null
 }
 
@@ -384,6 +388,7 @@ function ImportUrlView(): React.JSX.Element {
   const importUrl = useImportStore((s) => s.importUrl)
 
   const [url, setUrl] = useState('')
+  const [telegramLimit, setTelegramLimit] = useState<number | null>(100)
   const [error, setError] = useState<string | null>(null)
   const [showDirect, setShowDirect] = useState(false)
   const [directUrl, setDirectUrl] = useState('')
@@ -392,16 +397,18 @@ function ImportUrlView(): React.JSX.Element {
   const [album, setAlbum] = useState('')
 
   const detectedPlatform = detectPlatformBadge(url)
+  const isTelegramChannel = detectedPlatform === 'Telegram Канал'
 
   const handleUniversalImport = async (targetUrl?: string): Promise<void> => {
     const value = (targetUrl ?? url).trim()
     setError(null)
     if (!value) {
-      setError('Вставьте ссылку на трек, клип, альбом или плейлист')
+      setError('Вставьте ссылку на трек, клип, альбом, плейлист или Telegram-канал')
       return
     }
     try {
-      await importUrl(value)
+      const limit = detectPlatformBadge(value) === 'Telegram Канал' ? telegramLimit : undefined
+      await importUrl(value, limit)
       if (!targetUrl) setUrl('')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось импортировать ссылку')
@@ -471,7 +478,7 @@ function ImportUrlView(): React.JSX.Element {
               type="text"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
-              placeholder="Вставьте ссылку YouTube, SoundCloud, Spotify, Apple Music или VK..."
+              placeholder="Вставьте ссылку YouTube, SoundCloud, Spotify, Apple Music, VK или Telegram..."
               className="w-full rounded-xl border border-white/10 bg-black/35 px-4 py-3 pr-28 text-sm text-white placeholder-zinc-500 outline-none transition-colors focus:border-white/30"
             />
             {detectedPlatform && (
@@ -497,10 +504,52 @@ function ImportUrlView(): React.JSX.Element {
           </button>
         </div>
 
+        {/* Telegram channel import limit option */}
+        <AnimatePresence>
+          {isTelegramChannel && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              className="mt-3 overflow-hidden"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cyan-400/25 bg-cyan-500/10 px-3.5 py-2.5 text-xs">
+                <span className="text-cyan-100">
+                  Сколько треков загрузить из Telegram-канала?
+                </span>
+                <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-black/30 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setTelegramLimit(100)}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      telegramLimit === 100
+                        ? 'bg-cyan-500/30 text-cyan-100'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    Последние 100 треков
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTelegramLimit(null)}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      telegramLimit === null
+                        ? 'bg-cyan-500/30 text-cyan-100'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    Все треки
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         {/* Supported platforms pills + quick VK My Music button */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-1.5">
-            {['YouTube', 'YT Music', 'SoundCloud', 'Spotify', 'Apple Music', 'VK'].map((p) => (
+            {['YouTube', 'YT Music', 'SoundCloud', 'Spotify', 'Apple Music', 'VK', 'Telegram'].map((p) => (
               <span
                 key={p}
                 className="rounded-full border border-white/[0.07] bg-white/[0.03] px-2.5 py-0.5 text-[10px] text-zinc-400"
@@ -972,6 +1021,9 @@ function SettingsView(): React.JSX.Element {
           </button>
         </div>
       </form>
+
+      {/* Telegram Account (Telethon) */}
+      <TelegramAuthCard />
 
       {/* Loudness Normalization (-14 LUFS) Toggle */}
       <div className="glass-card flex items-center justify-between rounded-2xl p-5">

@@ -15,6 +15,7 @@ from services.image_utils import download_and_process_cover
 from services.loudness_service import measure_integrated_lufs
 from services.soundcloud_service import download_soundcloud_track, inspect_soundcloud
 from services.spotify_service import download_spotify_track, inspect_spotify
+from services.telegram_service import download_telegram_track, inspect_telegram
 from services.text_utils import format_user_error
 from services.url_router import detect_url
 from services.vk_service import download_vk_track, inspect_vk
@@ -27,7 +28,36 @@ class DownloadQueueManager:
     def __init__(self, max_workers: int = 3) -> None:
         self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="sw-dl")
         self._items: dict[str, QueueItemModel] = {}
+        self._playlist_progress: dict[int, dict[str, Any]] = {}
         self._lock = threading.Lock()
+
+    def _emit_playlist_progress(self, playlist_id: int | None, platform: PlatformType) -> None:
+        if playlist_id is None:
+            return
+        with self._lock:
+            meta = self._playlist_progress.get(playlist_id)
+            if not meta:
+                return
+            total = int(meta["total"])
+            name = str(meta["name"])
+            items = [i for i in self._items.values() if i.playlist_id == playlist_id]
+            completed = sum(1 for i in items if i.status in ("done", "skipped", "error"))
+        label = (
+            f'Скачивание канала "{name}": {completed} / {total} треков'
+            if platform == "telegram"
+            else f'Плейлист "{name}": {completed} / {total} треков'
+        )
+        broadcaster.broadcast_threadsafe(
+            {
+                "type": "channel_progress",
+                "playlist_id": playlist_id,
+                "playlist_name": name,
+                "platform": platform,
+                "completed": completed,
+                "total": total,
+                "message": label,
+            }
+        )
 
     def get_items(self) -> list[QueueItemModel]:
         with self._lock:
@@ -64,6 +94,7 @@ class DownloadQueueManager:
         url: str,
         proxy: str,
         vk_token: str,
+        limit: int | None = None,
     ) -> dict[str, Any]:
         if platform in ("youtube", "youtube_music"):
             return inspect_youtube(url, proxy=proxy)
@@ -75,6 +106,8 @@ class DownloadQueueManager:
             return inspect_apple_music(url, proxy=proxy)
         if platform == "vk":
             return inspect_vk(url, vk_token=vk_token, proxy=proxy)
+        if platform == "telegram":
+            return inspect_telegram(url, proxy=proxy, limit=limit)
         raise ValueError(f"Неподдерживаемая платформа: {platform}")
 
     def _inspect_url(
@@ -83,8 +116,9 @@ class DownloadQueueManager:
         url: str,
         proxy: str,
         vk_token: str,
+        limit: int | None = None,
     ) -> dict[str, Any]:
-        return self.inspect_url(platform, url, proxy=proxy, vk_token=vk_token)
+        return self.inspect_url(platform, url, proxy=proxy, vk_token=vk_token, limit=limit)
 
     def download_track_sync(
         self,
@@ -157,6 +191,14 @@ class DownloadQueueManager:
                 proxy=target_proxy,
                 progress_cb=cb,
             )
+        elif platform == "telegram":
+            result = download_telegram_track(
+                track_meta=track_meta,
+                music_dir=target_music_dir,
+                covers_dir=target_covers_dir,
+                proxy=target_proxy,
+                progress_cb=cb,
+            )
         else:
             raise ValueError(f"Неподдерживаемая платформа: {platform}")
 
@@ -217,6 +259,7 @@ class DownloadQueueManager:
                 progress=100.0,
                 track_id=track_id,
             )
+            self._emit_playlist_progress(playlist_id, platform)
             broadcaster.broadcast_threadsafe(
                 {"type": "track_imported", "track_id": track_id, "playlist_id": playlist_id}
             )
@@ -228,6 +271,7 @@ class DownloadQueueManager:
                 stage="Ошибка загрузки",
                 error=clean_err,
             )
+            self._emit_playlist_progress(playlist_id, platform)
             broadcaster.broadcast_threadsafe(
                 {
                     "type": "item_error",
@@ -238,14 +282,20 @@ class DownloadQueueManager:
                 }
             )
 
-    def submit_import(self, raw_url: str) -> ImportResponse:
+    def submit_import(self, raw_url: str, limit: int | None = None) -> ImportResponse:
         detected = detect_url(raw_url)
         settings = load_settings()
         proxy = settings["proxy"]
         vk_token = settings["vk_token"]
 
         try:
-            meta = self._inspect_url(detected.platform, detected.normalized_url, proxy=proxy, vk_token=vk_token)
+            meta = self._inspect_url(
+                detected.platform,
+                detected.normalized_url,
+                proxy=proxy,
+                vk_token=vk_token,
+                limit=limit,
+            )
         except ValueError:
             raise
         except Exception as exc:
@@ -253,7 +303,7 @@ class DownloadQueueManager:
 
         if meta.get("kind") == "playlist":
             playlist_name = (meta.get("title") or "Новый плейлист").strip()
-            playlist_cover = download_and_process_cover(
+            playlist_cover = meta.get("local_cover_path") or download_and_process_cover(
                 meta.get("thumbnail"),
                 cache_key=f"playlist:{detected.normalized_url}",
                 covers_dir=str(COVERS_DIR),
@@ -272,6 +322,12 @@ class DownloadQueueManager:
             )
 
             tracks = meta.get("tracks") or []
+            with self._lock:
+                self._playlist_progress[playlist_id] = {
+                    "name": playlist_name,
+                    "total": len(tracks),
+                }
+            self._emit_playlist_progress(playlist_id, detected.platform)
             queued_items: list[QueueItemModel] = []
             skipped = 0
 
@@ -358,6 +414,7 @@ class DownloadQueueManager:
                         }
                     )
 
+            self._emit_playlist_progress(playlist_id, detected.platform)
             return ImportResponse(
                 kind="playlist",
                 platform=detected.platform,
@@ -427,4 +484,4 @@ class DownloadQueueManager:
         self._executor.shutdown(wait=False, cancel_futures=True)
 
 
-queue_manager = DownloadQueueManager(max_workers=2)
+queue_manager = DownloadQueueManager(max_workers=3)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import parse_qs, urlparse
@@ -8,12 +9,79 @@ from models import PlatformType
 
 ImportKind = Literal["track", "playlist"]
 
+_TG_HOSTS = ("t.me", "www.t.me", "telegram.me", "www.telegram.me", "telegram.dog")
+_TG_SCHEME_LESS_RE = re.compile(r"^(?:www\.)?(?:t\.me|telegram\.me|telegram\.dog)/", re.IGNORECASE)
+
 
 @dataclass(frozen=True)
 class DetectedUrl:
     platform: PlatformType
     kind: ImportKind
     normalized_url: str
+
+
+def _detect_telegram_url(raw_url: str, parsed_path: str) -> DetectedUrl:
+    parts = [p for p in parsed_path.strip("/").split("/") if p]
+    if not parts:
+        raise ValueError("Укажите ссылку на Telegram-канал, группу или пост с аудио")
+
+    # Private invite link: https://t.me/+AbCd... or https://t.me/joinchat/AbCd...
+    if parts[0].startswith("+") and len(parts[0]) > 1:
+        return DetectedUrl(
+            platform="telegram",
+            kind="playlist",
+            normalized_url=f"https://t.me/{parts[0]}",
+        )
+    if parts[0].lower() == "joinchat" and len(parts) >= 2:
+        return DetectedUrl(
+            platform="telegram",
+            kind="playlist",
+            normalized_url=f"https://t.me/+{parts[1]}",
+        )
+
+    # Private channel post link: https://t.me/c/<channel_id>/<msg_id>
+    if parts[0].lower() == "c" and len(parts) >= 3 and parts[1].isdigit() and parts[2].isdigit():
+        return DetectedUrl(
+            platform="telegram",
+            kind="track",
+            normalized_url=f"https://t.me/c/{parts[1]}/{parts[2]}",
+        )
+    if parts[0].lower() == "c" and len(parts) == 2 and parts[1].isdigit():
+        return DetectedUrl(
+            platform="telegram",
+            kind="playlist",
+            normalized_url=f"https://t.me/c/{parts[1]}",
+        )
+
+    # Public web preview link: https://t.me/s/<username>[/<msg_id>]
+    if parts[0].lower() == "s" and len(parts) >= 2:
+        username = parts[1]
+        if len(parts) >= 3 and parts[2].isdigit():
+            return DetectedUrl(
+                platform="telegram",
+                kind="track",
+                normalized_url=f"https://t.me/{username}/{parts[2]}",
+            )
+        return DetectedUrl(
+            platform="telegram",
+            kind="playlist",
+            normalized_url=f"https://t.me/{username}",
+        )
+
+    # Public channel/group post: https://t.me/<username>/<msg_id>
+    if len(parts) >= 2 and parts[1].isdigit():
+        return DetectedUrl(
+            platform="telegram",
+            kind="track",
+            normalized_url=f"https://t.me/{parts[0]}/{parts[1]}",
+        )
+
+    # Whole public channel/group: https://t.me/<username>
+    return DetectedUrl(
+        platform="telegram",
+        kind="playlist",
+        normalized_url=f"https://t.me/{parts[0]}",
+    )
 
 
 def detect_url(raw_url: str) -> DetectedUrl:
@@ -25,10 +93,18 @@ def detect_url(raw_url: str) -> DetectedUrl:
     if lower in ("vk://my-music", "vk://mymusic", "vk://me", "vk:my-music"):
         return DetectedUrl(platform="vk", kind="playlist", normalized_url="vk://my-music")
 
+    # Auto-prepend https:// for bare Telegram links like t.me/s/username
+    if _TG_SCHEME_LESS_RE.match(url):
+        url = f"https://{url}"
+
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower()
     path = parsed.path.lower()
     query = parse_qs(parsed.query)
+
+    # Telegram channel, group, invite link, or single audio post
+    if host in _TG_HOSTS:
+        return _detect_telegram_url(url, parsed.path)
 
     # YouTube Music
     if host == "music.youtube.com":
@@ -82,5 +158,5 @@ def detect_url(raw_url: str) -> DetectedUrl:
         raise ValueError("Поддерживаются ссылки VK на трек, плейлист, альбом или «Мою музыку»")
 
     raise ValueError(
-        "Неподдерживаемая платформа. Поддерживаются: YouTube, YouTube Music, SoundCloud, Spotify, Apple Music, VK."
+        "Неподдерживаемая платформа. Поддерживаются: YouTube, YouTube Music, SoundCloud, Spotify, Apple Music, VK, Telegram."
     )

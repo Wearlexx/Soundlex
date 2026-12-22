@@ -12,7 +12,8 @@ const PLATFORM_LABELS: Record<ImportPlatform, { label: string; color: string }> 
   soundcloud: { label: 'SoundCloud', color: 'bg-[#FF5500]/20 text-orange-300 border-[#FF5500]/30' },
   spotify: { label: 'Spotify', color: 'bg-[#1DB954]/20 text-emerald-300 border-[#1DB954]/30' },
   apple_music: { label: 'Apple Music', color: 'bg-pink-500/20 text-pink-300 border-pink-500/30' },
-  vk: { label: 'VK Музыка', color: 'bg-sky-500/20 text-sky-300 border-sky-500/30' }
+  vk: { label: 'VK Музыка', color: 'bg-sky-500/20 text-sky-300 border-sky-500/30' },
+  telegram: { label: 'Telegram', color: 'bg-cyan-500/20 text-cyan-200 border-cyan-400/35' }
 }
 
 function StatusIcon({ status }: { status: QueueItem['status'] }): React.JSX.Element {
@@ -24,6 +25,7 @@ function StatusIcon({ status }: { status: QueueItem['status'] }): React.JSX.Elem
 
 export function ImportQueuePanel(): React.JSX.Element {
   const items = useImportStore((s) => s.items)
+  const channelProgress = useImportStore((s) => s.channelProgress)
   const clearCompleted = useImportStore((s) => s.clearCompleted)
 
   if (items.length === 0) return <></>
@@ -39,7 +41,9 @@ export function ImportQueuePanel(): React.JSX.Element {
     <div className="glass-card mt-6 rounded-2xl p-4">
       <div className="mb-3 flex items-center justify-between gap-3">
         <div>
-          <h3 className="text-sm font-semibold text-white">Очередь загрузки</h3>
+          <h3 className="text-sm font-semibold text-white">
+            {channelProgress ? channelProgress.message : 'Очередь загрузки'}
+          </h3>
           <p className="text-[11px] text-zinc-400">
             Выполнено: {completedCount} из {items.length} • {Math.round(totalProgress)}%
           </p>

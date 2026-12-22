@@ -9,3 +9,4 @@ httpx[socks]>=0.27.0
 beautifulsoup4>=4.12.3
 vkpymusic>=3.4.0
 imageio-ffmpeg>=0.5.1
+telethon>=1.36.0

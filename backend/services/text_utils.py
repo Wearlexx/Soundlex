@@ -112,7 +112,18 @@ def format_user_error(exc: Exception | str) -> str:
     if any(tok in lower for tok in ("ffmpeg", "no such file", "ffprobe")):
         return "Не найден ffmpeg — установите зависимости в настройках"
 
-    if any(tok in lower for tok in ("неподдерживаемая платформа", "некорректный url", "пустая ссылка")):
+    if any(
+        tok in lower
+        for tok in (
+            "неподдерживаемая платформа",
+            "некорректный url",
+            "пустая ссылка",
+            "подключите аккаунт telegram",
+            "telegram",
+            "floodwait",
+            "сессия",
+        )
+    ):
         return raw
 
     if "unsupported url" in lower or "is not a valid url" in lower:
