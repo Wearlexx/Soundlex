@@ -30,6 +30,7 @@ import { getBackendUrl } from './backend'
 import {
   getDiscordConfig,
   getDiscordStatus,
+  reconnectDiscordRpc,
   setDiscordConfig,
   updateDiscordPresence
 } from './discord'
@@ -288,6 +289,10 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
 
   ipcMain.handle('discord:get-status', (): DiscordStatus => {
     return getDiscordStatus()
+  })
+
+  ipcMain.handle('discord:reconnect', async (): Promise<DiscordStatus> => {
+    return reconnectDiscordRpc()
   })
 
   // Real-time player sync between main window, widget, screensaver, tray, and Discord RPC

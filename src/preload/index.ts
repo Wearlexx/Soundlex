@@ -137,6 +137,7 @@ const api: ElectronAPI = {
     getConfig: () => ipcRenderer.invoke('discord:get-config'),
     setConfig: (updates) => ipcRenderer.invoke('discord:set-config', updates),
     getStatus: () => ipcRenderer.invoke('discord:get-status'),
+    reconnect: () => ipcRenderer.invoke('discord:reconnect'),
     onStatusChange: (cb) => {
       const listener = (_event: Electron.IpcRendererEvent, status: DiscordStatus) => {
         cb(status)

@@ -682,6 +682,24 @@ function SettingsView(): React.JSX.Element {
     }
   }
 
+  const handleReconnectDiscord = async (): Promise<void> => {
+    setIsSavingDiscord(true)
+    try {
+      const updated = await window.api.discord.reconnect()
+      setDiscordStatus(updated)
+      showToast(
+        updated.connected
+          ? `Discord RPC обновлён (${updated.appName || 'Soundlex'})`
+          : updated.lastError || 'Discord не запущен',
+        updated.connected ? 'success' : 'info'
+      )
+    } catch {
+      showToast('Не удалось переподключить Discord RPC', 'error')
+    } finally {
+      setIsSavingDiscord(false)
+    }
+  }
+
   useEffect(() => {
     setMusicDir(settings.music_dir)
     setProxy(settings.proxy)
@@ -1115,7 +1133,7 @@ function SettingsView(): React.JSX.Element {
                 {!discordStatus.enabled
                   ? 'Выключено'
                   : discordStatus.connected
-                    ? 'Подключено'
+                    ? `Подключено • ${discordStatus.appName || 'Soundlex'}`
                     : discordStatus.lastError || 'Discord не запущен'}
               </span>
             </div>
@@ -1124,23 +1142,37 @@ function SettingsView(): React.JSX.Element {
             </div>
           </div>
         </div>
-        <button
-          type="button"
-          role="switch"
-          disabled={isSavingDiscord}
-          aria-checked={discordStatus.enabled}
-          aria-label="Показывать активность в Discord"
-          onClick={() => void handleToggleDiscord()}
-          className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50 ${
-            discordStatus.enabled ? 'bg-indigo-500' : 'bg-white/15'
-          }`}
-        >
-          <span
-            className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
-              discordStatus.enabled ? 'translate-x-5' : 'translate-x-0'
+        <div className="flex shrink-0 items-center gap-2">
+          {discordStatus.enabled && (
+            <button
+              type="button"
+              disabled={isSavingDiscord}
+              onClick={() => void handleReconnectDiscord()}
+              title="Переподключить Discord RPC и обновить название приложения"
+              className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.06] px-3 py-1.5 text-[11px] font-medium text-zinc-200 transition-colors hover:bg-white/[0.12] hover:text-white disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3 w-3 ${isSavingDiscord ? 'animate-spin' : ''}`} />
+              <span>Обновить</span>
+            </button>
+          )}
+          <button
+            type="button"
+            role="switch"
+            disabled={isSavingDiscord}
+            aria-checked={discordStatus.enabled}
+            aria-label="Показывать активность в Discord"
+            onClick={() => void handleToggleDiscord()}
+            className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50 ${
+              discordStatus.enabled ? 'bg-indigo-500' : 'bg-white/15'
             }`}
-          />
-        </button>
+          >
+            <span
+              className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                discordStatus.enabled ? 'translate-x-5' : 'translate-x-0'
+              }`}
+            />
+          </button>
+        </div>
       </div>
 
       {/* Taskbar Mini-Widget Toggle */}

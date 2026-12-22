@@ -217,6 +217,7 @@ export interface DiscordStatus {
   enabled: boolean
   connected: boolean
   lastError: string | null
+  appName?: string
 }
 
 export interface ElectronAPI {
@@ -265,6 +266,7 @@ export interface ElectronAPI {
     getConfig: () => Promise<DiscordConfig>
     setConfig: (updates: Partial<DiscordConfig>) => Promise<DiscordStatus>
     getStatus: () => Promise<DiscordStatus>
+    reconnect: () => Promise<DiscordStatus>
     onStatusChange: (cb: (status: DiscordStatus) => void) => () => void
   }
   playerSync: {

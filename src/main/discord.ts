@@ -37,6 +37,30 @@ let latestState: PlayerSyncState | null = null
 let lastSentSignature = ''
 let lastSentEndSec: number | null = null
 let isDestroyed = false
+let liveAppName = 'Soundlex'
+
+async function refreshLiveAppName(): Promise<string> {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 4000)
+  try {
+    const res = await fetch(`https://discord.com/api/v10/applications/${DISCORD_CLIENT_ID}/rpc`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal
+    })
+    if (res.ok) {
+      const data = (await res.json()) as { name?: unknown }
+      if (typeof data?.name === 'string' && data.name.trim().length > 0) {
+        liveAppName = data.name.trim()
+      }
+    }
+  } catch {
+    // Keep existing liveAppName if offline
+  } finally {
+    clearTimeout(timeout)
+  }
+  return liveAppName
+}
 
 const resolvedCoverCache = new Map<number, string | null>()
 const inFlightCoverLookups = new Set<number>()
@@ -383,7 +407,7 @@ export function buildDiscordActivity(
 ): Presence | null {
   if (!state.track) return null
 
-  const title = sanitizeField(state.track.title, 'Soundlex')
+  const title = sanitizeField(state.track.title, liveAppName)
   const artistRaw = (state.track.artist || 'Unknown Artist').trim() || 'Unknown Artist'
   const stateLine = state.isPlaying
     ? sanitizeField(artistRaw, 'Unknown Artist')
@@ -394,7 +418,7 @@ export function buildDiscordActivity(
     details: title,
     state: stateLine,
     largeImageKey: resolveLargeImageKey(state.track),
-    largeImageText: `Soundlex • ${modeLabel}`,
+    largeImageText: `${liveAppName} • ${modeLabel}`,
     smallImageText: state.isPlaying ? 'Воспроизведение' : 'Пауза',
     instance: false
   }
@@ -514,6 +538,10 @@ async function connect(): Promise<void> {
 
     rpc.on('ready', () => {
       if (client !== rpc) return
+      const rpcAppName = (rpc as unknown as { application?: { name?: unknown } }).application?.name
+      if (typeof rpcAppName === 'string' && rpcAppName.trim().length > 0) {
+        liveAppName = rpcAppName.trim()
+      }
       connected = true
       connecting = false
       lastError = null
@@ -575,6 +603,10 @@ export function initDiscordRpc(getMainWindow: () => BrowserWindow | null): void 
     saveConfig(config)
   }
   if (config.enabled) {
+    void refreshLiveAppName().finally(() => {
+      notifyStatus()
+      if (connected && latestState) pushActivity(latestState, true)
+    })
     void connect()
   } else {
     lastError = null
@@ -589,8 +621,24 @@ export function getDiscordStatus(): DiscordStatus {
   return {
     enabled: config.enabled,
     connected,
-    lastError: config.enabled ? lastError : null
+    lastError: config.enabled ? lastError : null,
+    appName: liveAppName
   }
+}
+
+export async function reconnectDiscordRpc(): Promise<DiscordStatus> {
+  if (!config.enabled) {
+    return getDiscordStatus()
+  }
+  await disconnectClient(true)
+  resolvedCoverCache.clear()
+  await refreshLiveAppName()
+  notifyStatus()
+  if (!isDestroyed) {
+    await connect()
+  }
+  notifyStatus()
+  return getDiscordStatus()
 }
 
 export async function setDiscordConfig(
