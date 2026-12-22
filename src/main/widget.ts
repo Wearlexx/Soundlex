@@ -35,6 +35,9 @@ export interface TaskbarState {
   height_dip: number
   visible_height_dip: number
   start_left_dip: number | null
+  tray_notify_left_dip?: number | null
+  taskbar_style?: 'win10' | 'win11'
+  pill_height_dip?: number
   scale: number
 }
 
@@ -150,25 +153,56 @@ function getDockedY(displayBounds: Rectangle, winHeight = WIDGET_HEIGHT): number
   return Math.round(displayBounds.y + displayBounds.height - winHeight)
 }
 
+function getPillHeight(state?: TaskbarState | null): number {
+  if (state?.pill_height_dip && state.pill_height_dip > 0) {
+    return state.pill_height_dip
+  }
+  return state?.taskbar_style === 'win10' ? 32 : PILL_HEIGHT
+}
+
+function sendTaskbarLayout(win: BrowserWindow | null, state?: TaskbarState | null): void {
+  if (!win || win.isDestroyed()) return
+  const style: 'win10' | 'win11' = state?.taskbar_style === 'win10' ? 'win10' : 'win11'
+  const pillHeight = getPillHeight(state)
+  win.webContents.send('widget:taskbar-layout', { style, pillHeight })
+}
+
 function computeLiveDockedY(state: TaskbarState): number {
   const primary = screen.getPrimaryDisplay().bounds
-  const heightDip = state.height_dip > 0 ? state.height_dip : 48
+  const heightDip = state.height_dip > 0 ? state.height_dip : state.taskbar_style === 'win10' ? 40 : 48
+  const pillHeight = getPillHeight(state)
   const monBottom =
     state.mon_bottom_dip > 0 ? state.mon_bottom_dip : primary.y + primary.height
   const trayTop = state.top_dip > 0 ? state.top_dip : monBottom - heightDip
-  const pillTopTarget = trayTop + Math.round((heightDip - PILL_HEIGHT) / 2)
-  return Math.round(pillTopTarget - (WIDGET_HEIGHT - PILL_BOTTOM_PAD - PILL_HEIGHT))
+  const pillTopTarget = trayTop + Math.round((heightDip - pillHeight) / 2)
+  return Math.round(pillTopTarget - (WIDGET_HEIGHT - PILL_BOTTOM_PAD - pillHeight))
 }
 
 function computeAnchoredX(state: TaskbarState, fallbackX: number): number {
   const primary = screen.getPrimaryDisplay().bounds
+  const minAnchorX = primary.x + PILL_WIDTH + START_BUTTON_GAP + 8
   if (
+    state.taskbar_style !== 'win10' &&
     state.start_left_dip !== null &&
     Number.isFinite(state.start_left_dip) &&
-    state.start_left_dip >= primary.x + PILL_WIDTH + START_BUTTON_GAP + 8
+    state.start_left_dip >= minAnchorX
   ) {
     const anchored = Math.round(
       state.start_left_dip - START_BUTTON_GAP - (WIDGET_WIDTH + PILL_WIDTH) / 2
+    )
+    return Math.max(
+      primary.x,
+      Math.min(primary.x + primary.width - WIDGET_WIDTH, anchored)
+    )
+  }
+  if (
+    state.tray_notify_left_dip !== null &&
+    state.tray_notify_left_dip !== undefined &&
+    Number.isFinite(state.tray_notify_left_dip) &&
+    state.tray_notify_left_dip >= minAnchorX
+  ) {
+    const anchored = Math.round(
+      state.tray_notify_left_dip - START_BUTTON_GAP - (WIDGET_WIDTH + PILL_WIDTH) / 2
     )
     return Math.max(
       primary.x,
@@ -293,7 +327,8 @@ export function applyTaskbarState(state: TaskbarState): void {
       const base = getFallbackPosition()
       moveIfChanged(win, base.x, base.y)
       win.showInactive()
-      sendTaskbarVisibility(win, true)
+      sendTaskbarLayout(win, state)
+  sendTaskbarVisibility(win, true)
     }
     return
   }
@@ -334,6 +369,7 @@ export function applyTaskbarState(state: TaskbarState): void {
       moveIfChanged(win, targetX, targetY)
     }
   }
+  sendTaskbarLayout(win, state)
   sendTaskbarVisibility(win, true)
   if (!isWidgetExpanded) {
     syncWidgetZOrder(false)
@@ -516,6 +552,7 @@ export function createWidgetWindow(): BrowserWindow {
   win.webContents.on('did-finish-load', () => {
     if (!win.isDestroyed()) {
       win.webContents.send('player:state-updated', getLatestPlayerState())
+      sendTaskbarLayout(win, lastTaskbarState)
       sendTaskbarVisibility(win, !hiddenByTaskbar)
     }
   })
@@ -524,6 +561,7 @@ export function createWidgetWindow(): BrowserWindow {
     if (!win.isDestroyed() && canWidgetBeShown()) {
       redockWidgetToTaskbar(win)
       win.showInactive()
+      sendTaskbarLayout(win, lastTaskbarState)
       sendTaskbarVisibility(win, true)
       syncWidgetZOrder(false)
     }
@@ -639,6 +677,7 @@ export function setWidgetHiddenForScreensaver(hidden: boolean): void {
   } else if (canWidgetBeShown()) {
     redockWidgetToTaskbar(win)
     win.showInactive()
+    sendTaskbarLayout(win, lastTaskbarState)
     sendTaskbarVisibility(win, true)
     syncWidgetZOrder(false)
   }
@@ -672,6 +711,7 @@ export function setWidgetEnabled(
           receivedInitialTaskbarState = true
           redockWidgetToTaskbar(win)
           win.showInactive()
+          sendTaskbarLayout(win, lastTaskbarState)
           sendTaskbarVisibility(win, true)
           syncWidgetZOrder(false)
         }

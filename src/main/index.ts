@@ -5,6 +5,7 @@ import { closeDatabase, getDbPath, getTableNames, initDatabase } from './db'
 import { startPythonBackend, stopPythonBackend } from './backend'
 import { destroyDiscordRpc, initDiscordRpc } from './discord'
 import { dispatchPlayerCommand, registerIpcHandlers } from './ipc'
+import { destroyAutoUpdater, initAutoUpdater } from './updater'
 import {
   destroyScreensaverWindow,
   openScreensaverWindow,
@@ -398,6 +399,13 @@ app.whenReady().then(async () => {
   setScreensaverMainWindowGetter(() => mainWindow)
   if (!isSmokeTest) {
     initDiscordRpc(() => mainWindow)
+    initAutoUpdater(
+      () => mainWindow,
+      () => {
+        isQuitting = true
+        setScreensaverQuitting(true)
+      }
+    )
     if (isWidgetEnabled()) {
       createWidgetWindow()
     }
@@ -437,6 +445,7 @@ app.on('before-quit', () => {
   isQuitting = true
   setScreensaverQuitting(true)
   globalShortcut.unregisterAll()
+  destroyAutoUpdater()
   void destroyDiscordRpc()
   destroyScreensaverWindow()
   destroyWidgetWindow()
@@ -445,6 +454,7 @@ app.on('before-quit', () => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll()
+  destroyAutoUpdater()
   void destroyDiscordRpc()
   destroyScreensaverWindow()
   destroyWidgetWindow()

@@ -28,6 +28,12 @@ import {
 import { collectAudioFiles, extractTrackMetadata } from './metadata'
 import { ensurePythonBackend, getBackendUrl } from './backend'
 import {
+  checkForAppUpdates,
+  downloadAppUpdate,
+  getUpdateStatus,
+  installAppUpdate
+} from './updater'
+import {
   getDiscordConfig,
   getDiscordStatus,
   reconnectDiscordRpc,
@@ -544,6 +550,23 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
 
   ipcMain.handle('backend:ensure', async (): Promise<{ url: string; online: boolean }> => {
     return ensurePythonBackend()
+  })
+
+  // Auto-updater
+  ipcMain.handle('updater:get-status', () => {
+    return getUpdateStatus()
+  })
+
+  ipcMain.handle('updater:check', async () => {
+    return checkForAppUpdates(false)
+  })
+
+  ipcMain.handle('updater:download', async () => {
+    return downloadAppUpdate()
+  })
+
+  ipcMain.handle('updater:install', async () => {
+    await installAppUpdate()
   })
 
   ipcMain.handle('dialog:select-directory', async (): Promise<string | null> => {

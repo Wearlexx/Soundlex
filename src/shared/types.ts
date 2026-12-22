@@ -220,6 +220,33 @@ export interface DiscordStatus {
   appName?: string
 }
 
+export type UpdateStateKind =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'not-available'
+  | 'downloading'
+  | 'downloaded'
+  | 'error'
+
+export interface UpdateStatus {
+  state: UpdateStateKind
+  currentVersion: string
+  latestVersion?: string
+  releaseNotes?: string
+  progress?: number
+  transferred?: number
+  total?: number
+  bytesPerSecond?: number
+  error?: string
+  supported: boolean
+}
+
+export interface WidgetTaskbarLayout {
+  style: 'win10' | 'win11'
+  pillHeight: number
+}
+
 export interface ElectronAPI {
   window: {
     minimize: () => Promise<void>
@@ -239,6 +266,7 @@ export interface ElectronAPI {
     setExpanded: (expanded: boolean) => void
     onCollapse: (cb: () => void) => () => void
     onTaskbarVisibilityChange: (cb: (visible: boolean) => void) => () => void
+    onTaskbarLayoutChange: (cb: (layout: WidgetTaskbarLayout) => void) => () => void
   }
   screensaver: {
     open: () => Promise<void>
@@ -318,5 +346,12 @@ export interface ElectronAPI {
   }
   app: {
     getInfo: () => Promise<AppInfo>
+  }
+  updater: {
+    getStatus: () => Promise<UpdateStatus>
+    check: () => Promise<UpdateStatus>
+    download: () => Promise<UpdateStatus>
+    install: () => Promise<void>
+    onStatusChange: (cb: (status: UpdateStatus) => void) => () => void
   }
 }

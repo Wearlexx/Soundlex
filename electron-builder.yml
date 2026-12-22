@@ -34,6 +34,7 @@ win:
         - x64
   icon: build/icon.ico
   signAndEditExecutable: false
+  verifyUpdateCodeSignature: false
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
@@ -41,3 +42,7 @@ nsis:
   createStartMenuShortcut: true
   shortcutName: Soundlex
   artifactName: "Soundlex-Setup-${version}.exe"
+publish:
+  - provider: github
+    owner: Wearlexx
+    repo: Soundlex

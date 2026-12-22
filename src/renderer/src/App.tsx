@@ -4,6 +4,7 @@ import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react'
 import { audioEngine } from '@renderer/audio/audioEngine'
 import { TitleBar } from '@renderer/components/TitleBar'
 import { DependencyBanner } from '@renderer/components/DependencyBanner'
+import { UpdateBanner } from '@renderer/components/UpdateBanner'
 import { Sidebar } from '@renderer/components/Sidebar'
 import { MainContent } from '@renderer/components/MainContent'
 import { PlayerBar } from '@renderer/components/PlayerBar'
@@ -438,6 +439,7 @@ export function App(): React.JSX.Element {
 
       <TitleBar onOpenCommandPalette={() => setCommandPaletteOpen(true)} />
       <DependencyBanner />
+      <UpdateBanner />
       <div className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
         <Sidebar />
         <MainContent />

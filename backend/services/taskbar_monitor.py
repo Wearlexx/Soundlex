@@ -57,6 +57,7 @@ _cached_tray_hwnd: int = 0
 _cached_start_elem: int = 0
 _last_start_query_at: float = 0.0
 _last_start_left_px: int | None = None
+_last_tray_notify_left_px: int | None = None
 _START_QUERY_INTERVAL_SEC = 0.15
 
 _expanded_hwnds_lock = threading.Lock()
@@ -206,6 +207,24 @@ def _is_fullscreen_style(is_zoomed: bool, style: int) -> bool:
     return True
 
 
+def _is_windows_10() -> bool:
+    if sys.platform != "win32":
+        return False
+    try:
+        ver = sys.getwindowsversion()
+        return ver.major < 10 or (ver.major == 10 and ver.build < 22000)
+    except Exception:
+        return False
+
+
+def compute_pill_height_dip(tray_height_dip: int, is_win10: bool) -> int:
+    if tray_height_dip <= 0:
+        return 32 if is_win10 else PILL_HEIGHT_DIP
+    if is_win10:
+        return max(26, min(36, int(tray_height_dip) - 8))
+    return max(28, min(PILL_HEIGHT_DIP, int(tray_height_dip) - 8))
+
+
 def compute_widget_rect_px(
     tray_top_px: int,
     tray_height_px: int,
@@ -215,24 +234,32 @@ def compute_widget_rect_px(
     start_left_px: int | None,
     scale: float,
     expanded: bool = False,
+    tray_notify_left_px: int | None = None,
+    pill_height_dip: int | None = None,
+    is_win10: bool = False,
 ) -> tuple[int, int]:
     """
     Computes physical-pixel top-left (x, y) for the transparent widget window so the
-    pill sits START_GAP_DIP left of the Windows Start button and vertically centered in
-    the taskbar (tracking Shell_TrayWnd's live Y while collapsed, resting Y while expanded).
+    pill sits START_GAP_DIP left of the Windows 11 centered Start button, OR on Windows 10
+    (and left-aligned Windows 11 taskbars) left of TrayNotifyWnd / News & Interests.
     """
     eff_scale = scale if scale and scale > 0 else 1.0
     win_w_px = round(WIDGET_WIDTH_DIP * eff_scale)
-    pill_h_px = round(PILL_HEIGHT_DIP * eff_scale)
-    pill_top_in_win_px = round(PILL_TOP_IN_WIN_DIP * eff_scale)
+    eff_pill_h_dip = (
+        int(pill_height_dip)
+        if pill_height_dip is not None and pill_height_dip > 0
+        else compute_pill_height_dip(round(tray_height_px / eff_scale), is_win10)
+    )
+    pill_h_px = round(eff_pill_h_dip * eff_scale)
+    pill_top_in_win_px = round((WIDGET_HEIGHT_DIP - PILL_BOTTOM_PAD_DIP - eff_pill_h_dip) * eff_scale)
     pill_right_in_win_px = round(PILL_RIGHT_IN_WIN_DIP * eff_scale)
     gap_px = round(START_GAP_DIP * eff_scale)
 
-    min_start_for_left_anchor = mon_left_px + round(
-        (PILL_WIDTH_DIP + START_GAP_DIP + 8) * eff_scale
-    )
-    if start_left_px is not None and start_left_px >= min_start_for_left_anchor:
+    min_anchor_x = mon_left_px + round((PILL_WIDTH_DIP + START_GAP_DIP + 8) * eff_scale)
+    if not is_win10 and start_left_px is not None and start_left_px >= min_anchor_x:
         raw_left = start_left_px - gap_px - pill_right_in_win_px
+    elif tray_notify_left_px is not None and tray_notify_left_px >= min_anchor_x:
+        raw_left = tray_notify_left_px - gap_px - pill_right_in_win_px
     else:
         raw_left = mon_right_px - win_w_px - round(FALLBACK_RIGHT_MARGIN_DIP * eff_scale)
 
@@ -471,6 +498,7 @@ def _start_win_event_hook_for_tray(tray_hwnd: int) -> None:
                 geom = dict(_cached_geom)
             with _start_cache_lock:
                 start_left = _last_start_left_px
+                tray_notify_left = _last_tray_notify_left_px
 
             if not w_hwnd or not geom:
                 return
@@ -487,6 +515,9 @@ def _start_win_event_hook_for_tray(tray_hwnd: int) -> None:
                 start_left_px=start_left,
                 scale=geom["scale"],
                 expanded=False,
+                tray_notify_left_px=tray_notify_left,
+                pill_height_dip=geom.get("pill_height_dip"),
+                is_win10=bool(geom.get("is_win10", False)),
             )
             visible_px = max(0, min(int(rc.bottom), geom["mon_bottom_px"]) - max(cur_top, 0))
 
@@ -513,6 +544,9 @@ def _start_win_event_hook_for_tray(tray_hwnd: int) -> None:
                         start_left_px=start_left,
                         scale=geom["scale"],
                         expanded=False,
+                        tray_notify_left_px=tray_notify_left,
+                        pill_height_dip=geom.get("pill_height_dip"),
+                        is_win10=bool(geom.get("is_win10", False)),
                     )
                 _start_smooth_slide(
                     w_hwnd,
@@ -807,6 +841,65 @@ def _get_start_button_left_px(
     return left_px
 
 
+def _get_tray_notify_anchor_left_px(
+    tray_hwnd: int,
+    mon_left_px: int,
+    scale: float,
+    is_win10: bool,
+    skip_query: bool = False,
+) -> int | None:
+    """
+    Returns the left X edge (physical px) of the Windows notification area (TrayNotifyWnd),
+    or ReBarWindow32.right on Windows 10 when smaller (to stay left of News & Interests).
+    """
+    global _last_tray_notify_left_px
+
+    if sys.platform != "win32" or not tray_hwnd:
+        return None
+
+    now = time.monotonic()
+    with _start_cache_lock:
+        if skip_query and tray_hwnd == _cached_tray_hwnd and _last_tray_notify_left_px is not None:
+            return _last_tray_notify_left_px
+        if (
+            tray_hwnd == _cached_tray_hwnd
+            and (now - _last_start_query_at) < _START_QUERY_INTERVAL_SEC
+            and _last_tray_notify_left_px is not None
+        ):
+            return _last_tray_notify_left_px
+
+    import ctypes.wintypes as wt
+
+    notify_left: int | None = None
+    try:
+        u32 = ctypes.windll.user32
+        u32.FindWindowExW.argtypes = [wt.HWND, wt.HWND, wt.LPCWSTR, wt.LPCWSTR]
+        u32.FindWindowExW.restype = wt.HWND
+        u32.GetWindowRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
+        u32.GetWindowRect.restype = wt.BOOL
+
+        notify_hwnd = u32.FindWindowExW(tray_hwnd, None, "TrayNotifyWnd", None)
+        if notify_hwnd:
+            nrc = wt.RECT()
+            if u32.GetWindowRect(notify_hwnd, ctypes.byref(nrc)) and nrc.right > nrc.left:
+                notify_left = int(nrc.left)
+
+        if is_win10:
+            rebar_hwnd = u32.FindWindowExW(tray_hwnd, None, "ReBarWindow32", None)
+            if rebar_hwnd:
+                rrc = wt.RECT()
+                if u32.GetWindowRect(rebar_hwnd, ctypes.byref(rrc)) and rrc.right > rrc.left:
+                    min_valid = mon_left_px + round((PILL_WIDTH_DIP + 120) * (scale or 1.0))
+                    if rrc.right > min_valid and (notify_left is None or rrc.right <= notify_left):
+                        notify_left = int(rrc.right)
+    except Exception:
+        pass
+
+    with _start_cache_lock:
+        _last_tray_notify_left_px = notify_left
+    return notify_left
+
+
 def sync_widget_transform(
     widget_hwnd: int,
     state: dict[str, Any],
@@ -873,6 +966,9 @@ def sync_widget_transform(
             start_left_px=state.get("start_left_px"),
             scale=float(state.get("scale", 1.0) or 1.0),
             expanded=is_expanded,
+            tray_notify_left_px=state.get("tray_notify_left_px"),
+            pill_height_dip=state.get("pill_height_dip"),
+            is_win10=bool(state.get("is_win10", False)),
         )
 
         with _last_transform_lock:
@@ -937,27 +1033,33 @@ def sync_widget_zorder(widget_hwnd: int, expanded: bool | None = None) -> None:
 
 
 def _empty_state(supported: bool) -> dict[str, Any]:
+    win10 = _is_windows_10()
     return {
         "supported": supported,
         "found": False,
         "visible": True,
         "auto_hide": False,
         "fullscreen": False,
+        "is_win10": win10,
+        "taskbar_style": "win10" if win10 else "win11",
+        "pill_height_dip": 32 if win10 else PILL_HEIGHT_DIP,
         "top_dip": 0,
         "bottom_dip": 0,
         "mon_bottom_dip": 0,
-        "height_dip": 48,
-        "visible_height_dip": 48,
+        "height_dip": 40 if win10 else 48,
+        "visible_height_dip": 40 if win10 else 48,
         "start_left_dip": None,
+        "tray_notify_left_dip": None,
         "scale": 1.0,
         "top_px": 0,
         "bottom_px": 0,
         "mon_left_px": 0,
         "mon_right_px": 0,
         "mon_bottom_px": 0,
-        "height_px": 48,
-        "visible_px": 48,
+        "height_px": 40 if win10 else 48,
+        "visible_px": 40 if win10 else 48,
         "start_left_px": None,
+        "tray_notify_left_px": None,
     }
 
 
@@ -1060,8 +1162,10 @@ def get_taskbar_state(
         top_dip = round(tray_rect.top / scale)
         bottom_dip = round(tray_rect.bottom / scale)
         mon_bottom_dip = round(mon_rect.bottom / scale)
+        is_win10 = _is_windows_10()
         height_dip = round(height_px / scale)
         visible_height_dip = round(visible_px / scale)
+        pill_height_dip = compute_pill_height_dip(height_dip, is_win10)
 
         # Keep cached monitor geometry fresh for the WinEventHook thread
         with _cached_geom_lock:
@@ -1072,6 +1176,8 @@ def get_taskbar_state(
                     "mon_bottom_px": int(mon_rect.bottom),
                     "height_px": int(height_px),
                     "scale": float(scale),
+                    "pill_height_dip": int(pill_height_dip),
+                    "is_win10": bool(is_win10),
                 }
             )
 
@@ -1117,6 +1223,12 @@ def get_taskbar_state(
                                     if _is_fullscreen_style(is_zoomed, style):
                                         fullscreen = True
 
+        tray_notify_left_px = _get_tray_notify_anchor_left_px(
+            int(hwnd), int(mon_rect.left), scale, is_win10, skip_query=is_animating
+        )
+        tray_notify_left_dip = (
+            round(tray_notify_left_px / scale) if tray_notify_left_px is not None else None
+        )
         start_left_px = _get_start_button_left_px(
             int(hwnd), scale, skip_query=is_animating
         )
@@ -1158,6 +1270,9 @@ def get_taskbar_state(
                         start_left_px=start_left_px,
                         scale=scale,
                         expanded=False,
+                        tray_notify_left_px=tray_notify_left_px,
+                        pill_height_dip=pill_height_dip,
+                        is_win10=is_win10,
                     )
                     hidden_x, hidden_y = compute_widget_rect_px(
                         tray_top_px=int(tray_rect.top),
@@ -1168,6 +1283,9 @@ def get_taskbar_state(
                         start_left_px=start_left_px,
                         scale=scale,
                         expanded=False,
+                        tray_notify_left_px=tray_notify_left_px,
+                        pill_height_dip=pill_height_dip,
+                        is_win10=is_win10,
                     )
                     if abs(actual_win_y - resting_y) < 12 and hidden_y > resting_y + 12:
                         _start_smooth_slide(
@@ -1199,12 +1317,16 @@ def get_taskbar_state(
             "visible": visible,
             "auto_hide": auto_hide,
             "fullscreen": fullscreen,
+            "is_win10": is_win10,
+            "taskbar_style": "win10" if is_win10 else "win11",
+            "pill_height_dip": pill_height_dip,
             "top_dip": top_dip,
             "bottom_dip": bottom_dip,
             "mon_bottom_dip": mon_bottom_dip,
             "height_dip": height_dip,
             "visible_height_dip": visible_height_dip,
             "start_left_dip": start_left_dip,
+            "tray_notify_left_dip": tray_notify_left_dip,
             "scale": round(scale, 3),
             "top_px": int(tray_rect.top),
             "bottom_px": int(tray_rect.bottom),
@@ -1214,6 +1336,7 @@ def get_taskbar_state(
             "height_px": int(height_px),
             "visible_px": int(visible_px),
             "start_left_px": start_left_px,
+            "tray_notify_left_px": tray_notify_left_px,
         }
     except Exception:
         return _empty_state(supported=True)

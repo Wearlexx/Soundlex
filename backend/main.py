@@ -67,7 +67,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
         queue_manager.shutdown()
 
 
-app = FastAPI(title="Soundlex Backend", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="Soundlex Backend", version="0.2.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -469,10 +469,17 @@ async def taskbar_stream(
                 elif stable_start_left is None or abs(raw_start - stable_start_left) >= 2:
                     stable_start_left = int(raw_start)
 
+                tray_notify_left_dip = state.get("tray_notify_left_dip")
+                taskbar_style = state.get("taskbar_style", "win11")
+                pill_height_dip = state.get("pill_height_dip", 40)
+
                 sig = (
                     state.get("found"),
                     state.get("visible"),
                     stable_start_left,
+                    tray_notify_left_dip,
+                    taskbar_style,
+                    pill_height_dip,
                     state.get("mon_bottom_dip"),
                     state.get("height_dip"),
                     state.get("fullscreen"),
@@ -493,6 +500,9 @@ async def taskbar_stream(
                         "height_dip": state.get("height_dip", 48),
                         "visible_height_dip": state.get("visible_height_dip", 48),
                         "start_left_dip": stable_start_left,
+                        "tray_notify_left_dip": tray_notify_left_dip,
+                        "taskbar_style": taskbar_style,
+                        "pill_height_dip": pill_height_dip,
                         "scale": state.get("scale", 1.0),
                     }
                     yield f"data: {json.dumps(emit_state, ensure_ascii=False)}\n\n"

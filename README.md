@@ -6,7 +6,7 @@
 
 ## Скачать / Download
 
-Готовый установщик для Windows (`Soundlex-Setup-0.1.0.exe`) доступен на странице релизов:
+Готовый установщик для Windows (`Soundlex-Setup-0.2.0.exe`) доступен на странице релизов. Начиная с `v0.2.0`, поддерживается встроенное автообновление прямо внутри приложения через GitHub Releases.
 
 - [Последний релиз / Latest Release (GitHub Releases)](https://github.com/Wearlexx/Soundlex/releases/latest)
 

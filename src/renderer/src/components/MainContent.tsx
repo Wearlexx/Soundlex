@@ -41,7 +41,7 @@ import {
   Waves,
   X
 } from 'lucide-react'
-import type { DiscordStatus, Track } from '@shared/types'
+import type { DiscordStatus, Track, UpdateStatus } from '@shared/types'
 import { ImportQueuePanel } from '@renderer/components/ImportQueuePanel'
 import { LiveSpectrumBar } from '@renderer/components/LiveSpectrumBar'
 import { WrappedView } from '@renderer/components/WrappedView'
@@ -760,6 +760,11 @@ function SettingsView(): React.JSX.Element {
     lastError: null
   })
   const [isSavingDiscord, setIsSavingDiscord] = useState(false)
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({
+    state: 'idle',
+    currentVersion: appInfo?.version ?? '0.2.0',
+    supported: false
+  })
 
   useEffect(() => {
     let active = true
@@ -777,12 +782,41 @@ function SettingsView(): React.JSX.Element {
       setDiscordStatus(status)
     })
 
+    void window.api.updater.getStatus().then((status) => {
+      if (active && status) setUpdateStatus(status)
+    })
+    const unsubUpdater = window.api.updater.onStatusChange((status) => {
+      setUpdateStatus(status)
+    })
+
     return () => {
       active = false
       unsubscribe()
       unsubDiscord()
+      unsubUpdater()
     }
   }, [])
+
+  const handleCheckUpdates = async (): Promise<void> => {
+    try {
+      const next = await window.api.updater.check()
+      setUpdateStatus(next)
+      if (next.state === 'available') {
+        showToast(`Доступно обновление Soundlex v${next.latestVersion}`, 'info')
+      } else if (next.state === 'not-available') {
+        showToast(
+          next.supported
+            ? `У вас установлена последняя версия (v${next.currentVersion})`
+            : next.error || 'Автообновление доступно только в установленной версии',
+          'info'
+        )
+      } else if (next.state === 'error') {
+        showToast(next.error || 'Не удалось проверить обновления', 'error')
+      }
+    } catch {
+      showToast('Не удалось проверить обновления', 'error')
+    }
+  }
 
   const handleToggleDiscord = async (): Promise<void> => {
     const nextEnabled = !discordStatus.enabled
@@ -1291,6 +1325,106 @@ function SettingsView(): React.JSX.Element {
               }`}
             />
           </button>
+        </div>
+      </div>
+
+      {/* App Updates Card (GitHub Releases via electron-updater) */}
+      <div className="glass-card flex flex-wrap items-center justify-between gap-3 rounded-2xl p-5">
+        <div className="flex items-start gap-3.5">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-500/15">
+            <RefreshCw
+              className={`h-5 w-5 text-sky-400 ${
+                updateStatus.state === 'checking' ? 'animate-spin' : ''
+              }`}
+            />
+          </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-semibold text-white">Обновления приложения</span>
+              <span className="rounded-full bg-white/[0.08] px-2 py-0.5 font-mono text-[10px] text-zinc-300">
+                v{updateStatus.currentVersion || appInfo?.version || '0.2.0'}
+              </span>
+              {updateStatus.state === 'available' && (
+                <span className="rounded-full bg-sky-500/20 px-2 py-0.5 text-[10px] font-medium text-sky-200">
+                  Доступна v{updateStatus.latestVersion}
+                </span>
+              )}
+              {updateStatus.state === 'downloaded' && (
+                <span className="rounded-full bg-[#1DB954]/20 px-2 py-0.5 text-[10px] font-medium text-[#4ae07f]">
+                  Готово к установке v{updateStatus.latestVersion}
+                </span>
+              )}
+              {updateStatus.state === 'not-available' && updateStatus.supported && (
+                <span className="rounded-full bg-[#1DB954]/15 px-2 py-0.5 text-[10px] font-medium text-[#4ae07f]">
+                  Актуальная версия
+                </span>
+              )}
+              {updateStatus.state === 'downloading' && (
+                <span className="rounded-full bg-sky-500/20 px-2 py-0.5 font-mono text-[10px] font-medium text-sky-200">
+                  Загрузка {updateStatus.progress ?? 0}%
+                </span>
+              )}
+              {updateStatus.state === 'error' && (
+                <span className="rounded-full bg-red-500/20 px-2 py-0.5 text-[10px] font-medium text-red-200">
+                  Ошибка
+                </span>
+              )}
+            </div>
+            <div className="mt-0.5 text-xs text-zinc-400">
+              {updateStatus.state === 'error' && updateStatus.error
+                ? updateStatus.error
+                : updateStatus.state === 'available'
+                  ? `Найдена новая версия Soundlex v${updateStatus.latestVersion} на GitHub Releases.`
+                  : updateStatus.state === 'downloaded'
+                    ? 'Нажмите «Перезапустить и установить» — все треки и настройки сохранятся.'
+                    : 'Автоматическая проверка обновлений через GitHub Releases при запуске.'}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {updateStatus.state === 'available' ? (
+            <button
+              type="button"
+              onClick={() => void window.api.updater.download()}
+              className="flex shrink-0 items-center gap-1.5 rounded-full bg-sky-400 px-3.5 py-1.5 text-[11px] font-semibold text-black transition-colors hover:bg-sky-300"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Скачать v{updateStatus.latestVersion}</span>
+            </button>
+          ) : updateStatus.state === 'downloaded' ? (
+            <button
+              type="button"
+              onClick={() => void window.api.updater.install()}
+              className="ambient-transition flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[11px] font-semibold text-black transition-transform hover:scale-[1.03]"
+              style={{
+                backgroundColor: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
+              }}
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>Перезапустить и установить</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={updateStatus.state === 'checking' || updateStatus.state === 'downloading'}
+              onClick={() => void handleCheckUpdates()}
+              className="flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.06] px-3.5 py-1.5 text-[11px] font-medium text-zinc-100 transition-colors hover:bg-white/[0.12] disabled:opacity-50"
+            >
+              {updateStatus.state === 'checking' || updateStatus.state === 'downloading' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {updateStatus.state === 'checking'
+                  ? 'Проверка...'
+                  : updateStatus.state === 'downloading'
+                    ? `${updateStatus.progress ?? 0}%`
+                    : 'Проверить обновления'}
+              </span>
+            </button>
+          )}
         </div>
       </div>
 

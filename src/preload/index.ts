@@ -4,7 +4,9 @@ import type {
   ElectronAPI,
   PlayerCommand,
   PlayerSyncState,
-  ThemeConfig
+  ThemeConfig,
+  UpdateStatus,
+  WidgetTaskbarLayout
 } from '@shared/types'
 
 const api: ElectronAPI = {
@@ -66,6 +68,15 @@ const api: ElectronAPI = {
       ipcRenderer.on('widget:taskbar-visibility', listener)
       return () => {
         ipcRenderer.removeListener('widget:taskbar-visibility', listener)
+      }
+    },
+    onTaskbarLayoutChange: (cb) => {
+      const listener = (_event: Electron.IpcRendererEvent, layout: WidgetTaskbarLayout) => {
+        cb(layout)
+      }
+      ipcRenderer.on('widget:taskbar-layout', listener)
+      return () => {
+        ipcRenderer.removeListener('widget:taskbar-layout', listener)
       }
     }
   },
@@ -216,6 +227,21 @@ const api: ElectronAPI = {
   },
   app: {
     getInfo: () => ipcRenderer.invoke('app:get-info')
+  },
+  updater: {
+    getStatus: () => ipcRenderer.invoke('updater:get-status'),
+    check: () => ipcRenderer.invoke('updater:check'),
+    download: () => ipcRenderer.invoke('updater:download'),
+    install: () => ipcRenderer.invoke('updater:install'),
+    onStatusChange: (cb) => {
+      const listener = (_event: Electron.IpcRendererEvent, status: UpdateStatus) => {
+        cb(status)
+      }
+      ipcRenderer.on('updater:status-changed', listener)
+      return () => {
+        ipcRenderer.removeListener('updater:status-changed', listener)
+      }
+    }
   }
 }
 

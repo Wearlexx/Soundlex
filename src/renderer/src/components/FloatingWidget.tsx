@@ -14,7 +14,7 @@ import {
   Volume2,
   VolumeX
 } from 'lucide-react'
-import type { PlayerSyncState } from '@shared/types'
+import type { PlayerSyncState, WidgetTaskbarLayout } from '@shared/types'
 import { rgbToCss } from '@renderer/utils/colorExtractor'
 import { formatDuration, toMediaUrl } from '@renderer/utils/format'
 
@@ -106,6 +106,10 @@ export function FloatingWidget(): React.JSX.Element {
   const [isRenderingMp3, setIsRenderingMp3] = useState(false)
   const [renderFeedback, setRenderFeedback] = useState<string | null>(null)
   const [scrubTime, setScrubTime] = useState<number | null>(null)
+  const [taskbarLayout, setTaskbarLayout] = useState<WidgetTaskbarLayout>({
+    style: 'win11',
+    pillHeight: 40
+  })
 
   const isDraggingVolumeRef = useRef(false)
   const isDraggingEffectRef = useRef(false)
@@ -151,6 +155,12 @@ export function FloatingWidget(): React.JSX.Element {
       }
     })
 
+    const unsubTaskbarLayout = window.api.widget.onTaskbarLayoutChange((layout) => {
+      if (layout && (layout.style === 'win10' || layout.style === 'win11')) {
+        setTaskbarLayout(layout)
+      }
+    })
+
     const onWindowBlur = (): void => {
       if (expandedRef.current) {
         setExpanded(false)
@@ -168,6 +178,7 @@ export function FloatingWidget(): React.JSX.Element {
       unsubscribe()
       unsubCollapse()
       unsubTaskbarVis()
+      unsubTaskbarLayout()
       window.removeEventListener('blur', onWindowBlur)
     }
   }, [])
@@ -745,124 +756,154 @@ export function FloatingWidget(): React.JSX.Element {
         )}
       </AnimatePresence>
 
-      {/* Native Windows 11 Taskbar Tile (transparent at rest, blends seamlessly into taskbar acrylic) */}
-      <div
-        role="button"
-        tabIndex={0}
-        data-widget-part="pill"
-        aria-label={expanded ? 'Свернуть мини-плеер' : 'Открыть мини-плеер'}
-        aria-expanded={expanded}
-        onClick={() => setExpanded((prev) => !prev)}
-        onWheel={handlePillWheel}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault()
-            setExpanded((prev) => !prev)
-          }
-        }}
-        onMouseEnter={() => {
-          setPillHovered(true)
-          handleMouseEnterSurface()
-        }}
-        onMouseLeave={() => {
-          setPillHovered(false)
-          handleMouseLeaveSurface()
-        }}
-        title="Клик — открыть карточку • Колёсико — громкость"
-        className={`pointer-events-auto relative flex h-[40px] w-[248px] shrink-0 cursor-pointer select-none items-center gap-2.5 rounded-[6px] border px-2 text-zinc-100 transition-all duration-150 ${
-          expanded
-            ? 'border-white/[0.1] bg-white/[0.1]'
-            : pillHovered
-              ? 'border-white/[0.08] bg-white/[0.07]'
-              : 'border-transparent bg-transparent'
-        }`}
-      >
-        {/* Crisp rounded-square cover art */}
-        <div className="h-[28px] w-[28px] shrink-0 overflow-hidden rounded-[6px] border border-white/10 bg-zinc-900/80 shadow-sm">
-          {coverUrl ? (
-            <img
-              src={coverUrl}
-              alt={title}
-              className="h-full w-full object-cover"
-              draggable={false}
-            />
-          ) : (
-            <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-sky-500/35 via-violet-600/30 to-emerald-600/30">
-              <Disc3 className="h-3.5 w-3.5 text-white/90" />
-            </div>
-          )}
-        </div>
-
-        {/* Track title & artist */}
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-[12px] leading-[1.15] font-semibold text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]">
-            {title}
-          </div>
-          <div className="truncate text-[10.5px] leading-[1.15] text-white/65 drop-shadow-[0_1px_2px_rgba(0,0,0,0.55)]">
-            {artist}
-          </div>
-        </div>
-
-        {/* Right slot: animated equalizer at rest, inline Play/Pause + Next on hover */}
-        {pillHovered && state.track ? (
-          <div className="flex shrink-0 items-center gap-0.5">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation()
-                window.api.playerSync.sendCommand({ type: 'togglePlay' })
-              }}
-              title={state.isPlaying ? 'Пауза' : 'Плей'}
-              aria-label={state.isPlaying ? 'Пауза' : 'Плей'}
-              className="flex h-6 w-6 items-center justify-center rounded-[5px] text-white/90 transition-colors hover:bg-white/[0.14] hover:text-white"
-            >
-              {state.isPlaying ? (
-                <Pause className="h-3.5 w-3.5 fill-current" />
-              ) : (
-                <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation()
-                window.api.playerSync.sendCommand({ type: 'next' })
-              }}
-              title="Следующий трек"
-              aria-label="Следующий трек"
-              className="flex h-6 w-6 items-center justify-center rounded-[5px] text-white/85 transition-colors hover:bg-white/[0.14] hover:text-white"
-            >
-              <SkipForward className="h-3.5 w-3.5 fill-current" />
-            </button>
-          </div>
-        ) : (
-          <AmbientEqualizer isPlaying={state.isPlaying} color={ambient} />
-        )}
-
-        {/* Native Win11 bottom indicator / subtle ambient playback progress hairline */}
-        {state.track && state.duration > 0 && state.isPlaying ? (
-          <div className="pointer-events-none absolute right-2 bottom-[1.5px] left-2 h-[2px] overflow-hidden rounded-full bg-white/[0.16]">
-            <div
-              className="h-full rounded-full transition-[width] duration-200"
-              style={{
-                width: `${progressPct}%`,
-                backgroundColor: rgbToCss(ambient, 0.96)
-              }}
-            />
-          </div>
-        ) : (
+      {/* Native Windows 10/11 Taskbar Tile */}
+      {(() => {
+        const isWin10 = taskbarLayout.style === 'win10' || taskbarLayout.pillHeight <= 34
+        return (
           <div
-            aria-hidden="true"
-            className="pointer-events-none absolute bottom-[1.5px] left-1/2 h-[2.5px] -translate-x-1/2 rounded-full transition-all duration-200"
-            style={{
-              width: expanded ? '18px' : state.track ? '10px' : '0px',
-              backgroundColor: expanded
-                ? rgbToCss(ambient, 0.95)
-                : 'rgba(255, 255, 255, 0.45)'
+            role="button"
+            tabIndex={0}
+            data-widget-part="pill"
+            aria-label={expanded ? 'Свернуть мини-плеер' : 'Открыть мини-плеер'}
+            aria-expanded={expanded}
+            onClick={() => setExpanded((prev) => !prev)}
+            onWheel={handlePillWheel}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                setExpanded((prev) => !prev)
+              }
             }}
-          />
-        )}
-      </div>
+            onMouseEnter={() => {
+              setPillHovered(true)
+              handleMouseEnterSurface()
+            }}
+            onMouseLeave={() => {
+              setPillHovered(false)
+              handleMouseLeaveSurface()
+            }}
+            style={{ height: `${taskbarLayout.pillHeight}px` }}
+            title="Клик — открыть карточку • Колёсико — громкость"
+            className={`pointer-events-auto relative flex w-[248px] shrink-0 cursor-pointer select-none items-center border text-zinc-100 transition-all duration-150 ${
+              isWin10 ? 'gap-2 rounded-[4px] px-1.5' : 'gap-2.5 rounded-[6px] px-2'
+            } ${
+              expanded
+                ? isWin10
+                  ? 'border-white/[0.14] bg-white/[0.12]'
+                  : 'border-white/[0.1] bg-white/[0.1]'
+                : pillHovered
+                  ? isWin10
+                    ? 'border-white/[0.12] bg-white/[0.11]'
+                    : 'border-white/[0.08] bg-white/[0.07]'
+                  : isWin10
+                    ? 'border-transparent bg-black/25'
+                    : 'border-transparent bg-transparent'
+            }`}
+          >
+            {/* Crisp rounded-square cover art */}
+            <div
+              className={`shrink-0 overflow-hidden border border-white/10 bg-zinc-900/80 shadow-sm ${
+                isWin10 ? 'h-[24px] w-[24px] rounded-[4px]' : 'h-[28px] w-[28px] rounded-[6px]'
+              }`}
+            >
+              {coverUrl ? (
+                <img
+                  src={coverUrl}
+                  alt={title}
+                  className="h-full w-full object-cover"
+                  draggable={false}
+                />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-sky-500/35 via-violet-600/30 to-emerald-600/30">
+                  <Disc3 className={`${isWin10 ? 'h-3 w-3' : 'h-3.5 w-3.5'} text-white/90`} />
+                </div>
+              )}
+            </div>
+
+            {/* Track title & artist */}
+            <div className="min-w-0 flex-1">
+              <div
+                className={`truncate leading-[1.12] font-semibold text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)] ${
+                  isWin10 ? 'text-[11px]' : 'text-[12px]'
+                }`}
+              >
+                {title}
+              </div>
+              <div
+                className={`truncate leading-[1.12] text-white/65 drop-shadow-[0_1px_2px_rgba(0,0,0,0.55)] ${
+                  isWin10 ? 'text-[9.5px]' : 'text-[10.5px]'
+                }`}
+              >
+                {artist}
+              </div>
+            </div>
+
+            {/* Right slot: animated equalizer at rest, inline Play/Pause + Next on hover */}
+            {pillHovered && state.track ? (
+              <div className="flex shrink-0 items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    window.api.playerSync.sendCommand({ type: 'togglePlay' })
+                  }}
+                  title={state.isPlaying ? 'Пауза' : 'Плей'}
+                  aria-label={state.isPlaying ? 'Пауза' : 'Плей'}
+                  className={`flex items-center justify-center text-white/90 transition-colors hover:bg-white/[0.14] hover:text-white ${
+                    isWin10 ? 'h-5 w-5 rounded-[3px]' : 'h-6 w-6 rounded-[5px]'
+                  }`}
+                >
+                  {state.isPlaying ? (
+                    <Pause className={`${isWin10 ? 'h-3 w-3' : 'h-3.5 w-3.5'} fill-current`} />
+                  ) : (
+                    <Play className={`ml-0.5 ${isWin10 ? 'h-3 w-3' : 'h-3.5 w-3.5'} fill-current`} />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    window.api.playerSync.sendCommand({ type: 'next' })
+                  }}
+                  title="Следующий трек"
+                  aria-label="Следующий трек"
+                  className={`flex items-center justify-center text-white/85 transition-colors hover:bg-white/[0.14] hover:text-white ${
+                    isWin10 ? 'h-5 w-5 rounded-[3px]' : 'h-6 w-6 rounded-[5px]'
+                  }`}
+                >
+                  <SkipForward className={`${isWin10 ? 'h-3 w-3' : 'h-3.5 w-3.5'} fill-current`} />
+                </button>
+              </div>
+            ) : (
+              <AmbientEqualizer isPlaying={state.isPlaying} color={ambient} />
+            )}
+
+            {/* Bottom indicator / subtle ambient playback progress hairline */}
+            {state.track && state.duration > 0 && state.isPlaying ? (
+              <div className="pointer-events-none absolute right-2 bottom-[1.5px] left-2 h-[2px] overflow-hidden rounded-full bg-white/[0.16]">
+                <div
+                  className="h-full rounded-full transition-[width] duration-200"
+                  style={{
+                    width: `${progressPct}%`,
+                    backgroundColor: rgbToCss(ambient, 0.96)
+                  }}
+                />
+              </div>
+            ) : (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute bottom-[1.5px] left-1/2 h-[2.5px] -translate-x-1/2 rounded-full transition-all duration-200"
+                style={{
+                  width: expanded ? '18px' : state.track ? '10px' : '0px',
+                  backgroundColor: expanded
+                    ? rgbToCss(ambient, 0.95)
+                    : 'rgba(255, 255, 255, 0.45)'
+                }}
+              />
+            )}
+          </div>
+        )
+      })()}
     </div>
   )
 }
