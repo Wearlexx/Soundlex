@@ -64,7 +64,8 @@ export function App(): React.JSX.Element {
         shuffle: s.shuffle,
         repeat: s.repeat,
         ambientColor: s.ambientColor,
-        sourceLabel: getTrackContextLabel(s.currentTrack, s.queueLabel)
+        sourceLabel: getTrackContextLabel(s.currentTrack, s.queueLabel),
+        audioEffect: s.audioEffect
       })
     }
 
@@ -85,7 +86,8 @@ export function App(): React.JSX.Element {
         next.shuffle !== prev.shuffle ||
         next.repeat !== prev.repeat ||
         next.ambientColor !== prev.ambientColor ||
-        next.duration !== prev.duration
+        next.duration !== prev.duration ||
+        next.audioEffect !== prev.audioEffect
 
       if (importantChanged) {
         lastTimeSentAt = Date.now()
@@ -167,6 +169,15 @@ export function App(): React.JSX.Element {
           break
         case 'seek':
           player.seek(cmd.time)
+          break
+        case 'setEffectPreset':
+          player.setEffectPreset(cmd.preset)
+          break
+        case 'setEffectParams':
+          player.setEffectParams({ speed: cmd.speed, reverb: cmd.reverb })
+          break
+        case 'resetEffect':
+          player.resetEffect()
           break
         case 'openScreensaver':
           void window.api.screensaver.open()

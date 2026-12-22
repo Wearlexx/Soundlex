@@ -33,8 +33,33 @@ const INITIAL_STATE: PlayerSyncState = {
   shuffle: false,
   repeat: 'off',
   ambientColor: { r: 29, g: 185, b: 84 },
-  sourceLabel: 'SoundWave'
+  sourceLabel: 'SoundWave',
+  audioEffect: { preset: 'normal', speed: 1.0, reverb: 0 }
 }
+
+const SCREENSAVER_EFFECT_PRESETS: Array<{
+  id: 'normal' | 'slowed' | 'nightcore'
+  label: string
+  activeClass: string
+}> = [
+  {
+    id: 'normal',
+    label: 'Normal',
+    activeClass: 'border-white/25 bg-white/[0.16] text-white'
+  },
+  {
+    id: 'slowed',
+    label: 'Slowed',
+    activeClass:
+      'border-violet-400/60 bg-violet-500/25 text-violet-200 shadow-[0_0_14px_rgba(139,92,246,0.45)]'
+  },
+  {
+    id: 'nightcore',
+    label: 'Nightcore',
+    activeClass:
+      'border-pink-400/60 bg-pink-500/25 text-pink-200 shadow-[0_0_14px_rgba(236,72,153,0.45)]'
+  }
+]
 
 const EQ_BARS = [
   { keyframes: [0.28, 0.96, 0.42, 0.8, 0.28], duration: 0.82 },
@@ -322,9 +347,10 @@ export function AmbientScreensaver(): React.JSX.Element {
               trackKey={state.track.id}
               currentTime={state.currentTime}
               duration={state.duration}
+              playbackRate={state.audioEffect?.speed ?? 1}
               isPlaying={state.isPlaying}
               onSeek={(time) => window.api.playerSync.sendCommand({ type: 'seek', time })}
-              timeClassName="w-9 font-mono text-[10px] text-white/60"
+              timeClassName="w-11 font-mono text-[10px] text-white/60"
               fillBackground={`linear-gradient(90deg, ${rgbToCss(ambient, 0.9)}, #38bdf8)`}
               ariaLabel="Перемотка трека"
             />
@@ -435,6 +461,36 @@ export function AmbientScreensaver(): React.JSX.Element {
                 <Repeat className="h-4 w-4" />
               )}
             </button>
+          </div>
+
+          <div className="h-7 w-px bg-white/10" />
+
+          {/* Audio effect mode switcher */}
+          <div className="flex items-center gap-0.5 rounded-full border border-white/[0.1] bg-white/[0.04] p-0.5">
+            {SCREENSAVER_EFFECT_PRESETS.map((p) => {
+              const isActive = (state.audioEffect?.preset ?? 'normal') === p.id
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() =>
+                    window.api.playerSync.sendCommand({ type: 'setEffectPreset', preset: p.id })
+                  }
+                  className={`rounded-full border px-2.5 py-1 text-[11px] leading-none font-medium transition-all duration-200 ${
+                    isActive
+                      ? p.activeClass
+                      : 'border-transparent text-white/60 hover:bg-white/[0.08] hover:text-white'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              )
+            })}
+            {state.audioEffect?.preset === 'custom' && (
+              <span className="rounded-full border border-sky-400/50 bg-sky-500/20 px-2 py-1 font-mono text-[10px] leading-none text-sky-200">
+                {state.audioEffect.speed.toFixed(2)}x
+              </span>
+            )}
           </div>
 
           <div className="h-7 w-px bg-white/10" />

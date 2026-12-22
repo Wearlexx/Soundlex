@@ -12,6 +12,7 @@ import {
   VolumeX
 } from 'lucide-react'
 import { audioEngine } from '@renderer/audio/audioEngine'
+import { AudioEffectsControl } from '@renderer/components/AudioEffectsControl'
 import { SeekBar } from '@renderer/components/SeekBar'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
 import { toMediaUrl } from '@renderer/utils/format'
@@ -25,6 +26,7 @@ export function PlayerBar(): React.JSX.Element {
   const isMuted = usePlayerStore((s) => s.isMuted)
   const shuffle = usePlayerStore((s) => s.shuffle)
   const repeat = usePlayerStore((s) => s.repeat)
+  const audioEffect = usePlayerStore((s) => s.audioEffect)
   const togglePlay = usePlayerStore((s) => s.togglePlay)
   const seek = usePlayerStore((s) => s.seek)
   const nextTrack = usePlayerStore((s) => s.nextTrack)
@@ -40,7 +42,7 @@ export function PlayerBar(): React.JSX.Element {
   return (
     <footer className="relative z-20 flex h-[84px] shrink-0 items-center justify-between gap-4 border-t border-white/[0.08] bg-black/45 px-5 backdrop-blur-2xl">
       {/* Now playing info */}
-      <div className="flex w-[260px] min-w-0 items-center gap-3">
+      <div className="flex w-[220px] min-w-0 shrink-0 items-center gap-3 xl:w-[250px]">
         <button
           type="button"
           onClick={() => void window.api.screensaver.open()}
@@ -77,7 +79,7 @@ export function PlayerBar(): React.JSX.Element {
       </div>
 
       {/* Controls + seek bar */}
-      <div className="flex max-w-xl flex-1 flex-col items-center gap-1.5">
+      <div className="flex min-w-[240px] max-w-lg flex-1 flex-col items-center gap-1.5">
         <div className="flex items-center gap-3.5">
           <button
             type="button"
@@ -165,6 +167,7 @@ export function PlayerBar(): React.JSX.Element {
           trackKey={currentTrack?.id ?? null}
           currentTime={currentTime}
           duration={duration}
+          playbackRate={audioEffect.speed}
           disabled={!currentTrack}
           isPlaying={isPlaying}
           onSeek={seek}
@@ -174,8 +177,12 @@ export function PlayerBar(): React.JSX.Element {
         />
       </div>
 
-      {/* Volume + Screensaver */}
-      <div className="flex w-[220px] items-center justify-end gap-2.5">
+      {/* Effects + Volume + Screensaver */}
+      <div className="flex shrink-0 items-center justify-end gap-2.5">
+        <AudioEffectsControl />
+
+        <div className="h-5 w-px bg-white/[0.08]" />
+
         <button
           type="button"
           onClick={toggleMute}
@@ -190,7 +197,7 @@ export function PlayerBar(): React.JSX.Element {
           )}
         </button>
 
-        <div className="relative flex h-4 w-24 items-center">
+        <div className="relative flex h-4 w-20 items-center xl:w-24">
           <div className="h-1 w-full overflow-hidden rounded-full bg-white/15">
             <div
               className="ambient-transition h-full rounded-full"

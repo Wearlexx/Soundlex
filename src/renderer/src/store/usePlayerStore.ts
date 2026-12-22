@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { Track } from '@shared/types'
+import type { AudioEffectPreset, AudioEffectState, Track } from '@shared/types'
 import { audioEngine } from '@renderer/audio/audioEngine'
 import {
   initMediaSession,
@@ -17,8 +17,65 @@ import { getTrackAudioUrl, toMediaUrl } from '@renderer/utils/format'
 
 export type RepeatMode = 'off' | 'all' | 'one'
 
+export const AUDIO_EFFECT_PRESETS = {
+  normal: { speed: 1.0, reverb: 0 },
+  slowed: { speed: 0.85, reverb: 35 },
+  nightcore: { speed: 1.22, reverb: 5 }
+} as const
+
 const VOLUME_STORAGE_KEY = 'soundwave.volume'
 const AMBIENT_STORAGE_KEY = 'soundwave.ambientGlow'
+const AUDIO_EFFECT_STORAGE_KEY = 'soundwave.audioEffect'
+
+function clampSpeed(speed: number): number {
+  return Math.round(Math.max(0.7, Math.min(1.4, speed)) * 100) / 100
+}
+
+function clampReverb(reverb: number): number {
+  return Math.round(Math.max(0, Math.min(80, reverb)))
+}
+
+function detectPreset(speed: number, reverb: number): AudioEffectPreset {
+  for (const key of ['normal', 'slowed', 'nightcore'] as const) {
+    const p = AUDIO_EFFECT_PRESETS[key]
+    if (Math.abs(speed - p.speed) < 0.005 && Math.abs(reverb - p.reverb) < 0.5) {
+      return key
+    }
+  }
+  return 'custom'
+}
+
+function readStoredAudioEffect(): AudioEffectState {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return { preset: 'normal', speed: 1.0, reverb: 0 }
+    }
+    const raw = localStorage.getItem(AUDIO_EFFECT_STORAGE_KEY)
+    if (!raw) return { preset: 'normal', speed: 1.0, reverb: 0 }
+    const parsed = JSON.parse(raw) as Partial<AudioEffectState>
+    const speed =
+      typeof parsed.speed === 'number' && Number.isFinite(parsed.speed)
+        ? clampSpeed(parsed.speed)
+        : 1.0
+    const reverb =
+      typeof parsed.reverb === 'number' && Number.isFinite(parsed.reverb)
+        ? clampReverb(parsed.reverb)
+        : 0
+    return { preset: detectPreset(speed, reverb), speed, reverb }
+  } catch {
+    return { preset: 'normal', speed: 1.0, reverb: 0 }
+  }
+}
+
+function saveStoredAudioEffect(effect: AudioEffectState): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(AUDIO_EFFECT_STORAGE_KEY, JSON.stringify(effect))
+    }
+  } catch {
+    // Ignore storage error
+  }
+}
 
 function readStoredVolume(): number {
   try {
@@ -70,6 +127,9 @@ interface PlayerState {
   isScreensaverOpen: boolean
   ambientColor: RgbColor
   ambientGlowEnabled: boolean
+  audioEffect: AudioEffectState
+  audioContext: AudioContext | null
+  mediaSourceNode: MediaElementAudioSourceNode | null
   lastError: string | null
 
   playTrack: (track: Track, contextQueue?: Track[], contextLabel?: string | null) => void
@@ -84,6 +144,9 @@ interface PlayerState {
   toggleMute: () => void
   toggleShuffle: () => void
   cycleRepeat: () => void
+  setEffectPreset: (preset: 'normal' | 'slowed' | 'nightcore') => void
+  setEffectParams: (params: { speed?: number; reverb?: number }) => void
+  resetEffect: () => void
   setScreensaverOpen: (open: boolean) => void
   setAmbientGlowEnabled: (enabled: boolean) => void
   syncQueueWithLibrary: (tracks: Track[]) => void
@@ -118,13 +181,23 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     })
   }
 
+  const syncAudioNodeRefs = (): void => {
+    const ctx = audioEngine.getAudioContext()
+    const src = audioEngine.getMediaElementSource()
+    if (ctx !== get().audioContext || src !== get().mediaSourceNode) {
+      set({ audioContext: ctx, mediaSourceNode: src })
+    }
+  }
+
   const ensureEngineInitialized = (): void => {
     if (engineInitialized) return
     engineInitialized = true
 
     const initialVolume = get().volume
+    const initialEffect = get().audioEffect
     audioEngine.setVolume(initialVolume)
     audioEngine.setMuted(get().isMuted)
+    audioEngine.setAudioEffect(initialEffect.speed, initialEffect.reverb, false)
     applyAmbientCssVars(get().ambientColor)
 
     audioEngine.on({
@@ -133,14 +206,15 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
         const now = Date.now()
         if (now - lastPositionSyncAt > 1000) {
           lastPositionSyncAt = now
-          updateMediaSessionPosition(get().duration, time)
+          updateMediaSessionPosition(get().duration, time, get().audioEffect.speed)
         }
       },
       onDurationChange: (duration) => {
         set({ duration })
-        updateMediaSessionPosition(duration, get().currentTime)
+        updateMediaSessionPosition(duration, get().currentTime, get().audioEffect.speed)
       },
       onPlay: () => {
+        syncAudioNodeRefs()
         set({ isPlaying: true })
         updateMediaSessionPlaybackState('playing')
       },
@@ -184,6 +258,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     isScreensaverOpen: false,
     ambientColor: DEFAULT_AMBIENT_COLOR,
     ambientGlowEnabled: readStoredAmbientEnabled(),
+    audioEffect: readStoredAudioEffect(),
+    audioContext: null,
+    mediaSourceNode: null,
     lastError: null,
 
     playTrack: (track, contextQueue, contextLabel) => {
@@ -256,7 +333,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       if (!get().currentTrack) return
       set({ isPlaying: true })
       updateMediaSessionPlaybackState('playing')
-      void audioEngine.play()
+      void audioEngine.play().then(() => syncAudioNodeRefs())
     },
 
     pause: () => {
@@ -272,7 +349,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       const clamped = Math.max(0, duration > 0 ? Math.min(duration, seconds) : seconds)
       set({ currentTime: clamped })
       audioEngine.seek(clamped)
-      updateMediaSessionPosition(duration, clamped)
+      updateMediaSessionPosition(duration, clamped, get().audioEffect.speed)
     },
 
     nextTrack: (isAutoEnd = false) => {
@@ -405,6 +482,46 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       const order: RepeatMode[] = ['off', 'all', 'one']
       const idx = order.indexOf(get().repeat)
       set({ repeat: order[(idx + 1) % order.length] })
+    },
+
+    setEffectPreset: (preset) => {
+      ensureEngineInitialized()
+      const target = AUDIO_EFFECT_PRESETS[preset]
+      const next: AudioEffectState = {
+        preset,
+        speed: target.speed,
+        reverb: target.reverb
+      }
+      set({ audioEffect: next })
+      saveStoredAudioEffect(next)
+      audioEngine.setAudioEffect(next.speed, next.reverb, true)
+      updateMediaSessionPosition(get().duration, get().currentTime, next.speed)
+    },
+
+    setEffectParams: (params) => {
+      ensureEngineInitialized()
+      const prev = get().audioEffect
+      const nextSpeed =
+        params.speed !== undefined && Number.isFinite(params.speed)
+          ? clampSpeed(params.speed)
+          : prev.speed
+      const nextReverb =
+        params.reverb !== undefined && Number.isFinite(params.reverb)
+          ? clampReverb(params.reverb)
+          : prev.reverb
+      const next: AudioEffectState = {
+        preset: detectPreset(nextSpeed, nextReverb),
+        speed: nextSpeed,
+        reverb: nextReverb
+      }
+      set({ audioEffect: next })
+      saveStoredAudioEffect(next)
+      audioEngine.setAudioEffect(next.speed, next.reverb, false)
+      updateMediaSessionPosition(get().duration, get().currentTime, next.speed)
+    },
+
+    resetEffect: () => {
+      get().setEffectPreset('normal')
     },
 
     setScreensaverOpen: (open) => {

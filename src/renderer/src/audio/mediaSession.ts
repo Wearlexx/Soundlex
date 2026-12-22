@@ -117,16 +117,25 @@ export function updateMediaSessionPlaybackState(state: MediaSessionPlaybackState
   }
 }
 
-export function updateMediaSessionPosition(duration: number, position: number): void {
+export function updateMediaSessionPosition(
+  duration: number,
+  position: number,
+  playbackRate = 1
+): void {
   if (!hasMediaSession()) return
   if (typeof navigator.mediaSession.setPositionState !== 'function') return
   if (!Number.isFinite(duration) || duration <= 0) return
   if (!Number.isFinite(position) || position < 0 || position > duration) return
 
+  const safeRate =
+    Number.isFinite(playbackRate) && playbackRate > 0
+      ? Math.max(0.5, Math.min(2, playbackRate))
+      : 1
+
   try {
     navigator.mediaSession.setPositionState({
       duration,
-      playbackRate: 1,
+      playbackRate: safeRate,
       position
     })
   } catch {

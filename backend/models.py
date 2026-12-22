@@ -91,3 +91,20 @@ class HealthResponse(BaseModel):
     ffmpeg_path: str | None = None
     missing_dependencies: list[str] = Field(default_factory=list)
     dependencies: dict[str, DependencyInfo] = Field(default_factory=dict)
+
+
+EffectPresetType = Literal["normal", "slowed", "nightcore", "custom"]
+
+
+class RenderEffectRequest(BaseModel):
+    track_id: int
+    speed: float = Field(default=1.0, ge=0.7, le=1.4)
+    reverb: float = Field(default=0.0, ge=0.0, le=80.0)
+    preset: EffectPresetType | None = None
+
+
+class RenderEffectResponse(BaseModel):
+    track: dict
+    file_path: str
+    title: str
+    suffix: str

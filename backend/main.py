@@ -20,11 +20,14 @@ from models import (
     ImportResponse,
     InstallDepsRequest,
     QueueItemModel,
+    RenderEffectRequest,
+    RenderEffectResponse,
     SettingsModel,
     SettingsUpdate,
 )
 from queue_manager import queue_manager
 from services.deps_checker import check_dependencies, install_dependencies
+from services.effects_service import render_track_effect
 from services.ffmpeg_utils import find_ffmpeg
 from services.taskbar_monitor import (
     get_taskbar_state,
@@ -132,6 +135,25 @@ async def import_media(payload: ImportRequest) -> ImportResponse:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.post("/api/render-effect", response_model=RenderEffectResponse)
+async def render_effect(payload: RenderEffectRequest) -> RenderEffectResponse:
+    try:
+        result = await asyncio.to_thread(
+            render_track_effect,
+            payload.track_id,
+            payload.speed,
+            payload.reverb,
+            payload.preset,
+        )
+        return RenderEffectResponse(**result)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=format_user_error(exc)) from exc
 
 
 @app.get("/api/queue", response_model=list[QueueItemModel])

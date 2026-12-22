@@ -24,8 +24,33 @@ const INITIAL_STATE: PlayerSyncState = {
   shuffle: false,
   repeat: 'off',
   ambientColor: { r: 29, g: 185, b: 84 },
-  sourceLabel: 'SoundWave'
+  sourceLabel: 'SoundWave',
+  audioEffect: { preset: 'normal', speed: 1.0, reverb: 0 }
 }
+
+const WIDGET_EFFECT_PRESETS: Array<{
+  id: 'normal' | 'slowed' | 'nightcore'
+  label: string
+  activeClass: string
+}> = [
+  {
+    id: 'normal',
+    label: 'Normal',
+    activeClass: 'border-white/25 bg-white/[0.16] text-white'
+  },
+  {
+    id: 'slowed',
+    label: 'Slowed',
+    activeClass:
+      'border-violet-400/60 bg-violet-500/25 text-violet-200 shadow-[0_0_12px_rgba(139,92,246,0.45)]'
+  },
+  {
+    id: 'nightcore',
+    label: 'Nightcore',
+    activeClass:
+      'border-pink-400/60 bg-pink-500/25 text-pink-200 shadow-[0_0_12px_rgba(236,72,153,0.45)]'
+  }
+]
 
 const EQ_BARS = [
   { keyframes: [0.28, 0.92, 0.45, 0.78, 0.28], duration: 0.85 },
@@ -191,7 +216,7 @@ export function FloatingWidget(): React.JSX.Element {
             transition={{ type: 'spring', stiffness: 460, damping: 34 }}
             onMouseEnter={handleMouseEnterSurface}
             onMouseLeave={handleMouseLeaveSurface}
-            className="pointer-events-auto mb-3 w-[328px] overflow-hidden rounded-[22px] border border-white/[0.2] bg-[rgba(15,18,28,0.88)] p-4 text-zinc-100 shadow-[0_24px_60px_-10px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-2xl"
+            className="pointer-events-auto mb-3 w-[328px] overflow-hidden rounded-[22px] border border-white/[0.2] bg-[rgba(15,18,28,0.88)] p-3.5 text-zinc-100 shadow-[0_24px_60px_-10px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-2xl"
           >
             {/* Top row: < collapse + source label | animated blue equalizer */}
             <div className="flex items-center justify-between">
@@ -218,8 +243,8 @@ export function FloatingWidget(): React.JSX.Element {
             </div>
 
             {/* Middle row: large square cover + bold title/artist */}
-            <div className="mt-3.5 flex items-center gap-4">
-              <div className="h-[116px] w-[116px] shrink-0 overflow-hidden rounded-2xl border border-white/10 bg-zinc-900/90 shadow-lg">
+            <div className="mt-3 flex items-center gap-3.5">
+              <div className="h-[104px] w-[104px] shrink-0 overflow-hidden rounded-2xl border border-white/10 bg-zinc-900/90 shadow-lg">
                 {coverUrl ? (
                   <img
                     src={coverUrl}
@@ -230,7 +255,7 @@ export function FloatingWidget(): React.JSX.Element {
                 ) : (
                   <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-sky-500/25 via-blue-600/20 to-indigo-900/45">
                     <Disc3
-                      className={`h-11 w-11 text-sky-300/90 ${state.isPlaying ? 'animate-spin' : ''}`}
+                      className={`h-10 w-10 text-sky-300/90 ${state.isPlaying ? 'animate-spin' : ''}`}
                       style={{ animationDuration: '6s' }}
                     />
                   </div>
@@ -238,17 +263,45 @@ export function FloatingWidget(): React.JSX.Element {
               </div>
 
               <div className="min-w-0 flex-1">
-                <div className="line-clamp-2 text-[16px] leading-snug font-bold tracking-tight text-white">
+                <div className="line-clamp-2 text-[15px] leading-snug font-bold tracking-tight text-white">
                   {title}
                 </div>
-                <div className="mt-1 truncate text-[13px] font-medium text-zinc-400">
+                <div className="mt-1 truncate text-[12.5px] font-medium text-zinc-400">
                   {artist}
                 </div>
               </div>
             </div>
 
+            {/* Audio effect mode switcher */}
+            <div className="mt-3 flex items-center gap-1 rounded-xl border border-white/[0.1] bg-white/[0.04] p-0.5">
+              {WIDGET_EFFECT_PRESETS.map((p) => {
+                const isActive = (state.audioEffect?.preset ?? 'normal') === p.id
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() =>
+                      window.api.playerSync.sendCommand({ type: 'setEffectPreset', preset: p.id })
+                    }
+                    className={`flex-1 rounded-lg border py-1 text-[10.5px] leading-none font-medium transition-all duration-200 ${
+                      isActive
+                        ? p.activeClass
+                        : 'border-transparent text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                )
+              })}
+              {state.audioEffect?.preset === 'custom' && (
+                <span className="shrink-0 rounded-lg border border-sky-400/50 bg-sky-500/20 px-1.5 py-1 font-mono text-[10px] leading-none text-sky-200">
+                  {state.audioEffect.speed.toFixed(2)}x
+                </span>
+              )}
+            </div>
+
             {/* Controls row: Prev, big white circular Play/Pause, Next */}
-            <div className="mt-5 flex items-center justify-center gap-7">
+            <div className="mt-3.5 flex items-center justify-center gap-7">
               <button
                 type="button"
                 onClick={() => window.api.playerSync.sendCommand({ type: 'prev' })}
@@ -264,12 +317,12 @@ export function FloatingWidget(): React.JSX.Element {
                 onClick={() => window.api.playerSync.sendCommand({ type: 'togglePlay' })}
                 title={state.isPlaying ? 'Пауза' : 'Плей'}
                 aria-label={state.isPlaying ? 'Пауза' : 'Плей'}
-                className="flex h-[52px] w-[52px] items-center justify-center rounded-full bg-white text-black shadow-[0_8px_24px_rgba(255,255,255,0.24)] transition-transform hover:scale-105 active:scale-95"
+                className="flex h-[46px] w-[46px] items-center justify-center rounded-full bg-white text-black shadow-[0_8px_24px_rgba(255,255,255,0.24)] transition-transform hover:scale-105 active:scale-95"
               >
                 {state.isPlaying ? (
-                  <Pause className="h-6 w-6 fill-current" />
+                  <Pause className="h-5 w-5 fill-current" />
                 ) : (
-                  <Play className="ml-0.5 h-6 w-6 fill-current" />
+                  <Play className="ml-0.5 h-5 w-5 fill-current" />
                 )}
               </button>
 
@@ -285,7 +338,7 @@ export function FloatingWidget(): React.JSX.Element {
             </div>
 
             {/* Bottom row: speaker icon + thick rounded white pill volume bar */}
-            <div className="mt-5 flex items-center gap-3">
+            <div className="mt-3.5 flex items-center gap-3">
               <button
                 type="button"
                 onClick={() => window.api.playerSync.sendCommand({ type: 'toggleMute' })}

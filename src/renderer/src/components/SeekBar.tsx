@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { formatDuration } from '@renderer/utils/format'
 
 interface SeekBarProps {
   trackKey: string | number | null
   currentTime: number
   duration: number
+  playbackRate?: number
   disabled?: boolean
   isPlaying?: boolean
   onSeek: (seconds: number) => void
@@ -19,12 +20,13 @@ export function SeekBar({
   trackKey,
   currentTime,
   duration,
+  playbackRate = 1,
   disabled = false,
   isPlaying = false,
   onSeek,
   getLiveTime,
   fillBackground,
-  timeClassName = 'w-9 font-mono text-[10px] text-zinc-500',
+  timeClassName = 'w-11 font-mono text-[10px] text-zinc-500',
   trackClassName = 'h-1',
   ariaLabel = 'Позиция воспроизведения'
 }: SeekBarProps): React.JSX.Element {
@@ -32,10 +34,17 @@ export function SeekBar({
   const fillRef = useRef<HTMLDivElement | null>(null)
   const thumbRef = useRef<HTMLDivElement | null>(null)
   const timeTextRef = useRef<HTMLSpanElement | null>(null)
+  const rightTimeTextRef = useRef<HTMLSpanElement | null>(null)
+
+  const [showRemainingOverride, setShowRemainingOverride] = useState<boolean | null>(null)
 
   const isScrubbingRef = useRef(false)
   const scrubTimeRef = useRef<number | null>(null)
   const committedTargetRef = useRef<{ value: number; until: number } | null>(null)
+
+  const safeRate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1
+  const showRemaining =
+    showRemainingOverride !== null ? showRemainingOverride : Math.abs(safeRate - 1) > 0.005
 
   const paint = useCallback(
     (time: number): void => {
@@ -50,13 +59,21 @@ export function SeekBar({
         thumbRef.current.style.left = `${pct}%`
       }
       if (timeTextRef.current) {
-        timeTextRef.current.textContent = formatDuration(clamped)
+        timeTextRef.current.textContent = formatDuration(clamped / safeRate)
+      }
+      if (rightTimeTextRef.current) {
+        if (showRemaining && safeDur > 0) {
+          const remaining = Math.max(0, safeDur - clamped) / safeRate
+          rightTimeTextRef.current.textContent = `-${formatDuration(remaining)}`
+        } else {
+          rightTimeTextRef.current.textContent = formatDuration(safeDur / safeRate)
+        }
       }
       if (sliderRef.current) {
         sliderRef.current.setAttribute('aria-valuenow', String(Math.round(clamped * 10) / 10))
       }
     },
-    [duration]
+    [duration, safeRate, showRemaining]
   )
 
   const timeFromClientX = useCallback(
@@ -98,7 +115,7 @@ export function SeekBar({
       return
     }
     paint(currentTime)
-  }, [currentTime, duration, disabled, paint, shouldHoldCommitted])
+  }, [currentTime, duration, disabled, safeRate, showRemaining, paint, shouldHoldCommitted])
 
   // Smooth 60 FPS playback loop driven directly from audioEngine (no React re-renders)
   useEffect(() => {
@@ -178,9 +195,16 @@ export function SeekBar({
     onSeek(target)
   }
 
+  const rateNote =
+    Math.abs(safeRate - 1) > 0.005 ? ` (скорость ${safeRate.toFixed(2)}x)` : ''
+
   return (
     <div className="flex w-full items-center gap-2.5">
-      <span ref={timeTextRef} className={`text-right tabular-nums ${timeClassName}`}>
+      <span
+        ref={timeTextRef}
+        title={`Прошло реального времени${rateNote}`}
+        className={`text-right tabular-nums ${timeClassName}`}
+      >
         0:00
       </span>
 
@@ -219,8 +243,25 @@ export function SeekBar({
         />
       </div>
 
-      <span className={`tabular-nums ${timeClassName}`}>
-        {formatDuration(duration)}
+      <span
+        ref={rightTimeTextRef}
+        role="button"
+        tabIndex={0}
+        onClick={() => setShowRemainingOverride(!showRemaining)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            setShowRemainingOverride(!showRemaining)
+          }
+        }}
+        title={
+          showRemaining
+            ? `Осталось реального времени${rateNote} — нажмите для показа длительности`
+            : `Общая длительность${rateNote} — нажмите для показа остатка`
+        }
+        className={`cursor-pointer select-none transition-colors hover:text-zinc-200 tabular-nums ${timeClassName}`}
+      >
+        {formatDuration(duration / safeRate)}
       </span>
     </div>
   )

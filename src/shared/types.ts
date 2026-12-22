@@ -52,6 +52,14 @@ export interface AppInfo {
   dbPath: string
 }
 
+export type AudioEffectPreset = 'normal' | 'slowed' | 'nightcore' | 'custom'
+
+export interface AudioEffectState {
+  preset: AudioEffectPreset
+  speed: number
+  reverb: number
+}
+
 export interface PlayerSyncState {
   track: Track | null
   queue: Track[]
@@ -64,6 +72,7 @@ export interface PlayerSyncState {
   repeat: 'off' | 'all' | 'one'
   ambientColor: { r: number; g: number; b: number }
   sourceLabel: string
+  audioEffect: AudioEffectState
 }
 
 export type PlayerCommand =
@@ -78,6 +87,9 @@ export type PlayerCommand =
   | { type: 'setVolume'; volume: number }
   | { type: 'toggleMute' }
   | { type: 'seek'; time: number }
+  | { type: 'setEffectPreset'; preset: 'normal' | 'slowed' | 'nightcore' }
+  | { type: 'setEffectParams'; speed?: number; reverb?: number }
+  | { type: 'resetEffect' }
   | { type: 'openScreensaver' }
   | { type: 'toggleScreensaver' }
   | { type: 'openMainWindow' }
