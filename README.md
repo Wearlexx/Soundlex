@@ -1,0 +1,66 @@
+# Soundlex
+
+Десктопный музыкальный плеер на базе **Electron + React + TypeScript + Tailwind CSS + SQLite** с локальным **Python FastAPI** бэкендом.
+
+*A modern desktop music player powered by Electron, React, TypeScript, Tailwind CSS, SQLite, and a Python FastAPI backend.*
+
+## Возможности / Features
+
+- **Локальная медиатека (Local Library):**
+  - Drag & Drop импорт файлов и папок (`MP3`, `FLAC`, `WAV`, `M4A`) с чтением тегов и обложек.
+  - Локальная база данных SQLite, плейлисты, избранное (`Favorites`), очередь воспроизведения.
+  - Командная палитра (`Ctrl+K`) и виртуализация длинных списков (`@tanstack/react-virtual`).
+- **Мультиплатформенный импорт и синхронизация плейлистов:**
+  - **YouTube / YouTube Music**, **SoundCloud**, **Spotify**, **Apple Music**, **VK Музыка**.
+  - Публичные **Telegram-каналы и посты** без авторизации (`t.me/s/...`) с выбором количества последних треков.
+  - Автоматическая конвертация в MP3 320 kbps через `ffmpeg`, квадратные обложки 1:1 и фоновая синхронизация плейлистов.
+- **Двухдековый аудиодвижок (Dual-Deck Web Audio API):**
+  - Режимы **Normal**, **Slowed + Reverb** и **Nightcore** с тонкой настройкой скорости/тона и глубины реверберации + экспорт версии в MP3.
+  - 5-полосный графический эквалайзер, **8D Spatial Audio**, **A-B Looper**, плавный **Crossfade**, нормализация громкости **-14 LUFS** и таймер сна.
+  - Интерактивная волна прогресса в стиле SoundCloud и живой анализатор спектра.
+- **Интеграция с Windows и системный трей:**
+  - Компактная капсула на панели задач Windows 11 с раскрывающейся карточкой управления и настроек эффектов.
+  - Системный трей, глобальные горячие клавиши (`Alt+S`, системные медиа-клавиши) и **Discord Rich Presence**.
+- **Полноэкранный Ambient Screensaver:**
+  - Круговая 3D-карусель обложек, динамическая подсветка с реакцией на басы.
+  - Фоновый клип из YouTube (Music Video) и синхронизированное **караоке** (LRCLIB / `.lrc`).
+- **Кастомизация и аналитика:**
+  - **Theme Studio**: пользовательские обои, акценты и оформление glassmorphism.
+  - Раздел **«Итоги»** (в стиле Wrapped): статистика прослушиваний, топ треков/исполнителей, любимый режим и часы активности.
+
+## Быстрый старт / Quick Start
+
+### Требования / Prerequisites
+- **Node.js** 18+
+- **Python** 3.10+
+- **ffmpeg** (должен быть доступен в `PATH`)
+
+### Установка и запуск / Setup & Run
+
+```powershell
+# 1. Установка зависимостей фронтенда и Electron
+npm install
+
+# 2. Создание виртуального окружения Python и установка зависимостей бэкенда
+python -m venv backend/.venv
+backend\.venv\Scripts\pip install -r backend/requirements.txt
+
+# 3. Запуск в режиме разработки
+npm run dev
+```
+
+### Сборка приложения / Build
+
+```powershell
+# Проверка типов
+npm run typecheck
+
+# Сборка Windows-приложения (.exe)
+npm run dist
+```
+
+## Стек технологий / Tech Stack
+
+- **Desktop:** Electron, electron-vite, electron-builder, better-sqlite3, discord-rpc
+- **Frontend:** React 19, TypeScript, Tailwind CSS v4, Zustand, Framer Motion, Lucide Icons, `@tanstack/react-virtual`
+- **Backend:** Python, FastAPI, yt-dlp, spotdl, vkpymusic, httpx, BeautifulSoup4, Pillow, mutagen, ffmpeg
