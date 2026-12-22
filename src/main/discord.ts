@@ -3,6 +3,7 @@ import DiscordRPC, { type Presence } from 'discord-rpc'
 import fs from 'fs'
 import path from 'path'
 import type { DiscordConfig, DiscordStatus, PlayerSyncState, Track } from '@shared/types'
+import { getTrackPublicCoverUrl, updateTrackPublicCoverUrl } from './db'
 
 export const DISCORD_CLIENT_ID = '1584914664813502548'
 
@@ -11,9 +12,13 @@ const DEFAULT_CONFIG: DiscordConfig = {
 }
 
 const RECONNECT_DELAY_MS = 15000
+const ITUNES_TIMEOUT_MS = 5000
 
-const YOUTUBE_ID_RE =
-  /(?:youtube\.com\/(?:watch\?.*?v=|shorts\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/i
+const NOISE_BRACKET_RE =
+  /[\(\[\{][^\)\]\}]*(?:slowed|reverb|nightcore|sped\s*up|speed\s*up|official|video|music\s*video|audio|lyrics?|visualizer|bass\s*boost(?:ed)?|8d|hq|hd|4k|remaster(?:ed)?|version|edit|looped|feat\.?|ft\.?|featuring|prod\.?|with\s+)[^\)\]\}]*[\)\]\}]/gi
+const TRAILING_FEAT_RE = /\s+(?:feat\.?|ft\.?|featuring|prod\.?)\s+.*$/i
+const EDGE_PUNCT_RE = /^[\s\-–—|:;,]+|[\s\-–—|:;,]+$/g
+const MULTI_SPACE_RE = /\s{2,}/g
 
 let config: DiscordConfig = { ...DEFAULT_CONFIG }
 let client: DiscordRPC.Client | null = null
@@ -27,6 +32,9 @@ let lastSentSignature = ''
 let lastSentEndSec: number | null = null
 let isDestroyed = false
 
+const resolvedCoverCache = new Map<number, string | null>()
+const inFlightCoverLookups = new Set<number>()
+
 function getConfigPath(): string {
   return path.join(app.getPath('userData'), 'discord-config.json')
 }
@@ -39,7 +47,6 @@ function loadConfig(): DiscordConfig {
     const loaded: DiscordConfig = {
       enabled: typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_CONFIG.enabled
     }
-    // Strip legacy user-supplied clientId field if present
     if ('clientId' in raw) {
       saveConfig(loaded)
     }
@@ -68,31 +75,162 @@ function sanitizeField(value: string | undefined | null, fallback: string): stri
 function formatModeLabel(state: PlayerSyncState): string {
   const effect = state.audioEffect
   if (!effect) return 'Normal'
-  if (effect.preset === 'slowed') return 'Slowed'
+  if (effect.preset === 'slowed') return 'Slowed + Reverb'
   if (effect.preset === 'nightcore') return 'Nightcore'
   if (effect.preset === 'custom') return `Custom ${effect.speed.toFixed(2)}x`
   return 'Normal'
 }
 
-export function resolveLargeImageKey(track: Track): string {
-  const publicUrl = track.public_cover_url?.trim()
+function cleanTextPart(value: string | undefined | null): string {
+  if (!value) return ''
+  let cleaned = value.replace(NOISE_BRACKET_RE, ' ')
+  cleaned = cleaned.replace(TRAILING_FEAT_RE, ' ')
+  cleaned = cleaned.replace(MULTI_SPACE_RE, ' ')
+  cleaned = cleaned.replace(EDGE_PUNCT_RE, '').trim()
+  return cleaned
+}
+
+export function cleanItunesSearchQuery(title: string, artist?: string | null): string {
+  const cleanTitle = cleanTextPart(title)
+  const rawArtist = cleanTextPart(artist)
+  const cleanArtist =
+    rawArtist && rawArtist.toLowerCase() !== 'unknown artist' ? rawArtist : ''
+
+  if (!cleanTitle) return cleanArtist
+  if (!cleanArtist) return cleanTitle
+  if (cleanTitle.toLowerCase().includes(cleanArtist.toLowerCase())) {
+    return cleanTitle
+  }
+  return `${cleanArtist} ${cleanTitle}`
+}
+
+async function queryItunesArtwork(
+  term: string,
+  fetchImpl: typeof fetch
+): Promise<string | null> {
+  if (!term || term.trim().length < 2) return null
+  const url = `https://itunes.apple.com/search?term=${encodeURIComponent(term.trim())}&entity=song&limit=1`
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), ITUNES_TIMEOUT_MS)
+
+  try {
+    const res = await fetchImpl(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal
+    })
+    if (!res.ok) return null
+    const data = (await res.json()) as {
+      results?: Array<{ artworkUrl100?: unknown }>
+    }
+    const rawArt = data?.results?.[0]?.artworkUrl100
+    if (typeof rawArt !== 'string' || !rawArt.trim()) return null
+
+    let hiRes = rawArt.trim().replace(/100x100/g, '512x512')
+    if (hiRes.startsWith('http://')) {
+      hiRes = `https://${hiRes.slice('http://'.length)}`
+    }
+    if (!hiRes.startsWith('https://') || hiRes.length > 256) return null
+    return hiRes
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
+export async function fetchItunesCoverUrl(
+  title: string,
+  artist?: string | null,
+  fetchImpl: typeof fetch = fetch
+): Promise<string | null> {
+  const cleanQuery = cleanItunesSearchQuery(title, artist)
+  const primary = await queryItunesArtwork(cleanQuery, fetchImpl)
+  if (primary) return primary
+
+  const cleanTitle = cleanTextPart(title)
   if (
-    publicUrl &&
-    (publicUrl.startsWith('https://') || publicUrl.startsWith('http://')) &&
-    publicUrl.length <= 256
+    cleanTitle.length >= 3 &&
+    cleanTitle.toLowerCase() !== cleanQuery.toLowerCase()
   ) {
-    return publicUrl
+    return queryItunesArtwork(cleanTitle, fetchImpl)
+  }
+  return null
+}
+
+function readDbPublicCoverSafe(trackId: number): string | null {
+  try {
+    return getTrackPublicCoverUrl(trackId)
+  } catch {
+    return null
+  }
+}
+
+function saveDbPublicCoverSafe(trackId: number, url: string): void {
+  try {
+    updateTrackPublicCoverUrl(trackId, url)
+  } catch {
+    // Ignore if DB is closed during shutdown
+  }
+}
+
+export function resolveLargeImageKey(track: Track): string {
+  const direct = track.public_cover_url?.trim()
+  if (direct && direct.startsWith('https://') && direct.length <= 256) {
+    return direct
   }
 
-  const sourceUrl = track.source_url?.trim()
-  if (sourceUrl) {
-    const match = YOUTUBE_ID_RE.exec(sourceUrl)
-    if (match && match[1]) {
-      return `https://i.ytimg.com/vi/${match[1]}/hqdefault.jpg`
+  if (resolvedCoverCache.has(track.id)) {
+    const cached = resolvedCoverCache.get(track.id)
+    if (cached && cached.startsWith('https://') && cached.length <= 256) {
+      return cached
     }
+    return 'app_logo'
+  }
+
+  const fromDb = readDbPublicCoverSafe(track.id)
+  if (fromDb && fromDb.startsWith('https://') && fromDb.length <= 256) {
+    resolvedCoverCache.set(track.id, fromDb)
+    return fromDb
   }
 
   return 'app_logo'
+}
+
+function ensureTrackPublicCoverAsync(track: Track): void {
+  if (track.public_cover_url?.trim().startsWith('https://')) return
+  if (resolvedCoverCache.has(track.id) || inFlightCoverLookups.has(track.id)) return
+
+  const fromDb = readDbPublicCoverSafe(track.id)
+  if (fromDb) {
+    resolvedCoverCache.set(track.id, fromDb)
+    if (latestState?.track?.id === track.id) {
+      latestState = {
+        ...latestState,
+        track: { ...latestState.track, public_cover_url: fromDb }
+      }
+      pushActivity(latestState, true)
+    }
+    return
+  }
+
+  inFlightCoverLookups.add(track.id)
+  void fetchItunesCoverUrl(track.title, track.artist)
+    .then((foundUrl) => {
+      resolvedCoverCache.set(track.id, foundUrl)
+      if (!foundUrl) return
+      saveDbPublicCoverSafe(track.id, foundUrl)
+      if (!isDestroyed && latestState?.track?.id === track.id) {
+        latestState = {
+          ...latestState,
+          track: { ...latestState.track, public_cover_url: foundUrl }
+        }
+        pushActivity(latestState, true)
+      }
+    })
+    .finally(() => {
+      inFlightCoverLookups.delete(track.id)
+    })
 }
 
 export function buildDiscordActivity(
@@ -112,7 +250,7 @@ export function buildDiscordActivity(
     details: title,
     state: stateLine,
     largeImageKey: resolveLargeImageKey(state.track),
-    largeImageText: `Soundlex Player • ${modeLabel}`,
+    largeImageText: `Soundlex • ${modeLabel}`,
     smallImageText: state.isPlaying ? 'Воспроизведение' : 'Пауза',
     instance: false
   }
@@ -194,6 +332,10 @@ function pushActivity(state: PlayerSyncState | null, force = false): void {
 
   const activity = buildDiscordActivity(state)
   if (!activity) return
+
+  if (activity.largeImageKey === 'app_logo') {
+    ensureTrackPublicCoverAsync(state.track)
+  }
 
   const speed = state.audioEffect?.speed ?? 1
   const preset = state.audioEffect?.preset ?? 'normal'

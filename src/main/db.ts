@@ -323,6 +323,25 @@ export function deleteTrack(id: number): void {
   ensureDb().prepare(`DELETE FROM tracks WHERE id = ?`).run(id)
 }
 
+export function getTrackPublicCoverUrl(trackId: number): string | null {
+  const row = ensureDb()
+    .prepare(`SELECT public_cover_url FROM tracks WHERE id = ?`)
+    .get(Number(trackId)) as { public_cover_url: string | null } | undefined
+  const url = row?.public_cover_url?.trim()
+  if (url && url.startsWith('https://')) {
+    return url
+  }
+  return null
+}
+
+export function updateTrackPublicCoverUrl(trackId: number, publicCoverUrl: string): void {
+  const clean = publicCoverUrl.trim()
+  if (!clean.startsWith('https://')) return
+  ensureDb()
+    .prepare(`UPDATE tracks SET public_cover_url = ? WHERE id = ?`)
+    .run(clean, Number(trackId))
+}
+
 export function getAllPlaylists(): Playlist[] {
   return ensureDb()
     .prepare(

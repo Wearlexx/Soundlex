@@ -216,11 +216,13 @@ def upsert_track(
     clean_artist = (artist or "Unknown Artist").strip() or "Unknown Artist"
     clean_album = (album or "Unknown Album").strip() or "Unknown Album"
     clean_duration = max(0.0, float(duration or 0.0))
-    clean_public_cover = (
-        public_cover_url.strip()
-        if isinstance(public_cover_url, str) and public_cover_url.strip().startswith(("http://", "https://"))
-        else None
-    )
+    clean_public_cover: str | None = None
+    if isinstance(public_cover_url, str):
+        raw_cover = public_cover_url.strip()
+        if raw_cover.startswith("https://"):
+            clean_public_cover = raw_cover
+        elif raw_cover.startswith("http://"):
+            clean_public_cover = "https://" + raw_cover[len("http://"):]
     clean_lufs = float(lufs) if lufs is not None else None
     clean_waveform = (
         waveform_json.strip() if isinstance(waveform_json, str) and waveform_json.strip() else None
