@@ -231,7 +231,9 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
   ipcMain.handle(
     'discord:set-config',
     async (_event, updates: Partial<DiscordConfig>): Promise<DiscordStatus> => {
-      return setDiscordConfig(updates && typeof updates === 'object' ? updates : {})
+      return setDiscordConfig({
+        enabled: typeof updates?.enabled === 'boolean' ? updates.enabled : undefined
+      })
     }
   )
 

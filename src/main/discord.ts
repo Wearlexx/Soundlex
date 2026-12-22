@@ -2,16 +2,18 @@ import { app, type BrowserWindow } from 'electron'
 import DiscordRPC, { type Presence } from 'discord-rpc'
 import fs from 'fs'
 import path from 'path'
-import type { DiscordConfig, DiscordStatus, PlayerSyncState } from '@shared/types'
+import type { DiscordConfig, DiscordStatus, PlayerSyncState, Track } from '@shared/types'
 
-export const DEFAULT_DISCORD_CLIENT_ID = '1347892154602242129'
+export const DISCORD_CLIENT_ID = '1584914664813502548'
 
 const DEFAULT_CONFIG: DiscordConfig = {
-  enabled: true,
-  clientId: DEFAULT_DISCORD_CLIENT_ID
+  enabled: true
 }
 
 const RECONNECT_DELAY_MS = 15000
+
+const YOUTUBE_ID_RE =
+  /(?:youtube\.com\/(?:watch\?.*?v=|shorts\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/i
 
 let config: DiscordConfig = { ...DEFAULT_CONFIG }
 let client: DiscordRPC.Client | null = null
@@ -33,15 +35,15 @@ function loadConfig(): DiscordConfig {
   try {
     const file = getConfigPath()
     if (!fs.existsSync(file)) return { ...DEFAULT_CONFIG }
-    const raw = JSON.parse(fs.readFileSync(file, 'utf-8')) as Partial<DiscordConfig>
-    const clientId =
-      typeof raw.clientId === 'string' && raw.clientId.trim().length > 0
-        ? raw.clientId.trim()
-        : DEFAULT_DISCORD_CLIENT_ID
-    return {
-      enabled: typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_CONFIG.enabled,
-      clientId
+    const raw = JSON.parse(fs.readFileSync(file, 'utf-8')) as Record<string, unknown>
+    const loaded: DiscordConfig = {
+      enabled: typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_CONFIG.enabled
     }
+    // Strip legacy user-supplied clientId field if present
+    if ('clientId' in raw) {
+      saveConfig(loaded)
+    }
+    return loaded
   } catch {
     return { ...DEFAULT_CONFIG }
   }
@@ -51,7 +53,7 @@ function saveConfig(next: DiscordConfig): void {
   try {
     const file = getConfigPath()
     fs.mkdirSync(path.dirname(file), { recursive: true })
-    fs.writeFileSync(file, JSON.stringify(next, null, 2), 'utf-8')
+    fs.writeFileSync(file, JSON.stringify({ enabled: Boolean(next.enabled) }, null, 2), 'utf-8')
   } catch {
     // Ignore persistence errors
   }
@@ -72,6 +74,27 @@ function formatModeLabel(state: PlayerSyncState): string {
   return 'Normal'
 }
 
+export function resolveLargeImageKey(track: Track): string {
+  const publicUrl = track.public_cover_url?.trim()
+  if (
+    publicUrl &&
+    (publicUrl.startsWith('https://') || publicUrl.startsWith('http://')) &&
+    publicUrl.length <= 256
+  ) {
+    return publicUrl
+  }
+
+  const sourceUrl = track.source_url?.trim()
+  if (sourceUrl) {
+    const match = YOUTUBE_ID_RE.exec(sourceUrl)
+    if (match && match[1]) {
+      return `https://i.ytimg.com/vi/${match[1]}/hqdefault.jpg`
+    }
+  }
+
+  return 'app_logo'
+}
+
 export function buildDiscordActivity(
   state: PlayerSyncState,
   nowMs = Date.now()
@@ -88,7 +111,7 @@ export function buildDiscordActivity(
   const activity: Presence = {
     details: title,
     state: stateLine,
-    largeImageKey: 'logo',
+    largeImageKey: resolveLargeImageKey(state.track),
     largeImageText: `Soundlex Player • ${modeLabel}`,
     smallImageText: state.isPlaying ? 'Воспроизведение' : 'Пауза',
     instance: false
@@ -174,7 +197,7 @@ function pushActivity(state: PlayerSyncState | null, force = false): void {
 
   const speed = state.audioEffect?.speed ?? 1
   const preset = state.audioEffect?.preset ?? 'normal'
-  const sig = `${state.track.id}|${state.isPlaying ? 1 : 0}|${preset}|${speed.toFixed(2)}|${state.track.title}|${state.track.artist}`
+  const sig = `${state.track.id}|${state.isPlaying ? 1 : 0}|${preset}|${speed.toFixed(2)}|${state.track.title}|${state.track.artist}|${activity.largeImageKey ?? ''}`
   const newEndSec =
     typeof activity.endTimestamp === 'number' ? Math.round(activity.endTimestamp / 1000) : null
 
@@ -197,13 +220,6 @@ function pushActivity(state: PlayerSyncState | null, force = false): void {
 
 async function connect(): Promise<void> {
   if (isDestroyed || !config.enabled || connecting || connected) return
-
-  const clientId = config.clientId.trim()
-  if (!/^\d{17,20}$/.test(clientId)) {
-    lastError = 'Некорректный Discord Client ID (ожидается 17–20 цифр)'
-    notifyStatus()
-    return
-  }
 
   connecting = true
   try {
@@ -239,7 +255,7 @@ async function connect(): Promise<void> {
       notifyStatus()
     })
 
-    await rpc.login({ clientId })
+    await rpc.login({ clientId: DISCORD_CLIENT_ID })
   } catch {
     if (client) {
       try {
@@ -270,14 +286,13 @@ export function initDiscordRpc(getMainWindow: () => BrowserWindow | null): void 
 }
 
 export function getDiscordConfig(): DiscordConfig {
-  return { ...config }
+  return { enabled: config.enabled }
 }
 
 export function getDiscordStatus(): DiscordStatus {
   return {
     enabled: config.enabled,
     connected,
-    clientId: config.clientId,
     lastError: config.enabled ? lastError : null
   }
 }
@@ -286,16 +301,10 @@ export async function setDiscordConfig(
   updates: Partial<DiscordConfig>
 ): Promise<DiscordStatus> {
   const prevEnabled = config.enabled
-  const prevClientId = config.clientId
-
   const nextEnabled =
     typeof updates.enabled === 'boolean' ? updates.enabled : config.enabled
-  const nextClientId =
-    typeof updates.clientId === 'string' && updates.clientId.trim().length > 0
-      ? updates.clientId.trim()
-      : config.clientId
 
-  config = { enabled: nextEnabled, clientId: nextClientId }
+  config = { enabled: nextEnabled }
   saveConfig(config)
 
   if (!nextEnabled) {
@@ -305,8 +314,8 @@ export async function setDiscordConfig(
     return getDiscordStatus()
   }
 
-  if (!prevEnabled || prevClientId !== nextClientId) {
-    await disconnectClient(prevEnabled)
+  if (!prevEnabled) {
+    await disconnectClient(false)
     notifyStatus()
     if (!isDestroyed) {
       void connect()

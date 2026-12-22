@@ -6,6 +6,7 @@ export interface Track {
   duration: number
   file_path: string | null
   cover_path: string | null
+  public_cover_url?: string | null
   source_url: string | null
   lufs?: number | null
   waveform_json?: string | null
@@ -19,6 +20,7 @@ export interface CreateTrackInput {
   duration?: number
   file_path?: string | null
   cover_path?: string | null
+  public_cover_url?: string | null
   source_url?: string | null
   lufs?: number | null
   waveform_json?: string | null
@@ -161,13 +163,11 @@ export type PlayerCommand =
 
 export interface DiscordConfig {
   enabled: boolean
-  clientId: string
 }
 
 export interface DiscordStatus {
   enabled: boolean
   connected: boolean
-  clientId: string
   lastError: string | null
 }
 

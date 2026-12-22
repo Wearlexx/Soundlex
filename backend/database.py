@@ -30,6 +30,7 @@ def init_db(db_path: Path | None = None) -> None:
               duration REAL NOT NULL DEFAULT 0,
               file_path TEXT UNIQUE,
               cover_path TEXT,
+              public_cover_url TEXT,
               source_url TEXT,
               lufs REAL,
               waveform_json TEXT,
@@ -80,6 +81,8 @@ def init_db(db_path: Path | None = None) -> None:
             conn.execute("ALTER TABLE tracks ADD COLUMN lufs REAL")
         if "waveform_json" not in cols:
             conn.execute("ALTER TABLE tracks ADD COLUMN waveform_json TEXT")
+        if "public_cover_url" not in cols:
+            conn.execute("ALTER TABLE tracks ADD COLUMN public_cover_url TEXT")
 
         pl_cols = {row["name"] for row in conn.execute("PRAGMA table_info(playlists)").fetchall()}
         if "source_url" not in pl_cols:
@@ -98,7 +101,7 @@ def get_track(track_id: int, db_path: Path | None = None) -> dict[str, Any] | No
     with _connect(db_path) as conn:
         row = conn.execute(
             """
-            SELECT id, title, artist, album, duration, file_path, cover_path, source_url, lufs, waveform_json, created_at
+            SELECT id, title, artist, album, duration, file_path, cover_path, public_cover_url, source_url, lufs, waveform_json, created_at
             FROM tracks WHERE id = ?
             """,
             (track_id,),
@@ -203,6 +206,7 @@ def upsert_track(
     duration: float = 0.0,
     file_path: str | None = None,
     cover_path: str | None = None,
+    public_cover_url: str | None = None,
     source_url: str | None = None,
     lufs: float | None = None,
     waveform_json: str | None = None,
@@ -212,6 +216,11 @@ def upsert_track(
     clean_artist = (artist or "Unknown Artist").strip() or "Unknown Artist"
     clean_album = (album or "Unknown Album").strip() or "Unknown Album"
     clean_duration = max(0.0, float(duration or 0.0))
+    clean_public_cover = (
+        public_cover_url.strip()
+        if isinstance(public_cover_url, str) and public_cover_url.strip().startswith(("http://", "https://"))
+        else None
+    )
     clean_lufs = float(lufs) if lufs is not None else None
     clean_waveform = (
         waveform_json.strip() if isinstance(waveform_json, str) and waveform_json.strip() else None
@@ -221,14 +230,15 @@ def upsert_track(
         if file_path:
             conn.execute(
                 """
-                INSERT INTO tracks (title, artist, album, duration, file_path, cover_path, source_url, lufs, waveform_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO tracks (title, artist, album, duration, file_path, cover_path, public_cover_url, source_url, lufs, waveform_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(file_path) DO UPDATE SET
                   title = excluded.title,
                   artist = excluded.artist,
                   album = excluded.album,
                   duration = excluded.duration,
                   cover_path = COALESCE(excluded.cover_path, tracks.cover_path),
+                  public_cover_url = COALESCE(excluded.public_cover_url, tracks.public_cover_url),
                   source_url = COALESCE(excluded.source_url, tracks.source_url),
                   lufs = COALESCE(excluded.lufs, tracks.lufs),
                   waveform_json = COALESCE(excluded.waveform_json, tracks.waveform_json)
@@ -240,6 +250,7 @@ def upsert_track(
                     clean_duration,
                     file_path,
                     cover_path,
+                    clean_public_cover,
                     source_url,
                     clean_lufs,
                     clean_waveform,
@@ -253,8 +264,8 @@ def upsert_track(
 
         cur = conn.execute(
             """
-            INSERT INTO tracks (title, artist, album, duration, file_path, cover_path, source_url, lufs, waveform_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO tracks (title, artist, album, duration, file_path, cover_path, public_cover_url, source_url, lufs, waveform_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 clean_title,
@@ -263,6 +274,7 @@ def upsert_track(
                 clean_duration,
                 None,
                 cover_path,
+                clean_public_cover,
                 source_url,
                 clean_lufs,
                 clean_waveform,

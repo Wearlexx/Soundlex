@@ -169,6 +169,7 @@ class DownloadQueueManager:
             duration=result["duration"],
             file_path=result["file_path"],
             cover_path=result["cover_path"],
+            public_cover_url=result.get("public_cover_url"),
             source_url=result["source_url"],
             lufs=measured_lufs,
             waveform_json=waveform_json,

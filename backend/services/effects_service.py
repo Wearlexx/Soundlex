@@ -161,6 +161,7 @@ def render_track_effect(
         duration=duration,
         file_path=str(out_path),
         cover_path=track.get("cover_path"),
+        public_cover_url=track.get("public_cover_url"),
         source_url=track.get("source_url"),
         lufs=measured_lufs,
         waveform_json=waveform_json,

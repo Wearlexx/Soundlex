@@ -314,6 +314,7 @@ def download_youtube_track(
             "duration": duration,
             "file_path": str(final_mp3),
             "cover_path": cover_path,
+            "public_cover_url": thumb_url if isinstance(thumb_url, str) and thumb_url.startswith(("http://", "https://")) else None,
             "source_url": info.get("webpage_url") or url,
         }
     finally:

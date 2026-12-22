@@ -178,6 +178,7 @@ def download_vk_track(
             "duration": duration,
             "file_path": str(final_mp3),
             "cover_path": cover_path,
+            "public_cover_url": cover_url if isinstance(cover_url, str) and cover_url.startswith(("http://", "https://")) else None,
             "source_url": source_url,
         }
     finally:

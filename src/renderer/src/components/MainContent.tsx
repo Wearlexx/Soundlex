@@ -589,11 +589,8 @@ function SettingsView(): React.JSX.Element {
   const [discordStatus, setDiscordStatus] = useState<DiscordStatus>({
     enabled: true,
     connected: false,
-    clientId: '',
     lastError: null
   })
-  const [discordClientId, setDiscordClientId] = useState('')
-  const [showDiscordHelp, setShowDiscordHelp] = useState(false)
   const [isSavingDiscord, setIsSavingDiscord] = useState(false)
 
   useEffect(() => {
@@ -606,10 +603,7 @@ function SettingsView(): React.JSX.Element {
     })
 
     void window.api.discord.getStatus().then((status) => {
-      if (active) {
-        setDiscordStatus(status)
-        setDiscordClientId(status.clientId)
-      }
+      if (active) setDiscordStatus(status)
     })
     const unsubDiscord = window.api.discord.onStatusChange((status) => {
       setDiscordStatus(status)
@@ -629,30 +623,11 @@ function SettingsView(): React.JSX.Element {
       const updated = await window.api.discord.setConfig({ enabled: nextEnabled })
       setDiscordStatus(updated)
       showToast(
-        nextEnabled ? 'Discord Rich Presence включён' : 'Discord Rich Presence выключен',
+        nextEnabled ? 'Активность в Discord включена' : 'Активность в Discord выключена',
         'info'
       )
     } catch {
       showToast('Не удалось обновить статус Discord RPC', 'error')
-    } finally {
-      setIsSavingDiscord(false)
-    }
-  }
-
-  const handleSaveDiscordClientId = async (e: React.FormEvent): Promise<void> => {
-    e.preventDefault()
-    const cleanId = discordClientId.trim()
-    if (!/^\d{17,20}$/.test(cleanId)) {
-      showToast('Client ID должен содержать 17–20 цифр', 'error')
-      return
-    }
-    setIsSavingDiscord(true)
-    try {
-      const updated = await window.api.discord.setConfig({ clientId: cleanId })
-      setDiscordStatus(updated)
-      showToast('Discord Application Client ID сохранён', 'success')
-    } catch {
-      showToast('Не удалось сохранить Discord Client ID', 'error')
     } finally {
       setIsSavingDiscord(false)
     }
@@ -1007,119 +982,55 @@ function SettingsView(): React.JSX.Element {
       </div>
 
       {/* Discord Rich Presence */}
-      <form
-        onSubmit={(e) => void handleSaveDiscordClientId(e)}
-        className="glass-card space-y-4 rounded-2xl p-5"
-      >
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-start gap-3.5">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-500/15">
-              <MessageSquare className="h-5 w-5 text-indigo-400" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-semibold text-white">
-                  Показывать статус в Discord
-                </span>
-                <span
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                    !discordStatus.enabled
-                      ? 'bg-white/10 text-zinc-400'
-                      : discordStatus.connected
-                        ? 'bg-[#1DB954]/15 text-[#4ae07f]'
-                        : 'bg-amber-500/15 text-amber-300'
-                  }`}
-                >
-                  {!discordStatus.enabled
-                    ? 'Выключено'
+      <div className="glass-card flex items-center justify-between gap-3 rounded-2xl p-5">
+        <div className="flex items-start gap-3.5">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-500/15">
+            <MessageSquare className="h-5 w-5 text-indigo-400" />
+          </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-semibold text-white">
+                Показывать активность в Discord
+              </span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                  !discordStatus.enabled
+                    ? 'bg-white/10 text-zinc-400'
                     : discordStatus.connected
-                      ? 'Подключено'
-                      : discordStatus.lastError || 'Discord не запущен'}
-                </span>
-              </div>
-              <div className="mt-0.5 text-xs text-zinc-400">
-                Отображает текущий трек, исполнителя, режим (Normal / Slowed / Nightcore) и таймер окончания.
-              </div>
+                      ? 'bg-[#1DB954]/15 text-[#4ae07f]'
+                      : 'bg-amber-500/15 text-amber-300'
+                }`}
+              >
+                {!discordStatus.enabled
+                  ? 'Выключено'
+                  : discordStatus.connected
+                    ? 'Подключено'
+                    : discordStatus.lastError || 'Discord не запущен'}
+              </span>
+            </div>
+            <div className="mt-0.5 text-xs text-zinc-400">
+              Отображает текущий трек, исполнителя, обложку, режим звучания и таймер окончания.
             </div>
           </div>
-          <button
-            type="button"
-            role="switch"
-            disabled={isSavingDiscord}
-            aria-checked={discordStatus.enabled}
-            aria-label="Показывать статус в Discord"
-            onClick={() => void handleToggleDiscord()}
-            className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50 ${
-              discordStatus.enabled ? 'bg-indigo-500' : 'bg-white/15'
+        </div>
+        <button
+          type="button"
+          role="switch"
+          disabled={isSavingDiscord}
+          aria-checked={discordStatus.enabled}
+          aria-label="Показывать активность в Discord"
+          onClick={() => void handleToggleDiscord()}
+          className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50 ${
+            discordStatus.enabled ? 'bg-indigo-500' : 'bg-white/15'
+          }`}
+        >
+          <span
+            className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+              discordStatus.enabled ? 'translate-x-5' : 'translate-x-0'
             }`}
-          >
-            <span
-              className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                discordStatus.enabled ? 'translate-x-5' : 'translate-x-0'
-              }`}
-            />
-          </button>
-        </div>
-
-        <div>
-          <div className="mb-1.5 flex items-center justify-between">
-            <label className="text-xs font-semibold text-zinc-200">
-              Discord Application Client ID
-            </label>
-            <button
-              type="button"
-              onClick={() => setShowDiscordHelp((v) => !v)}
-              className="text-[11px] font-medium text-indigo-400 hover:underline"
-            >
-              {showDiscordHelp ? 'Скрыть инструкцию' : 'Как получить Client ID?'}
-            </button>
-          </div>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={discordClientId}
-              onChange={(e) => setDiscordClientId(e.target.value)}
-              placeholder="1347892154602242129"
-              className="flex-1 rounded-xl border border-white/10 bg-black/35 px-3.5 py-2 font-mono text-xs text-white placeholder-zinc-500 outline-none focus:border-indigo-400/50"
-            />
-            <button
-              type="submit"
-              disabled={isSavingDiscord}
-              className="flex shrink-0 items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.06] px-3.5 py-2 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/[0.12] hover:text-white disabled:opacity-50"
-            >
-              {isSavingDiscord ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Save className="h-3.5 w-3.5" />
-              )}
-              <span>Сохранить</span>
-            </button>
-          </div>
-
-          <AnimatePresence>
-            {showDiscordHelp && (
-              <motion.div
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: 'auto' }}
-                exit={{ opacity: 0, height: 0 }}
-                className="mt-2 overflow-hidden rounded-xl border border-indigo-500/20 bg-indigo-500/10 p-3 text-[11px] leading-relaxed text-indigo-100/90"
-              >
-                <p className="font-semibold text-indigo-200">
-                  Создание приложения в Discord Developer Portal:
-                </p>
-                <ol className="mt-1 list-decimal space-y-1 pl-4">
-                  <li>
-                    Откройте <code>discord.com/developers/applications</code> → <b>New Application</b> (например, <code>Soundlex</code>) и скопируйте <b>Application ID</b>.
-                  </li>
-                  <li>
-                    При желании загрузите квадратную иконку с именем <code>logo</code> в разделе <b>Rich Presence → Art Assets</b>.
-                  </li>
-                </ol>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-      </form>
+          />
+        </button>
+      </div>
 
       {/* Taskbar Mini-Widget Toggle */}
       <div className="glass-card flex items-center justify-between rounded-2xl p-5">

@@ -122,6 +122,7 @@ export function initDatabase(): Database.Database {
       duration REAL NOT NULL DEFAULT 0,
       file_path TEXT UNIQUE,
       cover_path TEXT,
+      public_cover_url TEXT,
       source_url TEXT,
       lufs REAL,
       waveform_json TEXT,
@@ -175,6 +176,9 @@ export function initDatabase(): Database.Database {
   if (!columns.some((c) => c.name === 'waveform_json')) {
     db.exec(`ALTER TABLE tracks ADD COLUMN waveform_json TEXT`)
   }
+  if (!columns.some((c) => c.name === 'public_cover_url')) {
+    db.exec(`ALTER TABLE tracks ADD COLUMN public_cover_url TEXT`)
+  }
 
   // Safe idempotent migration for existing databases without playlist sync columns
   const plColumns = db.prepare(`PRAGMA table_info(playlists)`).all() as Array<{ name: string }>
@@ -210,7 +214,7 @@ export function getTableNames(): string[] {
 export function getAllTracks(): Track[] {
   return ensureDb()
     .prepare(
-      `SELECT id, title, artist, album, duration, file_path, cover_path, source_url, lufs, waveform_json, created_at
+      `SELECT id, title, artist, album, duration, file_path, cover_path, public_cover_url, source_url, lufs, waveform_json, created_at
        FROM tracks
        ORDER BY created_at DESC, id DESC`
     )
@@ -224,7 +228,7 @@ export function searchTracks(query: string): Track[] {
   const pattern = `%${trimmed}%`
   return ensureDb()
     .prepare(
-      `SELECT id, title, artist, album, duration, file_path, cover_path, source_url, lufs, waveform_json, created_at
+      `SELECT id, title, artist, album, duration, file_path, cover_path, public_cover_url, source_url, lufs, waveform_json, created_at
        FROM tracks
        WHERE title LIKE ? OR artist LIKE ? OR album LIKE ?
        ORDER BY created_at DESC, id DESC`
@@ -240,6 +244,10 @@ export function upsertTrack(input: CreateTrackInput): Track {
   const duration = Number.isFinite(input.duration) ? Math.max(0, input.duration ?? 0) : 0
   const filePath = input.file_path ?? null
   const coverPath = input.cover_path ?? null
+  const publicCoverUrl =
+    typeof input.public_cover_url === 'string' && input.public_cover_url.trim().length > 0
+      ? input.public_cover_url.trim()
+      : null
   const sourceUrl = input.source_url ?? null
   const lufs =
     typeof input.lufs === 'number' && Number.isFinite(input.lufs) ? input.lufs : null
@@ -251,23 +259,35 @@ export function upsertTrack(input: CreateTrackInput): Track {
   if (filePath) {
     database
       .prepare(
-        `INSERT INTO tracks (title, artist, album, duration, file_path, cover_path, source_url, lufs, waveform_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO tracks (title, artist, album, duration, file_path, cover_path, public_cover_url, source_url, lufs, waveform_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(file_path) DO UPDATE SET
            title = excluded.title,
            artist = excluded.artist,
            album = excluded.album,
            duration = excluded.duration,
            cover_path = COALESCE(excluded.cover_path, tracks.cover_path),
+           public_cover_url = COALESCE(excluded.public_cover_url, tracks.public_cover_url),
            source_url = COALESCE(excluded.source_url, tracks.source_url),
            lufs = COALESCE(excluded.lufs, tracks.lufs),
            waveform_json = COALESCE(excluded.waveform_json, tracks.waveform_json)`
       )
-      .run(title, artist, album, duration, filePath, coverPath, sourceUrl, lufs, waveformJson)
+      .run(
+        title,
+        artist,
+        album,
+        duration,
+        filePath,
+        coverPath,
+        publicCoverUrl,
+        sourceUrl,
+        lufs,
+        waveformJson
+      )
 
     return database
       .prepare(
-        `SELECT id, title, artist, album, duration, file_path, cover_path, source_url, lufs, waveform_json, created_at
+        `SELECT id, title, artist, album, duration, file_path, cover_path, public_cover_url, source_url, lufs, waveform_json, created_at
          FROM tracks WHERE file_path = ?`
       )
       .get(filePath) as Track
@@ -275,14 +295,25 @@ export function upsertTrack(input: CreateTrackInput): Track {
 
   const info = database
     .prepare(
-      `INSERT INTO tracks (title, artist, album, duration, file_path, cover_path, source_url, lufs, waveform_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO tracks (title, artist, album, duration, file_path, cover_path, public_cover_url, source_url, lufs, waveform_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    .run(title, artist, album, duration, filePath, coverPath, sourceUrl, lufs, waveformJson)
+    .run(
+      title,
+      artist,
+      album,
+      duration,
+      filePath,
+      coverPath,
+      publicCoverUrl,
+      sourceUrl,
+      lufs,
+      waveformJson
+    )
 
   return database
     .prepare(
-      `SELECT id, title, artist, album, duration, file_path, cover_path, source_url, lufs, waveform_json, created_at
+      `SELECT id, title, artist, album, duration, file_path, cover_path, public_cover_url, source_url, lufs, waveform_json, created_at
        FROM tracks WHERE id = ?`
     )
     .get(info.lastInsertRowid) as Track
@@ -354,7 +385,7 @@ export function deletePlaylist(id: number): void {
 export function getPlaylistTracks(playlistId: number): Track[] {
   return ensureDb()
     .prepare(
-      `SELECT t.id, t.title, t.artist, t.album, t.duration, t.file_path, t.cover_path, t.source_url, t.lufs, t.waveform_json, t.created_at
+      `SELECT t.id, t.title, t.artist, t.album, t.duration, t.file_path, t.cover_path, t.public_cover_url, t.source_url, t.lufs, t.waveform_json, t.created_at
        FROM playlist_tracks pt
        INNER JOIN tracks t ON t.id = pt.track_id
        WHERE pt.playlist_id = ?
@@ -470,6 +501,7 @@ interface RawHistoryRow {
   duration: number
   file_path: string | null
   cover_path: string | null
+  public_cover_url: string | null
   source_url: string | null
   lufs: number | null
   waveform_json: string | null
@@ -483,7 +515,7 @@ export function getWrappedAnalytics(
   const rows = ensureDb()
     .prepare(
       `SELECT ph.id AS history_id, ph.played_at, ph.seconds_listened, ph.effect_mode, ph.was_repeated,
-              t.id, t.title, t.artist, t.album, t.duration, t.file_path, t.cover_path, t.source_url,
+              t.id, t.title, t.artist, t.album, t.duration, t.file_path, t.cover_path, t.public_cover_url, t.source_url,
               t.lufs, t.waveform_json, t.created_at
        FROM play_history ph
        INNER JOIN tracks t ON t.id = ph.track_id
@@ -540,6 +572,7 @@ export function getWrappedAnalytics(
       duration: row.duration,
       file_path: row.file_path,
       cover_path: row.cover_path,
+      public_cover_url: row.public_cover_url,
       source_url: row.source_url,
       lufs: row.lufs,
       waveform_json: row.waveform_json,
