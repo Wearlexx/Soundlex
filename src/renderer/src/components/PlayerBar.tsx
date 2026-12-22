@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import { audioEngine } from '@renderer/audio/audioEngine'
 import { AudioEffectsControl } from '@renderer/components/AudioEffectsControl'
-import { SeekBar } from '@renderer/components/SeekBar'
+import { WaveformSeekBar } from '@renderer/components/WaveformSeekBar'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
 import { toMediaUrl } from '@renderer/utils/format'
 
@@ -27,6 +27,7 @@ export function PlayerBar(): React.JSX.Element {
   const shuffle = usePlayerStore((s) => s.shuffle)
   const repeat = usePlayerStore((s) => s.repeat)
   const audioEffect = usePlayerStore((s) => s.audioEffect)
+  const ambientColor = usePlayerStore((s) => s.ambientColor)
   const togglePlay = usePlayerStore((s) => s.togglePlay)
   const seek = usePlayerStore((s) => s.seek)
   const nextTrack = usePlayerStore((s) => s.nextTrack)
@@ -40,7 +41,7 @@ export function PlayerBar(): React.JSX.Element {
   const volumePct = (isMuted ? 0 : volume) * 100
 
   return (
-    <footer className="relative z-20 flex h-[84px] shrink-0 items-center justify-between gap-4 border-t border-white/[0.08] bg-black/45 px-5 backdrop-blur-2xl">
+    <footer className="relative z-20 flex h-[92px] shrink-0 items-center justify-between gap-4 border-t border-white/[0.08] bg-black/45 px-5 backdrop-blur-2xl">
       {/* Now playing info */}
       <div className="flex w-[220px] min-w-0 shrink-0 items-center gap-3 xl:w-[250px]">
         <button
@@ -78,8 +79,8 @@ export function PlayerBar(): React.JSX.Element {
         </div>
       </div>
 
-      {/* Controls + seek bar */}
-      <div className="flex min-w-[240px] max-w-lg flex-1 flex-col items-center gap-1.5">
+      {/* Controls + waveform seek bar */}
+      <div className="flex min-w-[240px] max-w-lg flex-1 flex-col items-center gap-1">
         <div className="flex items-center gap-3.5">
           <button
             type="button"
@@ -163,16 +164,17 @@ export function PlayerBar(): React.JSX.Element {
           </button>
         </div>
 
-        <SeekBar
+        <WaveformSeekBar
           trackKey={currentTrack?.id ?? null}
+          waveformJson={currentTrack?.waveform_json}
           currentTime={currentTime}
           duration={duration}
           playbackRate={audioEffect.speed}
           disabled={!currentTrack}
           isPlaying={isPlaying}
+          ambientColor={ambientColor}
           onSeek={seek}
           getLiveTime={() => audioEngine.getEffectiveCurrentTime()}
-          fillBackground="linear-gradient(90deg, rgba(255, 85, 0, 0.9), rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b)))"
           ariaLabel="Позиция воспроизведения"
         />
       </div>

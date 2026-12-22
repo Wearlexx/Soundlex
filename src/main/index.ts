@@ -3,10 +3,12 @@ import fs from 'fs'
 import path from 'path'
 import { closeDatabase, getDbPath, getTableNames, initDatabase } from './db'
 import { startPythonBackend, stopPythonBackend } from './backend'
+import { destroyDiscordRpc, initDiscordRpc } from './discord'
 import { dispatchPlayerCommand, registerIpcHandlers } from './ipc'
 import {
   destroyScreensaverWindow,
   openScreensaverWindow,
+  setScreensaverMainWindowGetter,
   setScreensaverQuitting,
   toggleScreensaverWindow
 } from './screensaver'
@@ -387,7 +389,9 @@ app.whenReady().then(async () => {
   registerIpcHandlers(() => mainWindow)
 
   mainWindow = createMainWindow()
+  setScreensaverMainWindowGetter(() => mainWindow)
   if (!isSmokeTest) {
+    initDiscordRpc(() => mainWindow)
     if (isWidgetEnabled()) {
       createWidgetWindow()
     }
@@ -423,6 +427,7 @@ app.on('before-quit', () => {
   isQuitting = true
   setScreensaverQuitting(true)
   globalShortcut.unregisterAll()
+  void destroyDiscordRpc()
   destroyScreensaverWindow()
   destroyWidgetWindow()
   stopPythonBackend()
@@ -430,6 +435,7 @@ app.on('before-quit', () => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll()
+  void destroyDiscordRpc()
   destroyScreensaverWindow()
   destroyWidgetWindow()
   stopPythonBackend()

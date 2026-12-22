@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { ElectronAPI, PlayerCommand, PlayerSyncState } from '@shared/types'
+import type { DiscordStatus, ElectronAPI, PlayerCommand, PlayerSyncState } from '@shared/types'
 
 const api: ElectronAPI = {
   window: {
@@ -67,7 +67,43 @@ const api: ElectronAPI = {
     open: () => ipcRenderer.invoke('screensaver:open'),
     close: () => ipcRenderer.invoke('screensaver:close'),
     minimize: () => ipcRenderer.invoke('screensaver:minimize'),
-    toggle: () => ipcRenderer.invoke('screensaver:toggle')
+    toggle: () => ipcRenderer.invoke('screensaver:toggle'),
+    isOpen: () => ipcRenderer.invoke('screensaver:is-open'),
+    onOpenStateChange: (cb) => {
+      const listener = (_event: Electron.IpcRendererEvent, open: boolean) => {
+        cb(open)
+      }
+      ipcRenderer.on('screensaver:open-state', listener)
+      return () => {
+        ipcRenderer.removeListener('screensaver:open-state', listener)
+      }
+    },
+    publishBassLevel: (level) => {
+      ipcRenderer.send('screensaver:bass-level', level)
+    },
+    onBassLevel: (cb) => {
+      const listener = (_event: Electron.IpcRendererEvent, level: number) => {
+        cb(level)
+      }
+      ipcRenderer.on('screensaver:bass-level', listener)
+      return () => {
+        ipcRenderer.removeListener('screensaver:bass-level', listener)
+      }
+    }
+  },
+  discord: {
+    getConfig: () => ipcRenderer.invoke('discord:get-config'),
+    setConfig: (updates) => ipcRenderer.invoke('discord:set-config', updates),
+    getStatus: () => ipcRenderer.invoke('discord:get-status'),
+    onStatusChange: (cb) => {
+      const listener = (_event: Electron.IpcRendererEvent, status: DiscordStatus) => {
+        cb(status)
+      }
+      ipcRenderer.on('discord:status-changed', listener)
+      return () => {
+        ipcRenderer.removeListener('discord:status-changed', listener)
+      }
+    }
   },
   playerSync: {
     publishState: (state) => {

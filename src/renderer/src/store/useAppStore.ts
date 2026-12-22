@@ -56,6 +56,9 @@ async function triggerBackendLoudnessScan(): Promise<void> {
     void fetch(`${baseUrl}/api/loudness/analyze`, { method: 'POST' }).catch(() => {
       // Ignore if backend is offline
     })
+    void fetch(`${baseUrl}/api/waveform/analyze`, { method: 'POST' }).catch(() => {
+      // Ignore if backend is offline
+    })
   } catch {
     // Ignore errors
   }

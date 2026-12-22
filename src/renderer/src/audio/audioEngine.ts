@@ -103,6 +103,7 @@ class AudioEngine {
   private compressorNode: DynamicsCompressorNode | null = null
   private gainNode: GainNode | null = null
   private analyser: AnalyserNode | null = null
+  private bassBuffer: Uint8Array<ArrayBuffer> | null = null
   private callbacks: AudioEngineCallbacks = {}
 
   private volume = 0.75
@@ -918,6 +919,39 @@ class AudioEngine {
     if (!this.analyser) return false
     this.analyser.getByteFrequencyData(target)
     return true
+  }
+
+  /**
+   * Computes smoothed low-frequency bass energy (20-120 Hz + kick fundamental)
+   * normalized to [0..1] from the output bus AnalyserNode (fftSize = 256).
+   */
+  public getBassEnergy(): number {
+    if (!this.analyser || !this.audioCtx) return 0
+    const binCount = this.analyser.frequencyBinCount
+    if (binCount <= 0) return 0
+    if (!this.bassBuffer || this.bassBuffer.length !== binCount) {
+      this.bassBuffer = new Uint8Array(binCount)
+    }
+    this.analyser.getByteFrequencyData(this.bassBuffer)
+
+    const binHz = this.audioCtx.sampleRate / this.analyser.fftSize
+    let raw = 0
+    if (binHz < 120) {
+      const endBin = Math.min(binCount - 1, Math.max(1, Math.ceil(120 / binHz)))
+      let sum = 0
+      for (let i = 0; i <= endBin; i++) {
+        sum += this.bassBuffer[i]
+      }
+      raw = sum / ((endBin + 1) * 255)
+    } else {
+      const b0 = this.bassBuffer[0] / 255
+      const b1 = binCount > 1 ? this.bassBuffer[1] / 255 : b0
+      raw = b0 * 0.7 + b1 * 0.3
+    }
+
+    const noiseFloor = 0.06
+    const normalized = Math.max(0, Math.min(1, (raw - noiseFloor) / (0.82 - noiseFloor)))
+    return Math.pow(normalized, 1.2)
   }
 
   public getCurrentTime(): number {

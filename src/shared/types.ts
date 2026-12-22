@@ -8,6 +8,7 @@ export interface Track {
   cover_path: string | null
   source_url: string | null
   lufs?: number | null
+  waveform_json?: string | null
   created_at: string
 }
 
@@ -20,6 +21,7 @@ export interface CreateTrackInput {
   cover_path?: string | null
   source_url?: string | null
   lufs?: number | null
+  waveform_json?: string | null
 }
 
 export interface ImportResult {
@@ -96,6 +98,18 @@ export type PlayerCommand =
   | { type: 'toggleScreensaver' }
   | { type: 'openMainWindow' }
 
+export interface DiscordConfig {
+  enabled: boolean
+  clientId: string
+}
+
+export interface DiscordStatus {
+  enabled: boolean
+  connected: boolean
+  clientId: string
+  lastError: string | null
+}
+
 export interface ElectronAPI {
   window: {
     minimize: () => Promise<void>
@@ -121,6 +135,16 @@ export interface ElectronAPI {
     close: () => Promise<void>
     minimize: () => Promise<void>
     toggle: () => Promise<void>
+    isOpen: () => Promise<boolean>
+    onOpenStateChange: (cb: (open: boolean) => void) => () => void
+    publishBassLevel: (level: number) => void
+    onBassLevel: (cb: (level: number) => void) => () => void
+  }
+  discord: {
+    getConfig: () => Promise<DiscordConfig>
+    setConfig: (updates: Partial<DiscordConfig>) => Promise<DiscordStatus>
+    getStatus: () => Promise<DiscordStatus>
+    onStatusChange: (cb: (status: DiscordStatus) => void) => () => void
   }
   playerSync: {
     publishState: (state: PlayerSyncState) => void

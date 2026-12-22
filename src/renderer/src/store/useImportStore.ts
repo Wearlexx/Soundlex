@@ -194,6 +194,22 @@ export const useImportStore = create<ImportState>((set, get) => {
               playlistTracks: state.playlistTracks.map((t) => (t.id === tid ? { ...t, lufs } : t))
             }))
             usePlayerStore.getState().updateTrackLufs(tid, lufs)
+          } else if (
+            data.type === 'track_waveform_updated' &&
+            typeof data.track_id === 'number' &&
+            typeof data.waveform_json === 'string'
+          ) {
+            const tid = data.track_id
+            const waveformJson = data.waveform_json
+            useAppStore.setState((state) => ({
+              tracks: state.tracks.map((t) =>
+                t.id === tid ? { ...t, waveform_json: waveformJson } : t
+              ),
+              playlistTracks: state.playlistTracks.map((t) =>
+                t.id === tid ? { ...t, waveform_json: waveformJson } : t
+              )
+            }))
+            usePlayerStore.getState().updateTrackWaveform(tid, waveformJson)
           }
         } catch {
           // Ignore malformed WS messages

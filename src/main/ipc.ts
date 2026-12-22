@@ -15,10 +15,17 @@ import {
 } from './db'
 import { collectAudioFiles, extractTrackMetadata } from './metadata'
 import { getBackendUrl } from './backend'
+import {
+  getDiscordConfig,
+  getDiscordStatus,
+  setDiscordConfig,
+  updateDiscordPresence
+} from './discord'
 import { updateTrayState } from './tray'
 import {
   closeScreensaverWindow,
   getScreensaverWindow,
+  isScreensaverOpen,
   minimizeScreensaverWindow,
   openScreensaverWindow,
   toggleScreensaverWindow
@@ -36,6 +43,8 @@ import {
 import type {
   AddUrlTrackInput,
   AppInfo,
+  DiscordConfig,
+  DiscordStatus,
   ImportResult,
   PlayerCommand,
   PlayerSyncState,
@@ -192,7 +201,37 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
     toggleScreensaverWindow()
   })
 
-  // Real-time player sync between main window, widget, screensaver, and tray
+  ipcMain.handle('screensaver:is-open', (): boolean => {
+    return isScreensaverOpen()
+  })
+
+  ipcMain.on('screensaver:bass-level', (_event, level: unknown) => {
+    const screensaver = getScreensaverWindow()
+    if (!screensaver || screensaver.isDestroyed() || !isScreensaverOpen()) return
+    const clamped =
+      typeof level === 'number' && Number.isFinite(level)
+        ? Math.max(0, Math.min(1, level))
+        : 0
+    screensaver.webContents.send('screensaver:bass-level', clamped)
+  })
+
+  // Discord Rich Presence
+  ipcMain.handle('discord:get-config', (): DiscordConfig => {
+    return getDiscordConfig()
+  })
+
+  ipcMain.handle(
+    'discord:set-config',
+    async (_event, updates: Partial<DiscordConfig>): Promise<DiscordStatus> => {
+      return setDiscordConfig(updates && typeof updates === 'object' ? updates : {})
+    }
+  )
+
+  ipcMain.handle('discord:get-status', (): DiscordStatus => {
+    return getDiscordStatus()
+  })
+
+  // Real-time player sync between main window, widget, screensaver, tray, and Discord RPC
   ipcMain.on('player:publish-state', (_event, nextState: PlayerSyncState) => {
     if (!nextState || typeof nextState !== 'object') return
     latestPlayerState = nextState
@@ -211,6 +250,7 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
       ? `${latestPlayerState.track.artist} — ${latestPlayerState.track.title}`
       : ''
     updateTrayState(latestPlayerState.isPlaying, trackLabel)
+    updateDiscordPresence(latestPlayerState)
   })
 
   ipcMain.handle('player:get-state', (): PlayerSyncState => {

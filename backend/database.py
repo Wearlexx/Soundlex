@@ -32,6 +32,7 @@ def init_db(db_path: Path | None = None) -> None:
               cover_path TEXT,
               source_url TEXT,
               lufs REAL,
+              waveform_json TEXT,
               created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
 
@@ -58,6 +59,8 @@ def init_db(db_path: Path | None = None) -> None:
         cols = {row["name"] for row in conn.execute("PRAGMA table_info(tracks)").fetchall()}
         if "lufs" not in cols:
             conn.execute("ALTER TABLE tracks ADD COLUMN lufs REAL")
+        if "waveform_json" not in cols:
+            conn.execute("ALTER TABLE tracks ADD COLUMN waveform_json TEXT")
 
 
 def _row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
@@ -68,7 +71,7 @@ def get_track(track_id: int, db_path: Path | None = None) -> dict[str, Any] | No
     with _connect(db_path) as conn:
         row = conn.execute(
             """
-            SELECT id, title, artist, album, duration, file_path, cover_path, source_url, lufs, created_at
+            SELECT id, title, artist, album, duration, file_path, cover_path, source_url, lufs, waveform_json, created_at
             FROM tracks WHERE id = ?
             """,
             (track_id,),
@@ -91,6 +94,32 @@ def get_tracks_missing_lufs(db_path: Path | None = None) -> list[dict[str, Any]]
             SELECT id, file_path
             FROM tracks
             WHERE lufs IS NULL AND file_path IS NOT NULL
+            ORDER BY id ASC
+            """
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def update_track_waveform(
+    track_id: int,
+    waveform_json: str,
+    db_path: Path | None = None,
+) -> None:
+    with _connect(db_path) as conn:
+        conn.execute(
+            "UPDATE tracks SET waveform_json = ? WHERE id = ?",
+            (str(waveform_json), int(track_id)),
+        )
+
+
+def get_tracks_missing_waveform(db_path: Path | None = None) -> list[dict[str, Any]]:
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT id, file_path
+            FROM tracks
+            WHERE (waveform_json IS NULL OR trim(waveform_json) = '')
+              AND file_path IS NOT NULL
             ORDER BY id ASC
             """
         ).fetchall()
@@ -149,6 +178,7 @@ def upsert_track(
     cover_path: str | None = None,
     source_url: str | None = None,
     lufs: float | None = None,
+    waveform_json: str | None = None,
     db_path: Path | None = None,
 ) -> dict[str, Any]:
     clean_title = (title or "Untitled").strip() or "Untitled"
@@ -156,13 +186,16 @@ def upsert_track(
     clean_album = (album or "Unknown Album").strip() or "Unknown Album"
     clean_duration = max(0.0, float(duration or 0.0))
     clean_lufs = float(lufs) if lufs is not None else None
+    clean_waveform = (
+        waveform_json.strip() if isinstance(waveform_json, str) and waveform_json.strip() else None
+    )
 
     with _connect(db_path) as conn:
         if file_path:
             conn.execute(
                 """
-                INSERT INTO tracks (title, artist, album, duration, file_path, cover_path, source_url, lufs)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO tracks (title, artist, album, duration, file_path, cover_path, source_url, lufs, waveform_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(file_path) DO UPDATE SET
                   title = excluded.title,
                   artist = excluded.artist,
@@ -170,7 +203,8 @@ def upsert_track(
                   duration = excluded.duration,
                   cover_path = COALESCE(excluded.cover_path, tracks.cover_path),
                   source_url = COALESCE(excluded.source_url, tracks.source_url),
-                  lufs = COALESCE(excluded.lufs, tracks.lufs)
+                  lufs = COALESCE(excluded.lufs, tracks.lufs),
+                  waveform_json = COALESCE(excluded.waveform_json, tracks.waveform_json)
                 """,
                 (
                     clean_title,
@@ -181,6 +215,7 @@ def upsert_track(
                     cover_path,
                     source_url,
                     clean_lufs,
+                    clean_waveform,
                 ),
             )
             row = conn.execute(
@@ -191,8 +226,8 @@ def upsert_track(
 
         cur = conn.execute(
             """
-            INSERT INTO tracks (title, artist, album, duration, file_path, cover_path, source_url, lufs)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO tracks (title, artist, album, duration, file_path, cover_path, source_url, lufs, waveform_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 clean_title,
@@ -203,6 +238,7 @@ def upsert_track(
                 cover_path,
                 source_url,
                 clean_lufs,
+                clean_waveform,
             ),
         )
         row = conn.execute(

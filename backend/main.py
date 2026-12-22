@@ -41,6 +41,7 @@ from services.taskbar_monitor import (
     wait_for_taskbar_change,
 )
 from services.text_utils import format_user_error
+from services.waveform_service import waveform_analyzer
 from ws_manager import broadcaster
 
 
@@ -50,10 +51,12 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
     init_db()
     broadcaster.attach_loop(asyncio.get_running_loop())
     loudness_analyzer.schedule_missing_scan()
+    waveform_analyzer.schedule_missing_scan()
     try:
         yield
     finally:
         loudness_analyzer.shutdown()
+        waveform_analyzer.shutdown()
         queue_manager.shutdown()
 
 
@@ -162,6 +165,12 @@ async def render_effect(payload: RenderEffectRequest) -> RenderEffectResponse:
 @app.post("/api/loudness/analyze")
 async def analyze_missing_loudness() -> dict[str, int]:
     scheduled = await asyncio.to_thread(loudness_analyzer.schedule_missing_scan)
+    return {"scheduled": scheduled}
+
+
+@app.post("/api/waveform/analyze")
+async def analyze_missing_waveforms() -> dict[str, int]:
+    scheduled = await asyncio.to_thread(waveform_analyzer.schedule_missing_scan)
     return {"scheduled": scheduled}
 
 

@@ -73,6 +73,12 @@ export function AmbientScreensaver(): React.JSX.Element {
   const [now, setNow] = useState<Date>(() => new Date())
   const [visible, setVisible] = useState(true)
   const queueScrollRef = useRef<HTMLDivElement | null>(null)
+  const bgCoverWrapRef = useRef<HTMLDivElement | null>(null)
+  const vignetteRef = useRef<HTMLDivElement | null>(null)
+  const dockCoverRef = useRef<HTMLDivElement | null>(null)
+  const targetBassRef = useRef(0)
+  const displayBassRef = useRef(0)
+  const ambientRef = useRef(INITIAL_STATE.ambientColor)
 
   const queueTracks = state.queue.length > 0 ? state.queue : state.track ? [state.track] : []
   const queueVirtualizer = useVirtualizer({
@@ -141,6 +147,71 @@ export function AmbientScreensaver(): React.JSX.Element {
   const coverUrl = toMediaUrl(state.track?.cover_path)
   const ambient = state.ambientColor ?? { r: 29, g: 185, b: 84 }
 
+  useEffect(() => {
+    ambientRef.current = ambient
+  }, [ambient])
+
+  // Real-time bass-reactive neon vignette & cover pulse (zero React re-renders per frame)
+  useEffect(() => {
+    const unsubBass = window.api.screensaver.onBassLevel((level) => {
+      targetBassRef.current = Number.isFinite(level) ? Math.max(0, Math.min(1, level)) : 0
+    })
+
+    let rafId = 0
+    const applyFrame = (): void => {
+      const target = targetBassRef.current
+      const prev = displayBassRef.current
+      const smoothing = target > prev ? 0.36 : 0.14
+      const bass = prev + (target - prev) * smoothing
+      displayBassRef.current = bass < 0.002 && target === 0 ? 0 : bass
+
+      const c = ambientRef.current
+      if (bgCoverWrapRef.current) {
+        const scale = 1 + bass * 0.03
+        const blurPx = 60 + bass * 14
+        const brightness = 0.42 + bass * 0.11
+        const saturate = 1.35 + bass * 0.25
+        bgCoverWrapRef.current.style.transform = `scale(${scale.toFixed(4)})`
+        bgCoverWrapRef.current.style.filter = `blur(${blurPx.toFixed(1)}px) brightness(${brightness.toFixed(3)}) saturate(${saturate.toFixed(3)})`
+      }
+      if (vignetteRef.current) {
+        const innerBlur = 150 + bass * 90
+        const innerSpread = 28 + bass * 34
+        const outerBlur = 280 + bass * 110
+        const outerSpread = 48 + bass * 42
+        const a1 = 0.38 + bass * 0.42
+        const a2 = 0.14 + bass * 0.26
+        const r1 = 0.2 + bass * 0.3
+        const r2 = 0.15 + bass * 0.26
+        const r3 = 0.18 + bass * 0.3
+        vignetteRef.current.style.boxShadow =
+          `inset 0 0 ${innerBlur.toFixed(1)}px ${innerSpread.toFixed(1)}px ${rgbToCss(c, a1)}, ` +
+          `inset 0 0 ${outerBlur.toFixed(1)}px ${outerSpread.toFixed(1)}px ${rgbToCss(c, a2)}`
+        vignetteRef.current.style.background = [
+          `radial-gradient(circle at 0% 0%, ${rgbToCss(c, r1)}, transparent 44%)`,
+          `radial-gradient(circle at 100% 0%, ${rgbToCss(c, r2)}, transparent 42%)`,
+          `radial-gradient(circle at 50% 100%, ${rgbToCss(c, r3)}, transparent 48%)`
+        ].join(', ')
+      }
+      if (dockCoverRef.current) {
+        const coverScale = 1 + bass * 0.03
+        dockCoverRef.current.style.transform = `scale(${coverScale.toFixed(4)})`
+        dockCoverRef.current.style.boxShadow =
+          bass > 0.02
+            ? `0 0 ${(12 + bass * 18).toFixed(1)}px ${rgbToCss(c, 0.22 + bass * 0.48)}`
+            : ''
+      }
+
+      rafId = window.requestAnimationFrame(applyFrame)
+    }
+
+    rafId = window.requestAnimationFrame(applyFrame)
+    return () => {
+      window.cancelAnimationFrame(rafId)
+      unsubBass()
+    }
+  }, [])
+
   return (
     <motion.div
       initial={{ opacity: 0 }}
@@ -148,38 +219,44 @@ export function AmbientScreensaver(): React.JSX.Element {
       transition={{ duration: 0.28, ease: 'easeOut' }}
       className="relative h-screen w-screen overflow-hidden bg-[#05060a] text-white select-none"
     >
-      {/* Fullscreen heavily blurred & darkened cover background */}
-      <AnimatePresence mode="sync">
-        {coverUrl ? (
-          <motion.img
-            key={coverUrl}
-            src={coverUrl}
-            alt=""
-            aria-hidden="true"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.9, ease: 'easeOut' }}
-            draggable={false}
-            className="pointer-events-none fixed inset-0 h-full w-full scale-125 object-cover"
-            style={{
-              filter: 'blur(60px) brightness(0.42) saturate(1.35)'
-            }}
-          />
-        ) : (
-          <motion.div
-            key="fallback-bg"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="pointer-events-none fixed inset-0"
-            style={{
-              background:
-                'radial-gradient(ellipse 75% 65% at 50% 45%, rgba(28, 34, 54, 0.95), #05060a 80%)'
-            }}
-          />
-        )}
-      </AnimatePresence>
+      {/* Fullscreen heavily blurred & darkened cover background (bass-reactive wrapper) */}
+      <div
+        ref={bgCoverWrapRef}
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 h-full w-full will-change-transform"
+        style={{
+          filter: 'blur(60px) brightness(0.42) saturate(1.35)'
+        }}
+      >
+        <AnimatePresence mode="sync">
+          {coverUrl ? (
+            <motion.img
+              key={coverUrl}
+              src={coverUrl}
+              alt=""
+              aria-hidden="true"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.9, ease: 'easeOut' }}
+              draggable={false}
+              className="pointer-events-none fixed inset-0 h-full w-full scale-125 object-cover"
+            />
+          ) : (
+            <motion.div
+              key="fallback-bg"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="pointer-events-none fixed inset-0"
+              style={{
+                background:
+                  'radial-gradient(ellipse 75% 65% at 50% 45%, rgba(28, 34, 54, 0.95), #05060a 80%)'
+              }}
+            />
+          )}
+        </AnimatePresence>
+      </div>
 
       {/* Dark scrim for crisp typography */}
       <div
@@ -187,10 +264,11 @@ export function AmbientScreensaver(): React.JSX.Element {
         className="pointer-events-none fixed inset-0 bg-gradient-to-b from-black/45 via-black/25 to-black/60"
       />
 
-      {/* Dynamic neon edge glow / vignette tinted by current track's cover color */}
+      {/* Dynamic bass-reactive neon edge glow / vignette tinted by current track's cover color */}
       <div
+        ref={vignetteRef}
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 transition-[box-shadow,background] duration-1000"
+        className="pointer-events-none fixed inset-0"
         style={{
           boxShadow: `inset 0 0 150px 28px ${rgbToCss(ambient, 0.42)}, inset 0 0 280px 48px ${rgbToCss(ambient, 0.16)}`,
           background: [
@@ -359,7 +437,10 @@ export function AmbientScreensaver(): React.JSX.Element {
         <div className="flex max-w-4xl items-center gap-5 rounded-full border border-white/[0.15] bg-[rgba(14,16,24,0.72)] py-2.5 pr-3 pl-3 shadow-[0_20px_60px_rgba(0,0,0,0.75)] backdrop-blur-2xl">
           {/* Mini cover + current track */}
           <div className="flex min-w-[180px] max-w-[240px] items-center gap-3 pr-1">
-            <div className="h-11 w-11 shrink-0 overflow-hidden rounded-full border border-white/15 bg-zinc-900 shadow-md">
+            <div
+              ref={dockCoverRef}
+              className="h-11 w-11 shrink-0 overflow-hidden rounded-full border border-white/15 bg-zinc-900 shadow-md will-change-transform"
+            >
               {coverUrl ? (
                 <img
                   src={coverUrl}

@@ -178,6 +178,7 @@ interface PlayerState {
   setLoudnessNormalization: (enabled: boolean) => void
   setCrossfadeSeconds: (seconds: number) => void
   updateTrackLufs: (trackId: number, lufs: number) => void
+  updateTrackWaveform: (trackId: number, waveformJson: string) => void
   setScreensaverOpen: (open: boolean) => void
   setAmbientGlowEnabled: (enabled: boolean) => void
   syncQueueWithLibrary: (tracks: Track[]) => void
@@ -646,6 +647,18 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       }
     },
 
+    updateTrackWaveform: (trackId, waveformJson) => {
+      const { currentTrack, queue } = get()
+      const nextQueue = queue.map((t) =>
+        t.id === trackId ? { ...t, waveform_json: waveformJson } : t
+      )
+      const nextCurrent =
+        currentTrack && currentTrack.id === trackId
+          ? { ...currentTrack, waveform_json: waveformJson }
+          : currentTrack
+      set({ queue: nextQueue, currentTrack: nextCurrent })
+    },
+
     setScreensaverOpen: (open) => {
       set({ isScreensaverOpen: open })
     },
@@ -668,9 +681,16 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
         .filter((t) => byId.has(t.id))
         .map((t) => {
           const fresh = byId.get(t.id)
-          return fresh && fresh.lufs !== undefined && fresh.lufs !== t.lufs
-            ? { ...t, lufs: fresh.lufs }
-            : t
+          if (!fresh) return t
+          const lufsChanged = fresh.lufs !== undefined && fresh.lufs !== t.lufs
+          const wfChanged =
+            fresh.waveform_json !== undefined && fresh.waveform_json !== t.waveform_json
+          if (!lufsChanged && !wfChanged) return t
+          return {
+            ...t,
+            ...(lufsChanged ? { lufs: fresh.lufs } : {}),
+            ...(wfChanged ? { waveform_json: fresh.waveform_json } : {})
+          }
         })
 
       if (currentTrack && !byId.has(currentTrack.id)) {
@@ -694,11 +714,27 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       }
 
       const freshCurrent = currentTrack ? byId.get(currentTrack.id) : undefined
+      const currentLufsChanged = Boolean(
+        currentTrack &&
+          freshCurrent &&
+          freshCurrent.lufs !== undefined &&
+          freshCurrent.lufs !== currentTrack.lufs
+      )
+      const currentWfChanged = Boolean(
+        currentTrack &&
+          freshCurrent &&
+          freshCurrent.waveform_json !== undefined &&
+          freshCurrent.waveform_json !== currentTrack.waveform_json
+      )
       const updatedCurrent =
-        currentTrack && freshCurrent && freshCurrent.lufs !== undefined && freshCurrent.lufs !== currentTrack.lufs
-          ? { ...currentTrack, lufs: freshCurrent.lufs }
+        currentTrack && freshCurrent && (currentLufsChanged || currentWfChanged)
+          ? {
+              ...currentTrack,
+              ...(currentLufsChanged ? { lufs: freshCurrent.lufs } : {}),
+              ...(currentWfChanged ? { waveform_json: freshCurrent.waveform_json } : {})
+            }
           : currentTrack
-      if (updatedCurrent && updatedCurrent !== currentTrack) {
+      if (updatedCurrent && currentLufsChanged) {
         audioEngine.updateActiveTrackLufs(updatedCurrent.lufs ?? null)
       }
 

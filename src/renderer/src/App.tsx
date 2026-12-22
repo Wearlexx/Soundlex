@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react'
+import { audioEngine } from '@renderer/audio/audioEngine'
 import { TitleBar } from '@renderer/components/TitleBar'
 import { DependencyBanner } from '@renderer/components/DependencyBanner'
 import { Sidebar } from '@renderer/components/Sidebar'
@@ -30,10 +31,61 @@ export function App(): React.JSX.Element {
   )
 
   const ambientGlowEnabled = usePlayerStore((s) => s.ambientGlowEnabled)
+  const isPlaying = usePlayerStore((s) => s.isPlaying)
   const togglePlay = usePlayerStore((s) => s.togglePlay)
 
   const [isDragging, setIsDragging] = useState(false)
+  const [screensaverOpen, setScreensaverOpen] = useState(false)
   const dragDepthRef = useRef(0)
+
+  // Track Ambient Screensaver open state so bass analyser loop runs ONLY while open
+  useEffect(() => {
+    let active = true
+    void window.api.screensaver.isOpen().then((open) => {
+      if (active) setScreensaverOpen(open)
+    })
+    const unsub = window.api.screensaver.onOpenStateChange((open) => {
+      setScreensaverOpen(open)
+    })
+    return () => {
+      active = false
+      unsub()
+    }
+  }, [])
+
+  // Stream bass energy (20-120 Hz) via rAF ONLY while Ambient Screensaver is open & playing
+  useEffect(() => {
+    if (!screensaverOpen) return
+    if (!isPlaying) {
+      window.api.screensaver.publishBassLevel(0)
+      return
+    }
+
+    let rafId = 0
+    let smooth = 0
+    let lastSentAt = 0
+    let lastSentVal = -1
+
+    const tick = (now: number): void => {
+      const raw = audioEngine.getBassEnergy()
+      const factor = raw > smooth ? 0.38 : 0.16
+      smooth += (raw - smooth) * factor
+      if (smooth < 0.002 && raw < 0.002) smooth = 0
+
+      if (now - lastSentAt >= 20 || Math.abs(smooth - lastSentVal) > 0.015) {
+        lastSentAt = now
+        lastSentVal = smooth
+        window.api.screensaver.publishBassLevel(smooth)
+      }
+      rafId = window.requestAnimationFrame(tick)
+    }
+
+    rafId = window.requestAnimationFrame(tick)
+    return () => {
+      window.cancelAnimationFrame(rafId)
+      window.api.screensaver.publishBassLevel(0)
+    }
+  }, [screensaverOpen, isPlaying])
 
   useEffect(() => {
     void initialize()
@@ -78,6 +130,7 @@ export function App(): React.JSX.Element {
 
       const importantChanged =
         next.currentTrack?.id !== prev.currentTrack?.id ||
+        next.currentTrack?.waveform_json !== prev.currentTrack?.waveform_json ||
         next.queue !== prev.queue ||
         next.queueLabel !== prev.queueLabel ||
         next.isPlaying !== prev.isPlaying ||
@@ -324,7 +377,7 @@ export function App(): React.JSX.Element {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 12 }}
             onClick={() => setActiveView('import-url')}
-            className="glass-panel fixed bottom-[98px] left-[272px] z-40 flex items-center gap-2 rounded-full px-3.5 py-2 text-[11px] font-medium text-zinc-100 shadow-xl hover:bg-white/10"
+            className="glass-panel fixed bottom-[104px] left-[272px] z-40 flex items-center gap-2 rounded-full px-3.5 py-2 text-[11px] font-medium text-zinc-100 shadow-xl hover:bg-white/10"
           >
             <span
               className="h-2 w-2 animate-pulse rounded-full"
@@ -339,7 +392,7 @@ export function App(): React.JSX.Element {
       </AnimatePresence>
 
       {/* Stacked Toast Notifications */}
-      <div className="pointer-events-none fixed right-5 bottom-[98px] z-50 flex flex-col items-end gap-2">
+      <div className="pointer-events-none fixed right-5 bottom-[104px] z-50 flex flex-col items-end gap-2">
         <AnimatePresence>
           {toasts.map((t) => (
             <motion.div

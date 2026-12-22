@@ -4,7 +4,26 @@ import { getLatestPlayerState } from './ipc'
 import { setWidgetHiddenForScreensaver } from './widget'
 
 let screensaverWindow: BrowserWindow | null = null
+let mainWindowGetter: (() => BrowserWindow | null) | null = null
+let screensaverOpen = false
 let isQuittingApp = false
+
+export function setScreensaverMainWindowGetter(getter: () => BrowserWindow | null): void {
+  mainWindowGetter = getter
+}
+
+export function isScreensaverOpen(): boolean {
+  return screensaverOpen
+}
+
+function notifyScreensaverOpenState(open: boolean): void {
+  if (screensaverOpen === open) return
+  screensaverOpen = open
+  const mainWin = mainWindowGetter?.()
+  if (mainWin && !mainWin.isDestroyed()) {
+    mainWin.webContents.send('screensaver:open-state', open)
+  }
+}
 
 export function setScreensaverQuitting(quitting: boolean): void {
   isQuittingApp = quitting
@@ -32,6 +51,7 @@ export function openScreensaverWindow(): BrowserWindow {
     existing.focus()
     existing.webContents.send('player:state-updated', getLatestPlayerState())
     existing.webContents.send('screensaver:visibility', true)
+    notifyScreensaverOpenState(true)
     return existing
   }
 
@@ -65,6 +85,7 @@ export function openScreensaverWindow(): BrowserWindow {
       win.focus()
       win.webContents.send('player:state-updated', getLatestPlayerState())
       win.webContents.send('screensaver:visibility', true)
+      notifyScreensaverOpenState(true)
     }
   })
 
@@ -77,6 +98,7 @@ export function openScreensaverWindow(): BrowserWindow {
 
   win.on('closed', () => {
     screensaverWindow = null
+    notifyScreensaverOpenState(false)
   })
 
   if (process.env['ELECTRON_RENDERER_URL']) {
@@ -94,6 +116,7 @@ export function openScreensaverWindow(): BrowserWindow {
 }
 
 export function closeScreensaverWindow(): void {
+  notifyScreensaverOpenState(false)
   const win = getScreensaverWindow()
   if (!win) {
     restoreWidgetAfterScreensaver()
@@ -105,6 +128,7 @@ export function closeScreensaverWindow(): void {
 }
 
 export function minimizeScreensaverWindow(): void {
+  notifyScreensaverOpenState(false)
   const win = getScreensaverWindow()
   if (!win) return
   win.setFullScreen(false)
@@ -123,6 +147,7 @@ export function toggleScreensaverWindow(): void {
 
 export function destroyScreensaverWindow(): void {
   isQuittingApp = true
+  notifyScreensaverOpenState(false)
   const win = getScreensaverWindow()
   if (win) {
     win.destroy()

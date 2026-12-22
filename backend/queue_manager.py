@@ -16,6 +16,7 @@ from services.spotify_service import download_spotify_track, inspect_spotify
 from services.text_utils import format_user_error
 from services.url_router import detect_url
 from services.vk_service import download_vk_track, inspect_vk
+from services.waveform_service import extract_waveform_json
 from services.youtube_service import download_youtube_track, inspect_youtube
 from ws_manager import broadcaster
 
@@ -152,6 +153,7 @@ class DownloadQueueManager:
                 raise ValueError(f"Неподдерживаемая платформа: {platform}")
 
             measured_lufs = measure_integrated_lufs(result["file_path"])
+            waveform_json = extract_waveform_json(result["file_path"])
             saved = upsert_track(
                 title=result["title"],
                 artist=result["artist"],
@@ -161,6 +163,7 @@ class DownloadQueueManager:
                 cover_path=result["cover_path"],
                 source_url=result["source_url"],
                 lufs=measured_lufs,
+                waveform_json=waveform_json,
             )
             track_id = int(saved["id"])
 
