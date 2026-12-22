@@ -768,7 +768,7 @@ function SettingsView(): React.JSX.Element {
               type="text"
               value={musicDir}
               onChange={(e) => setMusicDir(e.target.value)}
-              placeholder={settings.music_dir || 'Music/LocalWave'}
+              placeholder={settings.music_dir || 'Music/Soundlex'}
               className="flex-1 rounded-xl border border-white/10 bg-black/35 px-3.5 py-2 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/30"
             />
             <button
@@ -781,7 +781,7 @@ function SettingsView(): React.JSX.Element {
             </button>
           </div>
           <p className="mt-1 text-[11px] text-zinc-500">
-            Все скачанные MP3 (320 kbps) сохраняются в эту папку. По умолчанию: <code>Music/LocalWave</code>.
+            Все скачанные MP3 (320 kbps) сохраняются в эту папку. По умолчанию: <code>Music/Soundlex</code>.
           </p>
         </div>
 
@@ -1109,7 +1109,7 @@ function SettingsView(): React.JSX.Element {
                 </p>
                 <ol className="mt-1 list-decimal space-y-1 pl-4">
                   <li>
-                    Откройте <code>discord.com/developers/applications</code> → <b>New Application</b> (например, <code>LocalWave</code>) и скопируйте <b>Application ID</b>.
+                    Откройте <code>discord.com/developers/applications</code> → <b>New Application</b> (например, <code>Soundlex</code>) и скопируйте <b>Application ID</b>.
                   </li>
                   <li>
                     При желании загрузите квадратную иконку с именем <code>logo</code> в разделе <b>Rich Presence → Art Assets</b>.
@@ -1188,7 +1188,7 @@ function SettingsView(): React.JSX.Element {
         <div className="min-w-0 flex-1">
           <div className="text-sm font-semibold text-white">База данных SQLite</div>
           <div className="mt-1 break-all rounded-lg bg-black/35 px-3 py-2 font-mono text-[11px] text-zinc-300">
-            {appInfo?.dbPath ?? 'userData/soundwave.db'}
+            {appInfo?.dbPath ?? 'userData/soundlex.db'}
           </div>
           <div className="mt-2 flex items-center gap-3 text-[11px] text-zinc-500">
             <span className="inline-flex items-center gap-1">
@@ -1356,7 +1356,7 @@ export function MainContent(): React.JSX.Element {
                             'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
                         }}
                       />
-                      SoundWave Studio
+                      Soundlex Studio
                     </div>
                     <h1 className="text-3xl font-bold tracking-tight text-white">
                       Твоя музыка, твоя атмосфера

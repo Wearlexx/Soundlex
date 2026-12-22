@@ -147,7 +147,7 @@ def render_track_effect(
         str(out_path),
         title=new_title,
         artist=track.get("artist") or "Unknown Artist",
-        album=track.get("album") or "LocalWave",
+        album=track.get("album") or "Soundlex",
         cover_path=track.get("cover_path"),
     )
 
@@ -157,7 +157,7 @@ def render_track_effect(
     saved = upsert_track(
         title=new_title,
         artist=track.get("artist") or "Unknown Artist",
-        album=track.get("album") or "LocalWave",
+        album=track.get("album") or "Soundlex",
         duration=duration,
         file_path=str(out_path),
         cover_path=track.get("cover_path"),

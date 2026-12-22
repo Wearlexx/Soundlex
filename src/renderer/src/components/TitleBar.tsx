@@ -23,7 +23,7 @@ export function TitleBar(): React.JSX.Element {
           <AudioWaveform className="h-3.5 w-3.5 text-black" strokeWidth={2.5} />
         </div>
         <span className="text-[13px] font-semibold tracking-tight text-zinc-100">
-          Sound<span className="text-[#1DB954]">Wave</span>
+          Sound<span className="text-[#1DB954]">lex</span>
         </span>
       </div>
 

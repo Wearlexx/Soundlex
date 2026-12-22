@@ -28,7 +28,7 @@ const INITIAL_STATE: PlayerSyncState = {
   shuffle: false,
   repeat: 'off',
   ambientColor: { r: 29, g: 185, b: 84 },
-  sourceLabel: 'SoundWave',
+  sourceLabel: 'Soundlex',
   audioEffect: { preset: 'normal', speed: 1.0, reverb: 0 }
 }
 
@@ -319,7 +319,7 @@ export function FloatingWidget(): React.JSX.Element {
   const coverUrl = toMediaUrl(state.track?.cover_path)
   const effectiveVolume = state.isMuted ? 0 : state.volume
   const volumePct = Math.round(effectiveVolume * 100)
-  const title = state.track?.title ?? 'SoundWave'
+  const title = state.track?.title ?? 'Soundlex'
   const artist = state.track?.artist ?? 'Нет активного трека'
 
   const effect = state.audioEffect ?? { preset: 'normal', speed: 1.0, reverb: 0 }
@@ -365,7 +365,7 @@ export function FloatingWidget(): React.JSX.Element {
                   title="Открыть основной плеер"
                   className="truncate rounded-md px-1.5 py-0.5 text-[13px] font-semibold tracking-tight text-white transition-colors hover:bg-white/[0.08]"
                 >
-                  {state.sourceLabel || 'SoundWave'}
+                  {state.sourceLabel || 'Soundlex'}
                 </button>
               </div>
               <BlueEqualizer isPlaying={state.isPlaying} />

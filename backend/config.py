@@ -8,24 +8,30 @@ from typing import Any
 
 
 def _default_user_data_dir() -> Path:
-    env_dir = os.environ.get("SOUNDWAVE_USER_DATA")
+    env_dir = os.environ.get("SOUNDLEX_USER_DATA") or os.environ.get("SOUNDWAVE_USER_DATA")
     if env_dir:
         return Path(env_dir)
     if os.name == "nt":
         appdata = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
-        return Path(appdata) / "soundwave"
-    return Path.home() / ".soundwave"
+        return Path(appdata) / "Soundlex"
+    return Path.home() / ".soundlex"
 
 
 def default_music_dir() -> Path:
-    return Path.home() / "Music" / "LocalWave"
+    return Path.home() / "Music" / "Soundlex"
 
 
 USER_DATA_DIR: Path = _default_user_data_dir()
 COVERS_DIR: Path = USER_DATA_DIR / "covers"
 SETTINGS_PATH: Path = USER_DATA_DIR / "settings.json"
-DB_PATH: Path = Path(os.environ.get("SOUNDWAVE_DB_PATH") or str(USER_DATA_DIR / "soundwave.db"))
-DEFAULT_PORT: int = int(os.environ.get("SOUNDWAVE_PORT") or "18473")
+DB_PATH: Path = Path(
+    os.environ.get("SOUNDLEX_DB_PATH")
+    or os.environ.get("SOUNDWAVE_DB_PATH")
+    or str(USER_DATA_DIR / "soundlex.db")
+)
+DEFAULT_PORT: int = int(
+    os.environ.get("SOUNDLEX_PORT") or os.environ.get("SOUNDWAVE_PORT") or "18473"
+)
 
 _settings_lock = threading.Lock()
 

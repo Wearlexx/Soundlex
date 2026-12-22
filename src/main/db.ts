@@ -31,12 +31,83 @@ export function getDbPath(): string {
   return dbPath
 }
 
+function copyDirMissingFiles(srcDir: string, dstDir: string): void {
+  if (!fs.existsSync(srcDir)) return
+  try {
+    fs.mkdirSync(dstDir, { recursive: true })
+    for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+      const srcPath = path.join(srcDir, entry.name)
+      const dstPath = path.join(dstDir, entry.name)
+      if (entry.isDirectory()) {
+        copyDirMissingFiles(srcPath, dstPath)
+      } else if (entry.isFile() && !fs.existsSync(dstPath)) {
+        fs.copyFileSync(srcPath, dstPath)
+      }
+    }
+  } catch {
+    // Ignore copy errors during optional legacy migration
+  }
+}
+
+function migrateLegacyUserData(userDataDir: string): void {
+  const newDbPath = path.join(userDataDir, 'soundlex.db')
+  const legacyDirs = [
+    userDataDir,
+    path.join(app.getPath('appData'), 'soundwave')
+  ]
+
+  // Copy SQLite database from legacy SoundWave if soundlex.db doesn't exist yet
+  if (!fs.existsSync(newDbPath)) {
+    for (const dir of legacyDirs) {
+      const legacyDb = path.join(dir, 'soundwave.db')
+      if (!fs.existsSync(legacyDb)) continue
+      try {
+        fs.copyFileSync(legacyDb, newDbPath)
+        for (const suffix of ['-wal', '-shm']) {
+          const srcExtra = `${legacyDb}${suffix}`
+          const dstExtra = `${newDbPath}${suffix}`
+          if (fs.existsSync(srcExtra) && !fs.existsSync(dstExtra)) {
+            fs.copyFileSync(srcExtra, dstExtra)
+          }
+        }
+        break
+      } catch {
+        // Ignore copy error and fall through to creating fresh DB
+      }
+    }
+  }
+
+  // Copy missing config files & covers directory from legacy %APPDATA%/soundwave
+  const legacyAppDataDir = path.join(app.getPath('appData'), 'soundwave')
+  if (
+    path.resolve(legacyAppDataDir).toLowerCase() !== path.resolve(userDataDir).toLowerCase() &&
+    fs.existsSync(legacyAppDataDir)
+  ) {
+    for (const fileName of ['settings.json', 'discord-config.json', 'widget-state.json']) {
+      const srcFile = path.join(legacyAppDataDir, fileName)
+      const dstFile = path.join(userDataDir, fileName)
+      if (fs.existsSync(srcFile) && !fs.existsSync(dstFile)) {
+        try {
+          fs.copyFileSync(srcFile, dstFile)
+        } catch {
+          // Ignore individual file copy failure
+        }
+      }
+    }
+    copyDirMissingFiles(
+      path.join(legacyAppDataDir, 'covers'),
+      path.join(userDataDir, 'covers')
+    )
+  }
+}
+
 export function initDatabase(): Database.Database {
   if (db) return db
 
   const userDataDir = app.getPath('userData')
   fs.mkdirSync(userDataDir, { recursive: true })
-  dbPath = path.join(userDataDir, 'soundwave.db')
+  migrateLegacyUserData(userDataDir)
+  dbPath = path.join(userDataDir, 'soundlex.db')
 
   db = new Database(dbPath)
   db.pragma('journal_mode = WAL')

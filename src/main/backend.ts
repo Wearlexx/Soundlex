@@ -88,6 +88,9 @@ export async function startPythonBackend(): Promise<string> {
     ...process.env,
     PYTHONUTF8: '1',
     PYTHONIOENCODING: 'utf-8',
+    SOUNDLEX_USER_DATA: app.getPath('userData'),
+    SOUNDLEX_DB_PATH: getDbPath(),
+    SOUNDLEX_PORT: String(backendPort),
     SOUNDWAVE_USER_DATA: app.getPath('userData'),
     SOUNDWAVE_DB_PATH: getDbPath(),
     SOUNDWAVE_PORT: String(backendPort)

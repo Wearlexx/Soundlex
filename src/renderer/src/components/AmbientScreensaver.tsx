@@ -33,7 +33,7 @@ const INITIAL_STATE: PlayerSyncState = {
   shuffle: false,
   repeat: 'off',
   ambientColor: { r: 29, g: 185, b: 84 },
-  sourceLabel: 'SoundWave',
+  sourceLabel: 'Soundlex',
   audioEffect: { preset: 'normal', speed: 1.0, reverb: 0 }
 }
 
@@ -459,7 +459,7 @@ export function AmbientScreensaver(): React.JSX.Element {
             </div>
             <div className="min-w-0">
               <div className="truncate text-[13px] font-semibold text-white">
-                {state.track?.title ?? 'SoundWave'}
+                {state.track?.title ?? 'Soundlex'}
               </div>
               <div className="truncate text-[11px] text-white/60">
                 {state.track?.artist ?? 'Нет активного трека'}

@@ -1,5 +1,5 @@
-appId: com.soundwave.app
-productName: SoundWave
+appId: com.soundlex.app
+productName: Soundlex
 compression: normal
 npmRebuild: false
 directories:
@@ -38,5 +38,5 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: SoundWave
-  artifactName: "SoundWave-Setup-${version}.exe"
+  shortcutName: Soundlex
+  artifactName: "Soundlex-Setup-${version}.exe"

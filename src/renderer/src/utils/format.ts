@@ -53,13 +53,13 @@ export function getTrackContextLabel(
   if (album && !GENERIC_ALBUM_LABELS.has(album.toLowerCase())) {
     return album
   }
-  return track ? 'Все треки' : 'SoundWave'
+  return track ? 'Все треки' : 'Soundlex'
 }
 
 export function getTrackSourceLabel(
   track: { file_path?: string | null; source_url?: string | null } | null | undefined
 ): string {
-  if (!track) return 'SoundWave'
+  if (!track) return 'Soundlex'
   const src = (track.source_url ?? '').toLowerCase()
   if (src.includes('music.youtube.com')) return 'YouTube Music'
   if (src.includes('youtube.com') || src.includes('youtu.be')) return 'YouTube'
@@ -68,7 +68,7 @@ export function getTrackSourceLabel(
   if (src.includes('music.apple.com') || src.includes('applemusic://')) return 'Apple Music'
   if (src.includes('vk.com') || src.includes('vk.ru') || src.includes('vk://')) return 'VK Музыка'
   if (track.file_path) return 'Локальный файл'
-  return 'SoundWave'
+  return 'Soundlex'
 }
 
 const RU_WEEKDAYS = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб']

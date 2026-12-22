@@ -80,7 +80,7 @@ def embed_id3_tags(
     mp3_path: str,
     title: str,
     artist: str,
-    album: str = "LocalWave",
+    album: str = "Soundlex",
     cover_path: str | None = None,
 ) -> None:
     try:
@@ -93,7 +93,7 @@ def embed_id3_tags(
     tags.delall("TALB")
     tags.add(TIT2(encoding=3, text=[title or "Untitled"]))
     tags.add(TPE1(encoding=3, text=[artist or "Unknown Artist"]))
-    tags.add(TALB(encoding=3, text=[album or "LocalWave"]))
+    tags.add(TALB(encoding=3, text=[album or "Soundlex"]))
 
     if cover_path and Path(cover_path).exists():
         raw = Path(cover_path).read_bytes()

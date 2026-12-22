@@ -71,7 +71,7 @@ let latestPlayerState: PlayerSyncState = {
   shuffle: false,
   repeat: 'off',
   ambientColor: { r: 29, g: 185, b: 84 },
-  sourceLabel: 'SoundWave',
+  sourceLabel: 'Soundlex',
   audioEffect: { preset: 'normal', speed: 1.0, reverb: 0 }
 }
 

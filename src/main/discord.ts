@@ -78,7 +78,7 @@ export function buildDiscordActivity(
 ): Presence | null {
   if (!state.track) return null
 
-  const title = sanitizeField(state.track.title, 'SoundWave')
+  const title = sanitizeField(state.track.title, 'Soundlex')
   const artistRaw = (state.track.artist || 'Unknown Artist').trim() || 'Unknown Artist'
   const stateLine = state.isPlaying
     ? sanitizeField(artistRaw, 'Unknown Artist')
@@ -89,7 +89,7 @@ export function buildDiscordActivity(
     details: title,
     state: stateLine,
     largeImageKey: 'logo',
-    largeImageText: `LocalWave Player • ${modeLabel}`,
+    largeImageText: `Soundlex Player • ${modeLabel}`,
     smallImageText: state.isPlaying ? 'Воспроизведение' : 'Пауза',
     instance: false
   }

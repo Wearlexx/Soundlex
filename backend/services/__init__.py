@@ -1,1 +1,1 @@
-# SoundWave Python backend services package
+# Soundlex Python backend services package

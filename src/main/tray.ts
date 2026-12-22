@@ -127,7 +127,7 @@ function rebuildTrayMenu(): void {
   ])
 
   activeTray.setContextMenu(contextMenu)
-  activeTray.setToolTip(currentTrackLabel ? `SoundWave — ${currentTrackLabel}` : 'SoundWave')
+  activeTray.setToolTip(currentTrackLabel ? `Soundlex — ${currentTrackLabel}` : 'Soundlex')
 }
 
 export function updateTrayState(isPlaying: boolean, trackLabel?: string): void {
