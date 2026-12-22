@@ -40,8 +40,69 @@ export interface Playlist {
   id: number
   name: string
   cover_path: string | null
+  source_url?: string | null
+  auto_sync?: number
+  last_synced_at?: string | null
   created_at: string
   track_count?: number
+}
+
+export type AnalyticsPeriod = 'today' | 'week' | 'month' | 'year' | 'all'
+
+export type AnalyticsEffectMode = 'Normal' | 'Slowed + Reverb' | 'Nightcore'
+
+export interface RecordPlayInput {
+  trackId: number
+  playedAt?: string
+  secondsListened: number
+  effectMode: AnalyticsEffectMode
+  wasRepeated: boolean
+}
+
+export interface WrappedTopTrack {
+  track: Track
+  playCount: number
+  totalSeconds: number
+}
+
+export interface WrappedTopArtist {
+  artist: string
+  coverPath: string | null
+  playCount: number
+  totalSeconds: number
+  trackIds: number[]
+}
+
+export interface WrappedVibeStat {
+  mode: AnalyticsEffectMode
+  seconds: number
+  percent: number
+}
+
+export interface WrappedHourStat {
+  hour: number
+  seconds: number
+  plays: number
+}
+
+export interface WrappedOnRepeat {
+  track: Track
+  repeatCount: number
+  playCount: number
+  totalSeconds: number
+}
+
+export interface WrappedStats {
+  period: AnalyticsPeriod
+  totalSeconds: number
+  totalPlays: number
+  avgSessionSeconds: number
+  topTracks: WrappedTopTrack[]
+  topArtists: WrappedTopArtist[]
+  vibeDistribution: WrappedVibeStat[]
+  hourlyActivity: WrappedHourStat[]
+  onRepeatTrack: WrappedOnRepeat | null
+  peakHour: number | null
 }
 
 export interface PlaylistTrack {
@@ -178,6 +239,18 @@ export interface ElectronAPI {
     getTracks: (playlistId: number) => Promise<Track[]>
     addTrack: (playlistId: number, trackId: number) => Promise<void>
     removeTrack: (playlistId: number, trackId: number) => Promise<void>
+    setAutoSync: (playlistId: number, autoSync: boolean) => Promise<Playlist>
+  }
+  analytics: {
+    recordPlay: (input: RecordPlayInput) => Promise<number>
+    updatePlay: (
+      id: number,
+      secondsListened: number,
+      effectMode: AnalyticsEffectMode,
+      wasRepeated: boolean
+    ) => Promise<void>
+    flushPlay: (payload: { id: number | null; input: RecordPlayInput }) => void
+    getWrapped: (period: AnalyticsPeriod) => Promise<WrappedStats>
   }
   app: {
     getInfo: () => Promise<AppInfo>

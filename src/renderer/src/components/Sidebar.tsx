@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
+  BarChart3,
   FolderOpen,
   FolderPlus,
   Home,
@@ -44,6 +45,7 @@ export function Sidebar(): React.JSX.Element {
     { id: 'home' as const, label: 'Главная', icon: Home },
     { id: 'tracks' as const, label: 'Все треки', icon: Music2, badge: tracksCount },
     { id: 'import-url' as const, label: 'Импорт по ссылке', icon: Link2 },
+    { id: 'wrapped' as const, label: 'Итоги', icon: BarChart3 },
     { id: 'settings' as const, label: 'Настройки', icon: Settings }
   ]
 

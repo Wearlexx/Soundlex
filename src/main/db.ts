@@ -2,7 +2,20 @@ import { app } from 'electron'
 import Database from 'better-sqlite3'
 import fs from 'fs'
 import path from 'path'
-import type { CreateTrackInput, Playlist, Track } from '@shared/types'
+import type {
+  AnalyticsEffectMode,
+  AnalyticsPeriod,
+  CreateTrackInput,
+  Playlist,
+  RecordPlayInput,
+  Track,
+  WrappedHourStat,
+  WrappedOnRepeat,
+  WrappedStats,
+  WrappedTopArtist,
+  WrappedTopTrack,
+  WrappedVibeStat
+} from '@shared/types'
 
 let db: Database.Database | null = null
 let dbPath = ''
@@ -48,6 +61,9 @@ export function initDatabase(): Database.Database {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
       cover_path TEXT,
+      source_url TEXT,
+      auto_sync INTEGER NOT NULL DEFAULT 0,
+      last_synced_at TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -60,8 +76,24 @@ export function initDatabase(): Database.Database {
       FOREIGN KEY (track_id) REFERENCES tracks(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS play_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      track_id INTEGER NOT NULL,
+      played_at TEXT NOT NULL DEFAULT (datetime('now')),
+      seconds_listened REAL NOT NULL DEFAULT 0,
+      effect_mode TEXT NOT NULL DEFAULT 'Normal',
+      was_repeated INTEGER NOT NULL DEFAULT 0,
+      FOREIGN KEY (track_id) REFERENCES tracks(id) ON DELETE CASCADE
+    );
+
     CREATE INDEX IF NOT EXISTS idx_playlist_tracks_playlist_position
       ON playlist_tracks (playlist_id, position);
+
+    CREATE INDEX IF NOT EXISTS idx_play_history_played_at
+      ON play_history (played_at);
+
+    CREATE INDEX IF NOT EXISTS idx_play_history_track_id
+      ON play_history (track_id);
   `)
 
   // Safe idempotent migration for existing databases without lufs / waveform_json columns
@@ -71,6 +103,18 @@ export function initDatabase(): Database.Database {
   }
   if (!columns.some((c) => c.name === 'waveform_json')) {
     db.exec(`ALTER TABLE tracks ADD COLUMN waveform_json TEXT`)
+  }
+
+  // Safe idempotent migration for existing databases without playlist sync columns
+  const plColumns = db.prepare(`PRAGMA table_info(playlists)`).all() as Array<{ name: string }>
+  if (!plColumns.some((c) => c.name === 'source_url')) {
+    db.exec(`ALTER TABLE playlists ADD COLUMN source_url TEXT`)
+  }
+  if (!plColumns.some((c) => c.name === 'auto_sync')) {
+    db.exec(`ALTER TABLE playlists ADD COLUMN auto_sync INTEGER NOT NULL DEFAULT 0`)
+  }
+  if (!plColumns.some((c) => c.name === 'last_synced_at')) {
+    db.exec(`ALTER TABLE playlists ADD COLUMN last_synced_at TEXT`)
   }
 
   return db
@@ -180,7 +224,7 @@ export function deleteTrack(id: number): void {
 export function getAllPlaylists(): Playlist[] {
   return ensureDb()
     .prepare(
-      `SELECT p.id, p.name, p.cover_path, p.created_at,
+      `SELECT p.id, p.name, p.cover_path, p.source_url, p.auto_sync, p.last_synced_at, p.created_at,
               COUNT(pt.track_id) AS track_count
        FROM playlists p
        LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id
@@ -190,19 +234,46 @@ export function getAllPlaylists(): Playlist[] {
     .all() as Playlist[]
 }
 
-export function createPlaylist(name: string, coverPath?: string | null): Playlist {
+export function createPlaylist(
+  name: string,
+  coverPath?: string | null,
+  sourceUrl?: string | null
+): Playlist {
   const database = ensureDb()
   const cleanName = name.trim() || 'Новый плейлист'
   const info = database
-    .prepare(`INSERT INTO playlists (name, cover_path) VALUES (?, ?)`)
-    .run(cleanName, coverPath ?? null)
+    .prepare(`INSERT INTO playlists (name, cover_path, source_url) VALUES (?, ?, ?)`)
+    .run(cleanName, coverPath ?? null, sourceUrl ?? null)
 
   return database
     .prepare(
-      `SELECT id, name, cover_path, created_at, 0 AS track_count
+      `SELECT id, name, cover_path, source_url, auto_sync, last_synced_at, created_at, 0 AS track_count
        FROM playlists WHERE id = ?`
     )
     .get(info.lastInsertRowid) as Playlist
+}
+
+export function setPlaylistAutoSync(playlistId: number, autoSync: boolean): Playlist {
+  const database = ensureDb()
+  database
+    .prepare(`UPDATE playlists SET auto_sync = ? WHERE id = ?`)
+    .run(autoSync ? 1 : 0, playlistId)
+
+  const row = database
+    .prepare(
+      `SELECT p.id, p.name, p.cover_path, p.source_url, p.auto_sync, p.last_synced_at, p.created_at,
+              COUNT(pt.track_id) AS track_count
+       FROM playlists p
+       LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id
+       WHERE p.id = ?
+       GROUP BY p.id`
+    )
+    .get(playlistId) as Playlist | undefined
+
+  if (!row) {
+    throw new Error('Плейлист не найден')
+  }
+  return row
 }
 
 export function deletePlaylist(id: number): void {
@@ -243,4 +314,289 @@ export function removeTrackFromPlaylist(playlistId: number, trackId: number): vo
   ensureDb()
     .prepare(`DELETE FROM playlist_tracks WHERE playlist_id = ? AND track_id = ?`)
     .run(playlistId, trackId)
+}
+
+function normalizeEffectMode(mode: string | undefined | null): AnalyticsEffectMode {
+  if (mode === 'Slowed + Reverb') return 'Slowed + Reverb'
+  if (mode === 'Nightcore') return 'Nightcore'
+  return 'Normal'
+}
+
+function parseUtcTimestampMs(raw: string): number | null {
+  if (!raw || typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  // SQLite datetime('now') produces 'YYYY-MM-DD HH:MM:SS' in UTC without 'Z'
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(trimmed)
+    ? `${trimmed.replace(' ', 'T')}Z`
+    : trimmed
+  const ms = Date.parse(normalized)
+  return Number.isFinite(ms) ? ms : null
+}
+
+function getPeriodCutoffMs(period: AnalyticsPeriod, nowMs = Date.now()): number | null {
+  if (period === 'all') return null
+  const now = new Date(nowMs)
+  if (period === 'today') {
+    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0)
+    return startOfDay.getTime()
+  }
+  if (period === 'week') return nowMs - 7 * 24 * 60 * 60 * 1000
+  if (period === 'month') return nowMs - 30 * 24 * 60 * 60 * 1000
+  return nowMs - 365 * 24 * 60 * 60 * 1000
+}
+
+export function recordPlayHistory(input: RecordPlayInput): number {
+  const database = ensureDb()
+  const playedAt =
+    typeof input.playedAt === 'string' && input.playedAt.trim().length > 0
+      ? input.playedAt.trim()
+      : new Date().toISOString()
+  const seconds = Number.isFinite(input.secondsListened)
+    ? Math.max(0, Math.round(input.secondsListened * 10) / 10)
+    : 0
+  const mode = normalizeEffectMode(input.effectMode)
+  const repeated = input.wasRepeated ? 1 : 0
+
+  const info = database
+    .prepare(
+      `INSERT INTO play_history (track_id, played_at, seconds_listened, effect_mode, was_repeated)
+       VALUES (?, ?, ?, ?, ?)`
+    )
+    .run(Number(input.trackId), playedAt, seconds, mode, repeated)
+  return Number(info.lastInsertRowid)
+}
+
+export function updatePlayHistory(
+  id: number,
+  secondsListened: number,
+  effectMode: AnalyticsEffectMode,
+  wasRepeated: boolean
+): void {
+  const seconds = Number.isFinite(secondsListened)
+    ? Math.max(0, Math.round(secondsListened * 10) / 10)
+    : 0
+  const mode = normalizeEffectMode(effectMode)
+  ensureDb()
+    .prepare(
+      `UPDATE play_history
+       SET seconds_listened = ?, effect_mode = ?, was_repeated = ?
+       WHERE id = ?`
+    )
+    .run(seconds, mode, wasRepeated ? 1 : 0, Number(id))
+}
+
+interface RawHistoryRow {
+  history_id: number
+  played_at: string
+  seconds_listened: number
+  effect_mode: string
+  was_repeated: number
+  id: number
+  title: string
+  artist: string
+  album: string
+  duration: number
+  file_path: string | null
+  cover_path: string | null
+  source_url: string | null
+  lufs: number | null
+  waveform_json: string | null
+  created_at: string
+}
+
+export function getWrappedAnalytics(
+  period: AnalyticsPeriod,
+  nowMs = Date.now()
+): WrappedStats {
+  const rows = ensureDb()
+    .prepare(
+      `SELECT ph.id AS history_id, ph.played_at, ph.seconds_listened, ph.effect_mode, ph.was_repeated,
+              t.id, t.title, t.artist, t.album, t.duration, t.file_path, t.cover_path, t.source_url,
+              t.lufs, t.waveform_json, t.created_at
+       FROM play_history ph
+       INNER JOIN tracks t ON t.id = ph.track_id
+       ORDER BY ph.played_at DESC, ph.id DESC`
+    )
+    .all() as RawHistoryRow[]
+
+  const cutoffMs = getPeriodCutoffMs(period, nowMs)
+  let totalSeconds = 0
+  let totalPlays = 0
+
+  const trackMap = new Map<
+    number,
+    { track: Track; playCount: number; repeatCount: number; totalSeconds: number }
+  >()
+  const artistMap = new Map<
+    string,
+    {
+      artist: string
+      coverPath: string | null
+      topTrackSec: number
+      playCount: number
+      totalSeconds: number
+      trackIds: Set<number>
+    }
+  >()
+  const modeTotals: Record<AnalyticsEffectMode, number> = {
+    Normal: 0,
+    'Slowed + Reverb': 0,
+    Nightcore: 0
+  }
+  const hourlyBuckets: WrappedHourStat[] = Array.from({ length: 24 }, (_, hour) => ({
+    hour,
+    seconds: 0,
+    plays: 0
+  }))
+
+  for (const row of rows) {
+    const tsMs = parseUtcTimestampMs(row.played_at)
+    if (tsMs === null) continue
+    if (cutoffMs !== null && tsMs < cutoffMs) continue
+
+    const sec = Number.isFinite(row.seconds_listened) ? Math.max(0, row.seconds_listened) : 0
+    if (sec <= 0) continue
+
+    totalSeconds += sec
+    totalPlays += 1
+
+    const track: Track = {
+      id: row.id,
+      title: row.title,
+      artist: row.artist,
+      album: row.album,
+      duration: row.duration,
+      file_path: row.file_path,
+      cover_path: row.cover_path,
+      source_url: row.source_url,
+      lufs: row.lufs,
+      waveform_json: row.waveform_json,
+      created_at: row.created_at
+    }
+
+    const existingTrack = trackMap.get(track.id)
+    if (existingTrack) {
+      existingTrack.playCount += 1
+      existingTrack.totalSeconds += sec
+      if (row.was_repeated) existingTrack.repeatCount += 1
+    } else {
+      trackMap.set(track.id, {
+        track,
+        playCount: 1,
+        repeatCount: row.was_repeated ? 1 : 0,
+        totalSeconds: sec
+      })
+    }
+
+    const artistKey = (row.artist || 'Unknown Artist').trim() || 'Unknown Artist'
+    const existingArtist = artistMap.get(artistKey)
+    if (existingArtist) {
+      existingArtist.playCount += 1
+      existingArtist.totalSeconds += sec
+      existingArtist.trackIds.add(track.id)
+      if (!existingArtist.coverPath && track.cover_path) {
+        existingArtist.coverPath = track.cover_path
+      } else if (track.cover_path && sec > existingArtist.topTrackSec) {
+        existingArtist.coverPath = track.cover_path
+        existingArtist.topTrackSec = sec
+      }
+    } else {
+      artistMap.set(artistKey, {
+        artist: artistKey,
+        coverPath: track.cover_path,
+        topTrackSec: track.cover_path ? sec : 0,
+        playCount: 1,
+        totalSeconds: sec,
+        trackIds: new Set([track.id])
+      })
+    }
+
+    const mode = normalizeEffectMode(row.effect_mode)
+    modeTotals[mode] += sec
+
+    const localHour = new Date(tsMs).getHours()
+    if (localHour >= 0 && localHour < 24) {
+      hourlyBuckets[localHour].seconds += sec
+      hourlyBuckets[localHour].plays += 1
+    }
+  }
+
+  const topTracks: WrappedTopTrack[] = Array.from(trackMap.values())
+    .sort((a, b) => b.totalSeconds - a.totalSeconds || b.playCount - a.playCount)
+    .slice(0, 5)
+    .map(({ track, playCount, totalSeconds: s }) => ({
+      track,
+      playCount,
+      totalSeconds: Math.round(s)
+    }))
+
+  const topArtists: WrappedTopArtist[] = Array.from(artistMap.values())
+    .sort((a, b) => b.totalSeconds - a.totalSeconds || b.playCount - a.playCount)
+    .slice(0, 5)
+    .map(({ artist, coverPath, playCount, totalSeconds: s, trackIds }) => ({
+      artist,
+      coverPath,
+      playCount,
+      totalSeconds: Math.round(s),
+      trackIds: Array.from(trackIds)
+    }))
+
+  const modeOrder: AnalyticsEffectMode[] = ['Normal', 'Slowed + Reverb', 'Nightcore']
+  const vibeDistribution: WrappedVibeStat[] = modeOrder.map((mode) => {
+    const seconds = Math.round(modeTotals[mode])
+    const percent = totalSeconds > 0 ? Math.round((modeTotals[mode] / totalSeconds) * 100) : 0
+    return { mode, seconds, percent }
+  })
+  // Ensure non-empty percentages sum to 100
+  if (totalSeconds > 0) {
+    const pctSum = vibeDistribution.reduce((acc, item) => acc + item.percent, 0)
+    if (pctSum !== 100) {
+      const largest = vibeDistribution.reduce((best, cur) =>
+        cur.seconds > best.seconds ? cur : best
+      )
+      largest.percent = Math.max(0, largest.percent + (100 - pctSum))
+    }
+  }
+
+  let peakHour: number | null = null
+  let maxHourSec = 0
+  const hourlyActivity = hourlyBuckets.map((bucket) => {
+    const rounded = Math.round(bucket.seconds)
+    if (rounded > maxHourSec) {
+      maxHourSec = rounded
+      peakHour = bucket.hour
+    }
+    return { hour: bucket.hour, seconds: rounded, plays: bucket.plays }
+  })
+
+  const repeatedCandidates = Array.from(trackMap.values()).filter((item) => item.repeatCount > 0)
+  repeatedCandidates.sort(
+    (a, b) =>
+      b.repeatCount - a.repeatCount ||
+      b.playCount - a.playCount ||
+      b.totalSeconds - a.totalSeconds
+  )
+  const onRepeatTrack: WrappedOnRepeat | null =
+    repeatedCandidates.length > 0
+      ? {
+          track: repeatedCandidates[0].track,
+          repeatCount: repeatedCandidates[0].repeatCount,
+          playCount: repeatedCandidates[0].playCount,
+          totalSeconds: Math.round(repeatedCandidates[0].totalSeconds)
+        }
+      : null
+
+  return {
+    period,
+    totalSeconds: Math.round(totalSeconds),
+    totalPlays,
+    avgSessionSeconds: totalPlays > 0 ? Math.round(totalSeconds / totalPlays) : 0,
+    topTracks,
+    topArtists,
+    vibeDistribution,
+    hourlyActivity,
+    onRepeatTrack,
+    peakHour
+  }
 }

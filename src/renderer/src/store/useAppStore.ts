@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import type { AddUrlTrackInput, AppInfo, Playlist, Track } from '@shared/types'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
 
-export type ActiveView = 'home' | 'tracks' | 'import-url' | 'settings' | 'playlist'
+export type ActiveView = 'home' | 'tracks' | 'import-url' | 'wrapped' | 'settings' | 'playlist'
 
 export interface ToastMessage {
   id: number
@@ -37,6 +37,7 @@ interface AppState {
   selectPlaylist: (playlistId: number) => Promise<void>
   addTrackToPlaylist: (playlistId: number, trackId: number) => Promise<void>
   removeTrackFromPlaylist: (playlistId: number, trackId: number) => Promise<void>
+  setPlaylistAutoSync: (playlistId: number, autoSync: boolean) => Promise<void>
   setSearchQuery: (query: string) => Promise<void>
   setIsMaximized: (maximized: boolean) => void
   showToast: (message: string, type?: ToastMessage['type']) => void
@@ -278,6 +279,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       const playlistTracks = await window.api.playlists.getTracks(playlistId)
       set({ playlistTracks })
     }
+  },
+
+  setPlaylistAutoSync: async (playlistId, autoSync) => {
+    const updated = await window.api.playlists.setAutoSync(playlistId, autoSync)
+    set((state) => ({
+      playlists: state.playlists.map((p) => (p.id === playlistId ? updated : p))
+    }))
+    get().showToast(
+      autoSync
+        ? `Автообновление «${updated.name}» включено (раз в сутки)`
+        : `Автообновление «${updated.name}» выключено`,
+      'info'
+    )
   },
 
   setSearchQuery: async (query) => {

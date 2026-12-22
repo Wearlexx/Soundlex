@@ -9,8 +9,12 @@ import {
   getAllTracks,
   getDbPath,
   getPlaylistTracks,
+  getWrappedAnalytics,
+  recordPlayHistory,
   removeTrackFromPlaylist,
   searchTracks,
+  setPlaylistAutoSync,
+  updatePlayHistory,
   upsertTrack
 } from './db'
 import { collectAudioFiles, extractTrackMetadata } from './metadata'
@@ -42,6 +46,8 @@ import {
 } from './widget'
 import type {
   AddUrlTrackInput,
+  AnalyticsEffectMode,
+  AnalyticsPeriod,
   AppInfo,
   DiscordConfig,
   DiscordStatus,
@@ -49,7 +55,9 @@ import type {
   PlayerCommand,
   PlayerSyncState,
   Playlist,
-  Track
+  RecordPlayInput,
+  Track,
+  WrappedStats
 } from '@shared/types'
 
 let latestPlayerState: PlayerSyncState = {
@@ -381,6 +389,60 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
       removeTrackFromPlaylist(Number(playlistId), Number(trackId))
     }
   )
+
+  ipcMain.handle(
+    'playlists:set-auto-sync',
+    (_event, playlistId: number, autoSync: boolean): Playlist => {
+      return setPlaylistAutoSync(Number(playlistId), Boolean(autoSync))
+    }
+  )
+
+  // Listening Analytics (Wrapped)
+  ipcMain.handle('analytics:record-play', (_event, input: RecordPlayInput): number => {
+    return recordPlayHistory(input)
+  })
+
+  ipcMain.handle(
+    'analytics:update-play',
+    (
+      _event,
+      id: number,
+      secondsListened: number,
+      effectMode: AnalyticsEffectMode,
+      wasRepeated: boolean
+    ): void => {
+      updatePlayHistory(Number(id), Number(secondsListened), effectMode, Boolean(wasRepeated))
+    }
+  )
+
+  ipcMain.on(
+    'analytics:flush-play',
+    (_event, payload: { id: number | null; input: RecordPlayInput }) => {
+      if (!payload || !payload.input) return
+      const sec = Number(payload.input.secondsListened)
+      if (!Number.isFinite(sec)) return
+      try {
+        if (typeof payload.id === 'number' && payload.id > 0) {
+          updatePlayHistory(
+            payload.id,
+            sec,
+            payload.input.effectMode,
+            Boolean(payload.input.wasRepeated)
+          )
+        } else if (sec >= 20) {
+          recordPlayHistory(payload.input)
+        }
+      } catch {
+        // Ignore errors during window unload flush
+      }
+    }
+  )
+
+  ipcMain.handle('analytics:get-wrapped', (_event, period: AnalyticsPeriod): WrappedStats => {
+    const valid: AnalyticsPeriod[] = ['today', 'week', 'month', 'year', 'all']
+    const safePeriod = valid.includes(period) ? period : 'all'
+    return getWrappedAnalytics(safePeriod)
+  })
 
   // App info & backend
   ipcMain.handle('backend:get-url', (): string => {

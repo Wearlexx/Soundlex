@@ -40,6 +40,9 @@ def init_db(db_path: Path | None = None) -> None:
               id INTEGER PRIMARY KEY AUTOINCREMENT,
               name TEXT NOT NULL,
               cover_path TEXT,
+              source_url TEXT,
+              auto_sync INTEGER NOT NULL DEFAULT 0,
+              last_synced_at TEXT,
               created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
 
@@ -52,8 +55,24 @@ def init_db(db_path: Path | None = None) -> None:
               FOREIGN KEY (track_id) REFERENCES tracks(id) ON DELETE CASCADE
             );
 
+            CREATE TABLE IF NOT EXISTS play_history (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              track_id INTEGER NOT NULL,
+              played_at TEXT NOT NULL DEFAULT (datetime('now')),
+              seconds_listened REAL NOT NULL DEFAULT 0,
+              effect_mode TEXT NOT NULL DEFAULT 'Normal',
+              was_repeated INTEGER NOT NULL DEFAULT 0,
+              FOREIGN KEY (track_id) REFERENCES tracks(id) ON DELETE CASCADE
+            );
+
             CREATE INDEX IF NOT EXISTS idx_playlist_tracks_playlist_position
               ON playlist_tracks (playlist_id, position);
+
+            CREATE INDEX IF NOT EXISTS idx_play_history_played_at
+              ON play_history (played_at);
+
+            CREATE INDEX IF NOT EXISTS idx_play_history_track_id
+              ON play_history (track_id);
             """
         )
         cols = {row["name"] for row in conn.execute("PRAGMA table_info(tracks)").fetchall()}
@@ -61,6 +80,14 @@ def init_db(db_path: Path | None = None) -> None:
             conn.execute("ALTER TABLE tracks ADD COLUMN lufs REAL")
         if "waveform_json" not in cols:
             conn.execute("ALTER TABLE tracks ADD COLUMN waveform_json TEXT")
+
+        pl_cols = {row["name"] for row in conn.execute("PRAGMA table_info(playlists)").fetchall()}
+        if "source_url" not in pl_cols:
+            conn.execute("ALTER TABLE playlists ADD COLUMN source_url TEXT")
+        if "auto_sync" not in pl_cols:
+            conn.execute("ALTER TABLE playlists ADD COLUMN auto_sync INTEGER NOT NULL DEFAULT 0")
+        if "last_synced_at" not in pl_cols:
+            conn.execute("ALTER TABLE playlists ADD COLUMN last_synced_at TEXT")
 
 
 def _row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
@@ -251,19 +278,87 @@ def upsert_track(
 def create_playlist(
     name: str,
     cover_path: str | None = None,
+    source_url: str | None = None,
+    auto_sync: int = 0,
+    last_synced_at: str | None = None,
     db_path: Path | None = None,
 ) -> dict[str, Any]:
     clean_name = (name or "Новый плейлист").strip() or "Новый плейлист"
+    clean_source = source_url.strip() if isinstance(source_url, str) and source_url.strip() else None
     with _connect(db_path) as conn:
         cur = conn.execute(
-            "INSERT INTO playlists (name, cover_path) VALUES (?, ?)",
-            (clean_name, cover_path),
+            """
+            INSERT INTO playlists (name, cover_path, source_url, auto_sync, last_synced_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (clean_name, cover_path, clean_source, 1 if auto_sync else 0, last_synced_at),
         )
         row = conn.execute(
-            "SELECT id, name, cover_path, created_at FROM playlists WHERE id = ?",
+            """
+            SELECT id, name, cover_path, source_url, auto_sync, last_synced_at, created_at
+            FROM playlists WHERE id = ?
+            """,
             (cur.lastrowid,),
         ).fetchone()
         return dict(row)
+
+
+def get_playlist(playlist_id: int, db_path: Path | None = None) -> dict[str, Any] | None:
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT id, name, cover_path, source_url, auto_sync, last_synced_at, created_at
+            FROM playlists WHERE id = ?
+            """,
+            (int(playlist_id),),
+        ).fetchone()
+        return _row_to_dict(row)
+
+
+def get_auto_sync_playlists(db_path: Path | None = None) -> list[dict[str, Any]]:
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT id, name, cover_path, source_url, auto_sync, last_synced_at, created_at
+            FROM playlists
+            WHERE auto_sync = 1 AND source_url IS NOT NULL AND trim(source_url) != ''
+            ORDER BY id ASC
+            """
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def update_playlist_sync_meta(
+    playlist_id: int,
+    last_synced_at: str,
+    db_path: Path | None = None,
+) -> None:
+    with _connect(db_path) as conn:
+        conn.execute(
+            "UPDATE playlists SET last_synced_at = ? WHERE id = ?",
+            (str(last_synced_at), int(playlist_id)),
+        )
+
+
+def set_playlist_auto_sync(
+    playlist_id: int,
+    auto_sync: bool,
+    db_path: Path | None = None,
+) -> None:
+    with _connect(db_path) as conn:
+        conn.execute(
+            "UPDATE playlists SET auto_sync = ? WHERE id = ?",
+            (1 if auto_sync else 0, int(playlist_id)),
+        )
+
+
+def get_next_playlist_position(playlist_id: int, db_path: Path | None = None) -> int:
+    with _connect(db_path) as conn:
+        row = conn.execute(
+            "SELECT COALESCE(MAX(position), -1) + 1 AS next_pos FROM playlist_tracks WHERE playlist_id = ?",
+            (int(playlist_id),),
+        ).fetchone()
+        return int(row["next_pos"]) if row is not None else 0
 
 
 def bind_track_to_playlist(

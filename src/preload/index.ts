@@ -158,7 +158,16 @@ const api: ElectronAPI = {
     addTrack: (playlistId, trackId) =>
       ipcRenderer.invoke('playlists:add-track', playlistId, trackId),
     removeTrack: (playlistId, trackId) =>
-      ipcRenderer.invoke('playlists:remove-track', playlistId, trackId)
+      ipcRenderer.invoke('playlists:remove-track', playlistId, trackId),
+    setAutoSync: (playlistId, autoSync) =>
+      ipcRenderer.invoke('playlists:set-auto-sync', playlistId, autoSync)
+  },
+  analytics: {
+    recordPlay: (input) => ipcRenderer.invoke('analytics:record-play', input),
+    updatePlay: (id, secondsListened, effectMode, wasRepeated) =>
+      ipcRenderer.invoke('analytics:update-play', id, secondsListened, effectMode, wasRepeated),
+    flushPlay: (payload) => ipcRenderer.send('analytics:flush-play', payload),
+    getWrapped: (period) => ipcRenderer.invoke('analytics:get-wrapped', period)
   },
   app: {
     getInfo: () => ipcRenderer.invoke('app:get-info')

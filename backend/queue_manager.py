@@ -3,7 +3,9 @@ from __future__ import annotations
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
 
 from config import COVERS_DIR, load_settings
 from database import bind_track_to_playlist, create_playlist, find_existing_track, upsert_track
@@ -56,7 +58,7 @@ class DownloadQueueManager:
             self._items[item.id] = item
         broadcaster.broadcast_threadsafe({"type": "item_update", "item": item.model_dump()})
 
-    def _inspect_url(
+    def inspect_url(
         self,
         platform: PlatformType,
         url: str,
@@ -74,6 +76,104 @@ class DownloadQueueManager:
         if platform == "vk":
             return inspect_vk(url, vk_token=vk_token, proxy=proxy)
         raise ValueError(f"Неподдерживаемая платформа: {platform}")
+
+    def _inspect_url(
+        self,
+        platform: PlatformType,
+        url: str,
+        proxy: str,
+        vk_token: str,
+    ) -> dict[str, Any]:
+        return self.inspect_url(platform, url, proxy=proxy, vk_token=vk_token)
+
+    def download_track_sync(
+        self,
+        platform: PlatformType,
+        track_meta: dict[str, Any],
+        *,
+        music_dir: str | None = None,
+        proxy: str | None = None,
+        covers_dir: str | None = None,
+        progress_cb: Callable[[str, float], None] | None = None,
+        db_path: Path | None = None,
+    ) -> dict[str, Any]:
+        settings = load_settings()
+        target_music_dir = music_dir if music_dir is not None else settings["music_dir"]
+        target_proxy = proxy if proxy is not None else settings["proxy"]
+        target_covers_dir = covers_dir if covers_dir is not None else str(COVERS_DIR)
+        cb = progress_cb if progress_cb is not None else (lambda _s, _p: None)
+        url = track_meta.get("url") or ""
+
+        if platform in ("youtube", "youtube_music"):
+            result = download_youtube_track(
+                url=url,
+                music_dir=target_music_dir,
+                covers_dir=target_covers_dir,
+                proxy=target_proxy,
+                progress_cb=cb,
+                override_title=track_meta.get("title"),
+                override_artist=track_meta.get("artist"),
+                override_album=track_meta.get("album"),
+                override_cover_url=track_meta.get("thumbnail"),
+                crop_cover_square=True,
+            )
+        elif platform == "soundcloud":
+            result = download_soundcloud_track(
+                url=url,
+                music_dir=target_music_dir,
+                covers_dir=target_covers_dir,
+                proxy=target_proxy,
+                progress_cb=cb,
+                override_title=track_meta.get("title"),
+                override_artist=track_meta.get("artist"),
+                override_album=track_meta.get("album"),
+                override_cover_url=track_meta.get("thumbnail"),
+            )
+        elif platform == "spotify":
+            result = download_spotify_track(
+                url=url,
+                music_dir=target_music_dir,
+                covers_dir=target_covers_dir,
+                proxy=target_proxy,
+                progress_cb=cb,
+                override_title=track_meta.get("title"),
+                override_artist=track_meta.get("artist"),
+                override_album=track_meta.get("album"),
+                override_cover_url=track_meta.get("thumbnail"),
+            )
+        elif platform == "apple_music":
+            result = download_apple_music_track(
+                track_meta=track_meta,
+                music_dir=target_music_dir,
+                covers_dir=target_covers_dir,
+                proxy=target_proxy,
+                progress_cb=cb,
+            )
+        elif platform == "vk":
+            result = download_vk_track(
+                track_meta=track_meta,
+                music_dir=target_music_dir,
+                covers_dir=target_covers_dir,
+                proxy=target_proxy,
+                progress_cb=cb,
+            )
+        else:
+            raise ValueError(f"Неподдерживаемая платформа: {platform}")
+
+        measured_lufs = measure_integrated_lufs(result["file_path"])
+        waveform_json = extract_waveform_json(result["file_path"])
+        return upsert_track(
+            title=result["title"],
+            artist=result["artist"],
+            album=result["album"],
+            duration=result["duration"],
+            file_path=result["file_path"],
+            cover_path=result["cover_path"],
+            source_url=result["source_url"],
+            lufs=measured_lufs,
+            waveform_json=waveform_json,
+            db_path=db_path,
+        )
 
     def _run_download(
         self,
@@ -94,76 +194,13 @@ class DownloadQueueManager:
 
         try:
             self._update_item(item_id, status="downloading", stage="Извлечение аудио...", progress=5.0)
-            url = track_meta.get("url") or ""
-
-            if platform in ("youtube", "youtube_music"):
-                result = download_youtube_track(
-                    url=url,
-                    music_dir=music_dir,
-                    covers_dir=covers_dir,
-                    proxy=proxy,
-                    progress_cb=progress_cb,
-                    override_title=track_meta.get("title"),
-                    override_artist=track_meta.get("artist"),
-                    override_album=track_meta.get("album"),
-                    override_cover_url=track_meta.get("thumbnail"),
-                    crop_cover_square=True,
-                )
-            elif platform == "soundcloud":
-                result = download_soundcloud_track(
-                    url=url,
-                    music_dir=music_dir,
-                    covers_dir=covers_dir,
-                    proxy=proxy,
-                    progress_cb=progress_cb,
-                    override_title=track_meta.get("title"),
-                    override_artist=track_meta.get("artist"),
-                    override_album=track_meta.get("album"),
-                    override_cover_url=track_meta.get("thumbnail"),
-                )
-            elif platform == "spotify":
-                result = download_spotify_track(
-                    url=url,
-                    music_dir=music_dir,
-                    covers_dir=covers_dir,
-                    proxy=proxy,
-                    progress_cb=progress_cb,
-                    override_title=track_meta.get("title"),
-                    override_artist=track_meta.get("artist"),
-                    override_album=track_meta.get("album"),
-                    override_cover_url=track_meta.get("thumbnail"),
-                )
-            elif platform == "apple_music":
-                result = download_apple_music_track(
-                    track_meta=track_meta,
-                    music_dir=music_dir,
-                    covers_dir=covers_dir,
-                    proxy=proxy,
-                    progress_cb=progress_cb,
-                )
-            elif platform == "vk":
-                result = download_vk_track(
-                    track_meta=track_meta,
-                    music_dir=music_dir,
-                    covers_dir=covers_dir,
-                    proxy=proxy,
-                    progress_cb=progress_cb,
-                )
-            else:
-                raise ValueError(f"Неподдерживаемая платформа: {platform}")
-
-            measured_lufs = measure_integrated_lufs(result["file_path"])
-            waveform_json = extract_waveform_json(result["file_path"])
-            saved = upsert_track(
-                title=result["title"],
-                artist=result["artist"],
-                album=result["album"],
-                duration=result["duration"],
-                file_path=result["file_path"],
-                cover_path=result["cover_path"],
-                source_url=result["source_url"],
-                lufs=measured_lufs,
-                waveform_json=waveform_json,
+            saved = self.download_track_sync(
+                platform,
+                track_meta,
+                music_dir=music_dir,
+                proxy=proxy,
+                covers_dir=covers_dir,
+                progress_cb=progress_cb,
             )
             track_id = int(saved["id"])
 
@@ -222,7 +259,12 @@ class DownloadQueueManager:
                 crop_square=detected.platform in ("youtube", "youtube_music"),
                 proxy=proxy,
             )
-            playlist = create_playlist(playlist_name, cover_path=playlist_cover)
+            playlist = create_playlist(
+                playlist_name,
+                cover_path=playlist_cover,
+                source_url=detected.normalized_url,
+                last_synced_at=datetime.now(timezone.utc).isoformat(),
+            )
             playlist_id = int(playlist["id"])
             broadcaster.broadcast_threadsafe(
                 {"type": "playlist_created", "playlist_id": playlist_id, "name": playlist_name}

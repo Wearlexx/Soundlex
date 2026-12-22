@@ -82,6 +82,7 @@ interface ImportState {
   depsBannerDismissed: boolean
   settings: BackendSettings
   items: QueueItem[]
+  syncingPlaylistIds: Record<number, boolean>
   isSubmitting: boolean
   isSavingSettings: boolean
   initialized: boolean
@@ -94,6 +95,7 @@ interface ImportState {
   loadSettings: () => Promise<void>
   saveSettings: (updates: Partial<BackendSettings>) => Promise<void>
   importUrl: (url: string) => Promise<ImportResultPayload>
+  syncPlaylist: (playlistId: number) => Promise<void>
   clearCompleted: () => Promise<void>
 }
 
@@ -210,6 +212,60 @@ export const useImportStore = create<ImportState>((set, get) => {
               )
             }))
             usePlayerStore.getState().updateTrackWaveform(tid, waveformJson)
+          } else if (data.type === 'playlist_sync_started' && typeof data.playlist_id === 'number') {
+            const pid = data.playlist_id
+            set((state) => ({
+              syncingPlaylistIds: { ...state.syncingPlaylistIds, [pid]: true }
+            }))
+          } else if (
+            data.type === 'playlist_sync_completed' &&
+            typeof data.playlist_id === 'number'
+          ) {
+            const pid = data.playlist_id
+            const name = String(data.playlist_name ?? 'Плейлист')
+            const added = Number(data.added_count ?? 0)
+            const failed = Number(data.failed_count ?? 0)
+            const isScheduled = Boolean(data.is_scheduled)
+
+            set((state) => {
+              const nextSyncing = { ...state.syncingPlaylistIds }
+              delete nextSyncing[pid]
+              return { syncingPlaylistIds: nextSyncing }
+            })
+
+            void useAppStore.getState().refreshPlaylists()
+            void useAppStore.getState().refreshTracks()
+            if (useAppStore.getState().selectedPlaylistId === pid) {
+              void useAppStore.getState().selectPlaylist(pid)
+            }
+
+            if (added > 0) {
+              const suffix = failed > 0 ? ` (ошибок: ${failed})` : ''
+              useAppStore
+                .getState()
+                .showToast(`Плейлист «${name}» обновлён: +${added} новых трека(ов)${suffix}`, 'success')
+            } else if (!isScheduled) {
+              useAppStore
+                .getState()
+                .showToast(
+                  failed > 0
+                    ? `Плейлист «${name}»: новых треков не добавлено (ошибок: ${failed})`
+                    : `Плейлист «${name}» актуален — новых треков нет`,
+                  failed > 0 ? 'error' : 'info'
+                )
+            }
+          } else if (data.type === 'playlist_sync_error' && typeof data.playlist_id === 'number') {
+            const pid = data.playlist_id
+            set((state) => {
+              const nextSyncing = { ...state.syncingPlaylistIds }
+              delete nextSyncing[pid]
+              return { syncingPlaylistIds: nextSyncing }
+            })
+            if (!data.is_scheduled) {
+              const name = String(data.playlist_name ?? 'Плейлист')
+              const msg = String(data.message ?? 'Ошибка синхронизации')
+              useAppStore.getState().showToast(`Ошибка синхронизации «${name}»: ${msg}`, 'error')
+            }
           }
         } catch {
           // Ignore malformed WS messages
@@ -255,6 +311,7 @@ export const useImportStore = create<ImportState>((set, get) => {
       vk_token: ''
     },
     items: [],
+    syncingPlaylistIds: {},
     isSubmitting: false,
     isSavingSettings: false,
     initialized: false,
@@ -462,6 +519,36 @@ export const useImportStore = create<ImportState>((set, get) => {
         throw err
       } finally {
         set({ isSubmitting: false })
+      }
+    },
+
+    syncPlaylist: async (playlistId) => {
+      if (get().syncingPlaylistIds[playlistId]) return
+      set((state) => ({
+        syncingPlaylistIds: { ...state.syncingPlaylistIds, [playlistId]: true }
+      }))
+      try {
+        const res = await fetch(`${get().backendUrl}/api/sync-playlist/${playlistId}`, {
+          method: 'POST'
+        })
+        const data = (await res.json().catch(() => ({}))) as { detail?: string }
+        if (!res.ok) {
+          throw new Error(data.detail || 'Не удалось синхронизировать плейлист')
+        }
+      } catch (err) {
+        const msg =
+          err instanceof TypeError
+            ? 'Нет соединения с локальным сервером загрузки (FastAPI)'
+            : err instanceof Error
+              ? err.message
+              : 'Ошибка синхронизации плейлиста'
+        useAppStore.getState().showToast(msg, 'error')
+      } finally {
+        set((state) => {
+          const next = { ...state.syncingPlaylistIds }
+          delete next[playlistId]
+          return { syncingPlaylistIds: next }
+        })
       }
     },
 

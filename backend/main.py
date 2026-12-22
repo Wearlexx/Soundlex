@@ -24,12 +24,14 @@ from models import (
     RenderEffectResponse,
     SettingsModel,
     SettingsUpdate,
+    SyncPlaylistResponse,
 )
 from queue_manager import queue_manager
 from services.deps_checker import check_dependencies, install_dependencies
 from services.effects_service import render_track_effect
 from services.ffmpeg_utils import find_ffmpeg
 from services.loudness_service import loudness_analyzer
+from services.playlist_sync_service import playlist_sync_manager
 from services.taskbar_monitor import (
     get_taskbar_state,
     get_taskbar_trace,
@@ -52,9 +54,11 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
     broadcaster.attach_loop(asyncio.get_running_loop())
     loudness_analyzer.schedule_missing_scan()
     waveform_analyzer.schedule_missing_scan()
+    playlist_sync_manager.start_scheduler()
     try:
         yield
     finally:
+        playlist_sync_manager.stop_scheduler()
         loudness_analyzer.shutdown()
         waveform_analyzer.shutdown()
         queue_manager.shutdown()
@@ -172,6 +176,27 @@ async def analyze_missing_loudness() -> dict[str, int]:
 async def analyze_missing_waveforms() -> dict[str, int]:
     scheduled = await asyncio.to_thread(waveform_analyzer.schedule_missing_scan)
     return {"scheduled": scheduled}
+
+
+@app.post("/api/sync-playlist/{playlist_id}", response_model=SyncPlaylistResponse)
+async def sync_playlist(playlist_id: int) -> SyncPlaylistResponse:
+    try:
+        result = await asyncio.to_thread(
+            playlist_sync_manager.sync_playlist,
+            playlist_id,
+            is_scheduled=False,
+        )
+        return SyncPlaylistResponse(**result)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        msg = str(exc)
+        status = 409 if "уже синхронизируется" in msg.lower() else 500
+        raise HTTPException(status_code=status, detail=format_user_error(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=format_user_error(exc)) from exc
 
 
 @app.get("/api/queue", response_model=list[QueueItemModel])

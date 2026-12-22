@@ -1,5 +1,10 @@
 import { create } from 'zustand'
-import type { AudioEffectPreset, AudioEffectState, Track } from '@shared/types'
+import type {
+  AnalyticsEffectMode,
+  AudioEffectPreset,
+  AudioEffectState,
+  Track
+} from '@shared/types'
 import { audioEngine } from '@renderer/audio/audioEngine'
 import {
   initMediaSession,
@@ -188,12 +193,259 @@ let engineInitialized = false
 let lastPositionSyncAt = 0
 let lastNonZeroVolume = readStoredVolume() > 0 ? readStoredVolume() : 0.75
 
+// --- Real-time Listening Analytics Tracker (main window only) ---
+interface ListeningSession {
+  trackId: number
+  startedAtIso: string
+  dbRowId: number | null
+  pendingCreate: Promise<number | null> | null
+  lastPlayStartMs: number | null
+  accumulatedSec: number
+  activeMode: AnalyticsEffectMode
+  modeSeconds: Record<AnalyticsEffectMode, number>
+  wasRepeated: boolean
+}
+
+let activeSession: ListeningSession | null = null
+let lastEndedTrackId: number | null = null
+let lastCheckpointCheckAt = 0
+let unloadListenerAttached = false
+
+function isSecondaryRendererWindow(): boolean {
+  if (typeof window === 'undefined' || !window.location?.search) return false
+  try {
+    const mode = new URLSearchParams(window.location.search).get('mode')
+    return mode === 'widget' || mode === 'screensaver'
+  } catch {
+    return false
+  }
+}
+
+function mapEffectToAnalyticsMode(effect: AudioEffectState): AnalyticsEffectMode {
+  if (effect.preset === 'slowed') return 'Slowed + Reverb'
+  if (effect.preset === 'nightcore') return 'Nightcore'
+  if (effect.preset === 'normal') return 'Normal'
+  if (effect.speed < 0.96 || effect.reverb >= 20) return 'Slowed + Reverb'
+  if (effect.speed > 1.08) return 'Nightcore'
+  return 'Normal'
+}
+
+function getDominantMode(session: ListeningSession): AnalyticsEffectMode {
+  let best: AnalyticsEffectMode = session.activeMode
+  let bestSec = -1
+  for (const mode of ['Normal', 'Slowed + Reverb', 'Nightcore'] as const) {
+    if (session.modeSeconds[mode] > bestSec) {
+      bestSec = session.modeSeconds[mode]
+      best = mode
+    }
+  }
+  return best
+}
+
+function snapshotSessionTotals(session: ListeningSession): {
+  totalSeconds: number
+  dominantMode: AnalyticsEffectMode
+} {
+  const liveDelta =
+    session.lastPlayStartMs !== null ? Math.max(0, (Date.now() - session.lastPlayStartMs) / 1000) : 0
+  const totalSeconds = session.accumulatedSec + liveDelta
+  const effectiveModes: Record<AnalyticsEffectMode, number> = {
+    Normal: session.modeSeconds.Normal,
+    'Slowed + Reverb': session.modeSeconds['Slowed + Reverb'],
+    Nightcore: session.modeSeconds.Nightcore
+  }
+  effectiveModes[session.activeMode] += liveDelta
+  let best: AnalyticsEffectMode = session.activeMode
+  let bestSec = -1
+  for (const mode of ['Normal', 'Slowed + Reverb', 'Nightcore'] as const) {
+    if (effectiveModes[mode] > bestSec) {
+      bestSec = effectiveModes[mode]
+      best = mode
+    }
+  }
+  return { totalSeconds, dominantMode: best }
+}
+
+function bankSessionElapsed(session: ListeningSession): void {
+  if (session.lastPlayStartMs === null) return
+  const deltaSec = Math.max(0, (Date.now() - session.lastPlayStartMs) / 1000)
+  session.lastPlayStartMs = null
+  if (deltaSec <= 0) return
+  // Guard against clock jumps/sleep
+  const clamped = Math.min(deltaSec, 6 * 60 * 60)
+  session.accumulatedSec += clamped
+  session.modeSeconds[session.activeMode] += clamped
+}
+
+function resumeSessionClock(session: ListeningSession, mode: AnalyticsEffectMode): void {
+  if (session.lastPlayStartMs !== null) {
+    bankSessionElapsed(session)
+  }
+  session.activeMode = mode
+  session.lastPlayStartMs = Date.now()
+}
+
+function switchSessionMode(nextMode: AnalyticsEffectMode): void {
+  if (!activeSession || activeSession.activeMode === nextMode) return
+  const wasRunning = activeSession.lastPlayStartMs !== null
+  if (wasRunning) {
+    bankSessionElapsed(activeSession)
+    activeSession.activeMode = nextMode
+    activeSession.lastPlayStartMs = Date.now()
+  } else {
+    activeSession.activeMode = nextMode
+  }
+}
+
+async function checkpointSession(
+  session: ListeningSession,
+  forceCommitShort = false
+): Promise<void> {
+  if (isSecondaryRendererWindow()) return
+  if (typeof window === 'undefined' || !window.api?.analytics) return
+
+  const { totalSeconds, dominantMode } = snapshotSessionTotals(session)
+  const threshold = forceCommitShort ? 3 : 20
+  if (session.dbRowId === null && totalSeconds < threshold) return
+
+  if (session.dbRowId !== null) {
+    try {
+      await window.api.analytics.updatePlay(
+        session.dbRowId,
+        totalSeconds,
+        dominantMode,
+        session.wasRepeated
+      )
+    } catch {
+      // Ignore transient IPC errors
+    }
+    return
+  }
+
+  if (session.pendingCreate) {
+    await session.pendingCreate
+    if (session.dbRowId !== null) {
+      const latest = snapshotSessionTotals(session)
+      try {
+        await window.api.analytics.updatePlay(
+          session.dbRowId,
+          latest.totalSeconds,
+          latest.dominantMode,
+          session.wasRepeated
+        )
+      } catch {
+        // Ignore
+      }
+    }
+    return
+  }
+
+  const createPromise = window.api.analytics
+    .recordPlay({
+      trackId: session.trackId,
+      playedAt: session.startedAtIso,
+      secondsListened: totalSeconds,
+      effectMode: dominantMode,
+      wasRepeated: session.wasRepeated
+    })
+    .then((id) => {
+      session.dbRowId = id
+      return id
+    })
+    .catch(() => null)
+    .finally(() => {
+      session.pendingCreate = null
+    })
+
+  session.pendingCreate = createPromise
+  await createPromise
+}
+
+function finalizeActiveSession(forceCommitShort: boolean): void {
+  const prev = activeSession
+  if (!prev) return
+  bankSessionElapsed(prev)
+  activeSession = null
+  void checkpointSession(prev, forceCommitShort)
+}
+
+function startNewSession(
+  trackId: number,
+  effect: AudioEffectState,
+  autoPlay: boolean,
+  wasRepeated = false
+): void {
+  if (isSecondaryRendererWindow()) return
+  const mode = mapEffectToAnalyticsMode(effect)
+  activeSession = {
+    trackId,
+    startedAtIso: new Date().toISOString(),
+    dbRowId: null,
+    pendingCreate: null,
+    lastPlayStartMs: autoPlay ? Date.now() : null,
+    accumulatedSec: 0,
+    activeMode: mode,
+    modeSeconds: {
+      Normal: 0,
+      'Slowed + Reverb': 0,
+      Nightcore: 0
+    },
+    wasRepeated
+  }
+}
+
+export async function flushCurrentListeningSession(): Promise<void> {
+  if (isSecondaryRendererWindow() || !activeSession) return
+  await checkpointSession(activeSession, false)
+}
+
+function ensureUnloadFlushAttached(): void {
+  if (unloadListenerAttached || isSecondaryRendererWindow() || typeof window === 'undefined') {
+    return
+  }
+  unloadListenerAttached = true
+  window.addEventListener('beforeunload', () => {
+    if (!activeSession || !window.api?.analytics) return
+    bankSessionElapsed(activeSession)
+    const total = activeSession.accumulatedSec
+    if (activeSession.dbRowId !== null || total >= 20) {
+      window.api.analytics.flushPlay({
+        id: activeSession.dbRowId,
+        input: {
+          trackId: activeSession.trackId,
+          playedAt: activeSession.startedAtIso,
+          secondsListened: total,
+          effectMode: getDominantMode(activeSession),
+          wasRepeated: activeSession.wasRepeated
+        }
+      })
+    }
+  })
+}
+
 export const usePlayerStore = create<PlayerState>((set, get) => {
   const activateTrack = (
     track: Track,
     autoPlay: boolean,
-    fadeDurationSec = MANUAL_MICRO_CROSSFADE_SEC
+    fadeDurationSec = MANUAL_MICRO_CROSSFADE_SEC,
+    options?: { wasAutoEnd?: boolean; forceRepeat?: boolean }
   ): void => {
+    const prevTrackId = get().currentTrack?.id ?? null
+    const wasRepeated = Boolean(
+      options?.forceRepeat ||
+        (prevTrackId === track.id && options?.wasAutoEnd) ||
+        lastEndedTrackId === track.id
+    )
+    if (prevTrackId !== null) {
+      finalizeActiveSession(Boolean(options?.wasAutoEnd) || true)
+      if (options?.wasAutoEnd) {
+        lastEndedTrackId = prevTrackId
+      } else if (prevTrackId !== track.id) {
+        lastEndedTrackId = null
+      }
+    }
+    startNewSession(track.id, get().audioEffect, autoPlay, wasRepeated)
+
     set({
       currentTrack: track,
       currentTime: 0,
@@ -264,6 +516,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
   const ensureEngineInitialized = (): void => {
     if (engineInitialized) return
     engineInitialized = true
+    ensureUnloadFlushAttached()
 
     const initialVolume = get().volume
     const initialEffect = get().audioEffect
@@ -282,6 +535,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
           lastPositionSyncAt = now
           updateMediaSessionPosition(get().duration, time, get().audioEffect.speed)
         }
+        if (activeSession && now - lastCheckpointCheckAt > 2000) {
+          lastCheckpointCheckAt = now
+          const snap = snapshotSessionTotals(activeSession)
+          if (snap.totalSeconds >= 20) {
+            void checkpointSession(activeSession, false)
+          }
+        }
       },
       onDurationChange: (duration) => {
         set({ duration })
@@ -291,16 +551,35 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
         syncAudioNodeRefs()
         set({ isPlaying: true })
         updateMediaSessionPlaybackState('playing')
+        const curTrack = get().currentTrack
+        if (curTrack) {
+          const mode = mapEffectToAnalyticsMode(get().audioEffect)
+          if (!activeSession || activeSession.trackId !== curTrack.id) {
+            startNewSession(curTrack.id, get().audioEffect, true, false)
+          } else {
+            resumeSessionClock(activeSession, mode)
+          }
+        }
       },
       onPause: () => {
         set({ isPlaying: false })
         updateMediaSessionPlaybackState('paused')
+        if (activeSession) {
+          bankSessionElapsed(activeSession)
+          if (activeSession.dbRowId !== null || activeSession.accumulatedSec >= 20) {
+            void checkpointSession(activeSession, false)
+          }
+        }
       },
       onCrossfadeTrigger: (fadeDurationSec) => {
         const next = resolveNextAutoTrack()
         if (!next) return
+        const isRepeatOne = get().repeat === 'one' && next.track.id === get().currentTrack?.id
         set({ currentIndex: next.index })
-        activateTrack(next.track, true, fadeDurationSec)
+        activateTrack(next.track, true, fadeDurationSec, {
+          wasAutoEnd: true,
+          forceRepeat: isRepeatOne
+        })
       },
       onEnded: () => {
         get().nextTrack(true)
@@ -308,6 +587,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       onError: (message) => {
         set({ isPlaying: false, lastError: message })
         updateMediaSessionPlaybackState('paused')
+        if (activeSession) {
+          bankSessionElapsed(activeSession)
+          void checkpointSession(activeSession, false)
+        }
       }
     })
 
@@ -440,6 +723,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       if (queue.length === 0) return
 
       if (isAutoEnd && repeat === 'one' && currentIndex >= 0 && queue[currentIndex]) {
+        const repeatedTrack = queue[currentIndex]
+        finalizeActiveSession(true)
+        lastEndedTrackId = repeatedTrack.id
+        startNewSession(repeatedTrack.id, get().audioEffect, true, true)
         audioEngine.seek(0)
         set({ currentTime: 0, isPlaying: true })
         void audioEngine.play()
@@ -453,8 +740,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
           if (repeat === 'all' || !isAutoEnd) {
             const wrappedIndex = shuffledOrder[0]
             set({ currentIndex: wrappedIndex })
-            activateTrack(queue[wrappedIndex], true)
+            activateTrack(queue[wrappedIndex], true, MANUAL_MICRO_CROSSFADE_SEC, {
+              wasAutoEnd: isAutoEnd
+            })
           } else {
+            finalizeActiveSession(true)
             set({ isPlaying: false, currentTime: 0 })
             audioEngine.pause()
             audioEngine.seek(0)
@@ -464,7 +754,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
         }
         const nextIndex = shuffledOrder[nextPos]
         set({ currentIndex: nextIndex })
-        activateTrack(queue[nextIndex], true)
+        activateTrack(queue[nextIndex], true, MANUAL_MICRO_CROSSFADE_SEC, {
+          wasAutoEnd: isAutoEnd
+        })
         return
       }
 
@@ -472,8 +764,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       if (nextIndex >= queue.length) {
         if (repeat === 'all' || !isAutoEnd) {
           set({ currentIndex: 0 })
-          activateTrack(queue[0], true)
+          activateTrack(queue[0], true, MANUAL_MICRO_CROSSFADE_SEC, {
+            wasAutoEnd: isAutoEnd
+          })
         } else {
+          finalizeActiveSession(true)
           set({ isPlaying: false, currentTime: 0 })
           audioEngine.pause()
           audioEngine.seek(0)
@@ -483,7 +778,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       }
 
       set({ currentIndex: nextIndex })
-      activateTrack(queue[nextIndex], true)
+      activateTrack(queue[nextIndex], true, MANUAL_MICRO_CROSSFADE_SEC, {
+        wasAutoEnd: isAutoEnd
+      })
     },
 
     prevTrack: () => {
@@ -493,6 +790,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
 
       // Restart current track if played past 3 seconds
       if (currentTime > 3 && get().currentTrack) {
+        if (activeSession) {
+          activeSession.wasRepeated = true
+        }
         get().seek(0)
         return
       }
@@ -576,6 +876,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       }
       set({ audioEffect: next })
       saveStoredAudioEffect(next)
+      switchSessionMode(mapEffectToAnalyticsMode(next))
       audioEngine.setAudioEffect(next.speed, next.reverb, true)
       updateMediaSessionPosition(get().duration, get().currentTime, next.speed)
     },
@@ -598,6 +899,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       }
       set({ audioEffect: next })
       saveStoredAudioEffect(next)
+      switchSessionMode(mapEffectToAnalyticsMode(next))
       audioEngine.setAudioEffect(next.speed, next.reverb, false)
       updateMediaSessionPosition(get().duration, get().currentTime, next.speed)
     },

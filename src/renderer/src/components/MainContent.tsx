@@ -24,6 +24,7 @@ import {
   PanelBottom,
   Pause,
   Play,
+  RefreshCw,
   Save,
   Server,
   Shield,
@@ -34,6 +35,7 @@ import {
 } from 'lucide-react'
 import type { DiscordStatus, Track } from '@shared/types'
 import { ImportQueuePanel } from '@renderer/components/ImportQueuePanel'
+import { WrappedView } from '@renderer/components/WrappedView'
 import { useAppStore } from '@renderer/store/useAppStore'
 import { useImportStore } from '@renderer/store/useImportStore'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
@@ -1191,7 +1193,7 @@ function SettingsView(): React.JSX.Element {
           <div className="mt-2 flex items-center gap-3 text-[11px] text-zinc-500">
             <span className="inline-flex items-center gap-1">
               <HardDrive className="h-3 w-3" />
-              Таблицы: tracks, playlists, playlist_tracks
+              Таблицы: tracks, playlists, playlist_tracks, play_history
             </span>
             {appInfo?.version && <span>v{appInfo.version}</span>}
           </div>
@@ -1239,11 +1241,30 @@ export function MainContent(): React.JSX.Element {
   const importFiles = useAppStore((s) => s.importFiles)
   const importFolder = useAppStore((s) => s.importFolder)
   const setActiveView = useAppStore((s) => s.setActiveView)
+  const setPlaylistAutoSync = useAppStore((s) => s.setPlaylistAutoSync)
+
+  const syncingPlaylistIds = useImportStore((s) => s.syncingPlaylistIds)
+  const syncPlaylist = useImportStore((s) => s.syncPlaylist)
+  const backendOnline = useImportStore((s) => s.backendOnline)
 
   const playQueue = usePlayerStore((s) => s.playQueue)
 
   const selectedPlaylist = playlists.find((p) => p.id === selectedPlaylistId) ?? null
+  const isSyncingSelected = selectedPlaylist ? Boolean(syncingPlaylistIds[selectedPlaylist.id]) : false
+  const hasSyncSource = Boolean(selectedPlaylist?.source_url && selectedPlaylist.source_url.trim())
   const totalSeconds = tracks.reduce((sum, t) => sum + (Number.isFinite(t.duration) ? t.duration : 0), 0)
+
+  const formatSyncTime = (raw?: string | null): string | null => {
+    if (!raw) return null
+    const dt = new Date(raw)
+    if (Number.isNaN(dt.getTime())) return null
+    return dt.toLocaleString('ru-RU', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit'
+    })
+  }
 
   const renderEmptyState = (isPlaylist: boolean): React.JSX.Element => (
     <div className="glass-card flex flex-col items-center justify-center rounded-2xl border-dashed px-6 py-14 text-center">
@@ -1310,6 +1331,8 @@ export function MainContent(): React.JSX.Element {
           className={`relative z-10 flex flex-col ${isFullHeightView ? 'min-h-0 flex-1' : ''}`}
         >
           {activeView === 'import-url' && <ImportUrlView />}
+
+          {activeView === 'wrapped' && <WrappedView />}
 
           {activeView === 'settings' && <SettingsView />}
 
@@ -1453,31 +1476,92 @@ export function MainContent(): React.JSX.Element {
           {activeView === 'playlist' && (
             <div className="flex min-h-0 flex-1 flex-col">
               <div className="mb-5 flex shrink-0 flex-wrap items-end justify-between gap-4">
-                <div>
+                <div className="min-w-0">
                   <div className="mb-1 inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-medium tracking-wide text-zinc-400 uppercase">
                     Плейлист
                   </div>
                   <h1 className="text-2xl font-bold tracking-tight text-white">
                     {selectedPlaylist?.name ?? 'Плейлист'}
                   </h1>
-                  <p className="mt-1 text-xs text-zinc-400">
-                    {playlistTracks.length} трек(ов)
-                  </p>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-400">
+                    <span>{playlistTracks.length} трек(ов)</span>
+                    {hasSyncSource && selectedPlaylist?.last_synced_at && (
+                      <span className="text-[11px] text-zinc-500">
+                        Синхронизирован: {formatSyncTime(selectedPlaylist.last_synced_at)}
+                      </span>
+                    )}
+                  </div>
                 </div>
-                {playlistTracks.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => playQueue(playlistTracks, 0, selectedPlaylist?.name ?? 'Плейлист')}
-                    className="ambient-transition flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold text-black shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98]"
-                    style={{
-                      backgroundColor:
-                        'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
-                    }}
-                  >
-                    <Play className="h-3.5 w-3.5 fill-current" />
-                    <span>Слушать всё</span>
-                  </button>
-                )}
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {hasSyncSource && selectedPlaylist && (
+                    <>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={Boolean(selectedPlaylist.auto_sync)}
+                        aria-label="Автообновление раз в сутки"
+                        onClick={() =>
+                          void setPlaylistAutoSync(
+                            selectedPlaylist.id,
+                            !Boolean(selectedPlaylist.auto_sync)
+                          )
+                        }
+                        className="flex items-center gap-2 rounded-full border border-white/[0.09] bg-white/[0.04] px-3 py-1.5 text-[11px] font-medium text-zinc-300 transition-colors hover:bg-white/[0.08]"
+                      >
+                        <span>Автообновление раз в сутки</span>
+                        <span
+                          className={`relative h-4 w-7 shrink-0 rounded-full transition-colors ${
+                            selectedPlaylist.auto_sync ? '' : 'bg-white/15'
+                          }`}
+                          style={
+                            selectedPlaylist.auto_sync
+                              ? {
+                                  backgroundColor:
+                                    'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
+                                }
+                              : undefined
+                          }
+                        >
+                          <span
+                            className={`absolute top-0.5 left-0.5 h-3 w-3 rounded-full bg-white shadow transition-transform ${
+                              selectedPlaylist.auto_sync ? 'translate-x-3' : 'translate-x-0'
+                            }`}
+                          />
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={!backendOnline || isSyncingSelected}
+                        onClick={() => void syncPlaylist(selectedPlaylist.id)}
+                        className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.07] px-3.5 py-2 text-xs font-medium text-zinc-100 transition-colors hover:bg-white/[0.13] disabled:opacity-55"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${isSyncingSelected ? 'animate-spin' : ''}`}
+                        />
+                        <span>
+                          {isSyncingSelected ? 'Синхронизация...' : 'Синхронизировать сейчас'}
+                        </span>
+                      </button>
+                    </>
+                  )}
+
+                  {playlistTracks.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => playQueue(playlistTracks, 0, selectedPlaylist?.name ?? 'Плейлист')}
+                      className="ambient-transition flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold text-black shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98]"
+                      style={{
+                        backgroundColor:
+                          'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
+                      }}
+                    >
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                      <span>Слушать всё</span>
+                    </button>
+                  )}
+                </div>
               </div>
               {playlistTracks.length === 0 ? (
                 renderEmptyState(true)

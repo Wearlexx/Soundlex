@@ -108,3 +108,12 @@ class RenderEffectResponse(BaseModel):
     file_path: str
     title: str
     suffix: str
+
+
+class SyncPlaylistResponse(BaseModel):
+    playlist_id: int
+    playlist_name: str
+    added_count: int
+    failed_count: int
+    total_remote: int
+    last_synced_at: str

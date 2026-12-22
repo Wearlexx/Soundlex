@@ -307,7 +307,7 @@ function createMainWindow(): BrowserWindow {
       setTimeout(async () => {
         try {
           const tables = getTableNames()
-          const requiredTables = ['playlist_tracks', 'playlists', 'tracks']
+          const requiredTables = ['play_history', 'playlist_tracks', 'playlists', 'tracks']
           const missingTables = requiredTables.filter((t) => !tables.includes(t))
           if (missingTables.length > 0) {
             throw new Error(`Missing SQLite tables: ${missingTables.join(', ')}`)
