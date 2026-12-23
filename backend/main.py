@@ -20,7 +20,7 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 import httpx
 from pydantic import BaseModel
 
@@ -92,7 +92,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
         tunnel_service.stop_tunnel()
 
 
-app = FastAPI(title="Soundlex Backend", version="0.4.1", lifespan=lifespan)
+app = FastAPI(title="Soundlex Backend", version="0.5.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -135,11 +135,14 @@ def _is_public_tunnel_path(path: str) -> bool:
 @app.middleware("http")
 async def tunnel_security_middleware(request: Request, call_next):
     hdrs = {k.lower(): v for k, v in request.headers.items()}
-    if _is_remote_request(hdrs) and not _is_public_tunnel_path(request.url.path):
-        return JSONResponse(
-            status_code=403,
-            content={"detail": "Доступ запрещён через публичный туннель"},
-        )
+    if _is_remote_request(hdrs):
+        if request.url.path == "/favicon.ico":
+            return Response(status_code=204)
+        if not _is_public_tunnel_path(request.url.path):
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Доступ запрещён через публичный туннель"},
+            )
     return await call_next(request)
 
 
@@ -1161,6 +1164,11 @@ class AddLocalTrackRequest(BaseModel):
     added_by: str = "Host"
 
 
+class AddLocalTracksBatchRequest(BaseModel):
+    track_ids: list[int]
+    added_by: str = "Host"
+
+
 class UpdatePlaybackRequest(BaseModel):
     current_item_id: int | None = None
     is_playing: bool | None = None
@@ -1225,6 +1233,19 @@ async def add_local_track_to_room(code: str, payload: AddLocalTrackRequest) -> d
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/rooms/{code}/queue/local-batch")
+async def add_local_tracks_batch_to_room(
+    code: str, payload: AddLocalTracksBatchRequest
+) -> dict:
+    try:
+        items, snap = room_manager.add_local_tracks_batch_to_room(
+            code, payload.track_ids, payload.added_by
+        )
+        return {"items": items, "added_count": len(items), "state": snap}
+    except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 

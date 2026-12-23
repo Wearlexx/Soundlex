@@ -135,10 +135,17 @@ interface RoomStoreState {
     allowGuestQueue: boolean
     allowGuestControl: boolean
     enablePublicTunnel: boolean
+    initialPlaylistId?: number | null
+    initialPlaylistName?: string
   }) => Promise<boolean>
   joinRoom: (rawInput: string, customNickname?: string) => Promise<boolean>
   leaveRoom: () => Promise<void>
   addLocalTrackToRoom: (track: Track) => Promise<void>
+  addPlaylistToRoom: (
+    playlistId: number,
+    playlistName: string,
+    options?: { playFirst?: boolean }
+  ) => Promise<number>
   playRoomItem: (itemId: number) => Promise<void>
   removeRoomItem: (itemId: number) => Promise<void>
   updateRoomSettings: (patch: {
@@ -604,8 +611,16 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
 
         connectWs(base, snap.code, 'host', hostName)
 
-        // Immediately push current playing track if any
-        await pushHostPlayback(true)
+        // Push initial playlist OR currently playing track
+        if (options.initialPlaylistId) {
+          await get().addPlaylistToRoom(
+            options.initialPlaylistId,
+            options.initialPlaylistName ?? 'Плейлист',
+            { playFirst: true }
+          )
+        } else {
+          await pushHostPlayback(true)
+        }
 
         // Subscribe to host player store for real-time sync
         let lastSentAt = 0
@@ -761,6 +776,92 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
           err instanceof Error ? err.message : 'Ошибка добавления в комнату',
           'error'
         )
+      }
+    },
+
+    addPlaylistToRoom: async (playlistId, playlistName, options) => {
+      const { mode, roomBaseUrl, roomCode, nickname, roomState } = get()
+      if (mode === 'idle' || !roomBaseUrl || !roomCode) {
+        useAppStore.getState().showToast('Сначала создайте комнату или подключитесь к ней', 'info')
+        return 0
+      }
+
+      try {
+        const plTracks = await window.api.playlists.getTracks(playlistId)
+        const validTracks = plTracks.filter((t) => Boolean(t.file_path))
+        if (validTracks.length === 0) {
+          useAppStore
+            .getState()
+            .showToast(`В плейлисте «${playlistName}» нет локальных аудиофайлов`, 'info')
+          return 0
+        }
+
+        const wasEmpty = (roomState?.queue.length ?? 0) === 0
+
+        if (mode === 'host') {
+          const res = await fetch(`${roomBaseUrl}/api/rooms/${roomCode}/queue/local-batch`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              track_ids: validTracks.map((t) => t.id),
+              added_by: nickname
+            })
+          })
+          if (!res.ok) throw new Error('Не удалось добавить плейлист в комнату')
+          const data = (await res.json()) as {
+            items?: RoomQueueItem[]
+            added_count?: number
+            state?: RoomStateSnapshot
+          }
+          const addedItems = data.items ?? []
+          for (const item of addedItems) {
+            if (item.track_id) lastHostItemIdByTrackId.set(item.track_id, item.item_id)
+          }
+          if (data.state) set({ roomState: data.state })
+
+          const addedCount = data.added_count ?? addedItems.length
+          if (addedCount > 0 && (options?.playFirst || wasEmpty)) {
+            await usePlayerStore.getState().playTrack(validTracks[0], validTracks)
+            await pushHostPlayback(true)
+          }
+
+          useAppStore
+            .getState()
+            .showToast(`Плейлист «${playlistName}» добавлен (${addedCount} треков)`, 'success')
+          return addedCount
+        }
+
+        // Guest: upload tracks sequentially (capped at 15 per batch to keep tunnel snappy)
+        const batch = validTracks.slice(0, 15)
+        let uploaded = 0
+        for (const t of batch) {
+          if (!t.file_path) continue
+          const mediaUrl = toMediaUrl(t.file_path)
+          if (!mediaUrl) continue
+          const fileResp = await fetch(mediaUrl)
+          const blob = await fileResp.blob()
+          const ext = t.file_path.split('.').pop() || 'mp3'
+          const fd = new FormData()
+          fd.append('file', blob, `${t.artist} - ${t.title}.${ext}`)
+          fd.append('added_by', nickname)
+          const upRes = await fetch(`${roomBaseUrl}/api/rooms/${roomCode}/queue/upload`, {
+            method: 'POST',
+            body: fd
+          })
+          if (upRes.ok) uploaded += 1
+        }
+        const suffix =
+          validTracks.length > 15 ? ` (первые ${uploaded} из ${validTracks.length})` : ` (${uploaded})`
+        useAppStore
+          .getState()
+          .showToast(`Плейлист «${playlistName}» загружен в комнату${suffix}`, 'success')
+        return uploaded
+      } catch (err) {
+        useAppStore.getState().showToast(
+          err instanceof Error ? err.message : 'Ошибка добавления плейлиста',
+          'error'
+        )
+        return 0
       }
     },
 

@@ -31,6 +31,7 @@ import {
 } from './theme'
 import { collectAudioFiles, extractTrackMetadata } from './metadata'
 import { ensurePythonBackend, getBackendUrl } from './backend'
+import { cancelOAuthLoopback, OAUTH_REDIRECT_URL, startOAuthLoopback } from './oauth'
 import {
   checkForAppUpdates,
   downloadAppUpdate,
@@ -722,6 +723,22 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
     } catch {
       // Ignore invalid URLs
     }
+  })
+
+  // OAuth loopback server (Google, Discord, Yandex ID, VK ID)
+  ipcMain.handle('auth:get-oauth-redirect-url', (): string => {
+    return OAUTH_REDIRECT_URL
+  })
+
+  ipcMain.handle('auth:start-oauth-loopback', async (_event, authUrl: unknown) => {
+    if (typeof authUrl !== 'string' || !authUrl) {
+      return { ok: false, error: 'Некорректная ссылка авторизации' }
+    }
+    return startOAuthLoopback(authUrl, getWindow)
+  })
+
+  ipcMain.handle('auth:cancel-oauth-loopback', () => {
+    cancelOAuthLoopback()
   })
 
   ipcMain.handle('app:get-info', (): AppInfo => {

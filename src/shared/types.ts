@@ -428,6 +428,31 @@ export interface SharedInboxItem {
   sender?: UserProfile | null
 }
 
+export type SocialAuthProvider = 'google' | 'discord' | 'telegram' | 'yandex' | 'vk'
+
+export interface OAuthCallbackResult {
+  ok: boolean
+  cancelled?: boolean
+  provider?: string
+  mode?: 'login' | 'link'
+  code?: string
+  tokenHash?: string
+  accessToken?: string
+  refreshToken?: string
+  linked?: boolean
+  label?: string
+  error?: string
+}
+
+export interface LinkedIdentity {
+  provider: SocialAuthProvider
+  linked: boolean
+  username?: string | null
+  displayName?: string | null
+  identityId?: string | null
+  native?: boolean
+}
+
 export interface ElectronAPI {
   window: {
     minimize: () => Promise<void>
@@ -496,6 +521,11 @@ export interface ElectronAPI {
     getSettings: () => Promise<SystemSettings>
     updateSettings: (patch: Partial<SystemSettings>) => Promise<SystemSettings>
     openExternal: (url: string) => Promise<void>
+  }
+  auth: {
+    getOAuthRedirectUrl: () => Promise<string>
+    startOAuthLoopback: (authUrl: string) => Promise<OAuthCallbackResult>
+    cancelOAuthLoopback: () => Promise<void>
   }
   backend: {
     getUrl: () => Promise<string>

@@ -3,12 +3,16 @@ import type { RealtimeChannel } from '@supabase/supabase-js'
 import type {
   FriendEntry,
   FriendshipRecord,
+  LinkedIdentity,
   SharedInboxItem,
+  SocialAuthProvider,
   Track,
   UserProfile
 } from '@shared/types'
 import {
   normalizeUsername,
+  SOCIAL_AUTH_FUNCTION_URL,
+  SUPABASE_PUBLISHABLE_KEY,
   supabase,
   usernameToInternalEmail,
   validateUsername
@@ -38,7 +42,50 @@ function mapAuthErrorRu(raw: string): string {
   if (lower.includes('rate limit')) {
     return 'Слишком много попыток. Подождите минуту и попробуйте снова.'
   }
+  if (lower.includes('provider is not enabled') || lower.includes('unsupported provider')) {
+    return 'Этот способ входа ещё не включён в Supabase (Authentication → Providers).'
+  }
+  if (lower.includes('manual linking is disabled')) {
+    return 'Включите «Allow manual linking» в Supabase → Authentication → Sign In / Providers → User Signups.'
+  }
+  if (lower.includes('identity is already linked')) {
+    return 'Этот аккаунт уже привязан к другому профилю Soundlex.'
+  }
+  if (lower.includes('failed to fetch')) {
+    return 'Нет соединения с сервером авторизации Supabase. Проверьте интернет или Edge Function social-auth.'
+  }
   return raw
+}
+
+const PROVIDER_LABELS: Record<SocialAuthProvider, string> = {
+  telegram: 'Telegram',
+  google: 'Google',
+  yandex: 'Яндекс ID',
+  vk: 'VK ID',
+  discord: 'Discord'
+}
+
+const ALL_PROVIDERS: SocialAuthProvider[] = ['telegram', 'google', 'yandex', 'vk', 'discord']
+
+function buildEmptyLinkedIdentities(): LinkedIdentity[] {
+  return ALL_PROVIDERS.map((provider) => ({
+    provider,
+    linked: false,
+    native: provider === 'google' || provider === 'discord'
+  }))
+}
+
+async function getEdgeFunctionHeaders(withBearer: boolean): Promise<Record<string, string>> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    apikey: SUPABASE_PUBLISHABLE_KEY
+  }
+  if (withBearer) {
+    const { data } = await supabase.auth.getSession()
+    const token = data.session?.access_token
+    if (token) headers.Authorization = `Bearer ${token}`
+  }
+  return headers
 }
 
 async function resizeAvatarToJpeg(filePath: string, size = 256): Promise<Blob> {
@@ -89,13 +136,24 @@ interface SocialState {
   searching: boolean
   unreadCount: number
   avatarUploading: boolean
+  oauthLoadingProvider: SocialAuthProvider | null
+  telegramPending: { botUrl: string; mode: 'login' | 'link' } | null
+  linkedIdentities: LinkedIdentity[]
+  hasPasswordLogin: boolean
 
   init: () => Promise<void>
   clearAuthError: () => void
   signUp: (username: string, password: string, displayName: string) => Promise<boolean>
   signIn: (username: string, password: string) => Promise<boolean>
+  signInWithProvider: (provider: SocialAuthProvider) => Promise<boolean>
+  linkProvider: (provider: SocialAuthProvider) => Promise<boolean>
+  unlinkProvider: (provider: SocialAuthProvider) => Promise<boolean>
+  cancelSocialAuth: () => void
+  refreshLinkedIdentities: () => Promise<void>
   signOut: () => Promise<void>
+  checkUsernameAvailable: (raw: string) => Promise<'same' | 'invalid' | 'available' | 'taken'>
   updateProfile: (patch: {
+    username?: string
     display_name?: string
     bio?: string
     status_text?: string
@@ -120,13 +178,24 @@ interface SocialState {
 
 let realtimeChannel: RealtimeChannel | null = null
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null
+let telegramPollTimer: ReturnType<typeof setInterval> | null = null
+let telegramPollCancelled = false
 let playerUnsub: (() => void) | null = null
 let roomUnsub: (() => void) | null = null
 let lastPresenceKey = ''
 let lastPresenceAt = 0
 let authListenerBound = false
 
+function clearTelegramPolling(): void {
+  telegramPollCancelled = true
+  if (telegramPollTimer) {
+    clearInterval(telegramPollTimer)
+    telegramPollTimer = null
+  }
+}
+
 function teardownListeners(): void {
+  clearTelegramPolling()
   if (realtimeChannel) {
     void supabase.removeChannel(realtimeChannel)
     realtimeChannel = null
@@ -268,7 +337,340 @@ export const useSocialStore = create<SocialState>((set, get) => {
       useRoomStore.getState().setNickname(prof.display_name || prof.username)
     }
     await get().refreshSocialData()
+    await get().refreshLinkedIdentities()
     bindRealtimeAndPresence(uid)
+  }
+
+  const runCustomTelegramFlow = async (mode: 'login' | 'link'): Promise<boolean> => {
+    clearTelegramPolling()
+    telegramPollCancelled = false
+    set({ oauthLoadingProvider: 'telegram', authError: null })
+    try {
+      const headers = await getEdgeFunctionHeaders(mode === 'link')
+      const res = await fetch(`${SOCIAL_AUTH_FUNCTION_URL}/telegram/init`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ mode })
+      })
+      const initJson = (await res.json().catch(() => ({}))) as {
+        token?: string
+        poll_secret?: string
+        bot_url?: string
+        error?: string
+      }
+      if (!res.ok || !initJson.token || !initJson.poll_secret || !initJson.bot_url) {
+        const msg =
+          initJson.error ||
+          'Edge Function social-auth не отвечает. Разверните функцию по инструкции supabase/OAUTH_SETUP.md.'
+        set({ oauthLoadingProvider: null, telegramPending: null, authError: msg })
+        useAppStore.getState().showToast(msg, 'error')
+        return false
+      }
+
+      set({ telegramPending: { botUrl: initJson.bot_url, mode } })
+      await window.api.system.openExternal(initJson.bot_url)
+
+      const { token, poll_secret } = initJson
+      return await new Promise<boolean>((resolve) => {
+        let busy = false
+        let finished = false
+
+        const done = (ok: boolean): void => {
+          if (finished) return
+          finished = true
+          clearTelegramPolling()
+          set({ oauthLoadingProvider: null, telegramPending: null })
+          resolve(ok)
+        }
+
+        const checkOnce = async (): Promise<void> => {
+          if (telegramPollCancelled) {
+            done(false)
+            return
+          }
+          if (busy) return
+          busy = true
+          try {
+            const pRes = await fetch(`${SOCIAL_AUTH_FUNCTION_URL}/telegram/poll`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                apikey: SUPABASE_PUBLISHABLE_KEY
+              },
+              body: JSON.stringify({ token, poll_secret })
+            })
+            const payload = (await pRes.json().catch(() => ({}))) as {
+              status?: string
+              token_hash?: string
+              label?: string
+              error?: string
+            }
+            if (telegramPollCancelled) {
+              done(false)
+              return
+            }
+            if (payload.status === 'completed') {
+              if (mode === 'link') {
+                await get().refreshLinkedIdentities()
+                useAppStore
+                  .getState()
+                  .showToast(
+                    payload.label
+                      ? `Telegram (${payload.label}) привязан!`
+                      : 'Telegram успешно привязан!',
+                    'success'
+                  )
+                done(true)
+                return
+              }
+              if (!payload.token_hash) {
+                const errText = 'Не получен токен входа от Telegram-бота'
+                set({ authError: errText })
+                useAppStore.getState().showToast(errText, 'error')
+                done(false)
+                return
+              }
+              const { data: otpData, error: otpErr } = await supabase.auth.verifyOtp({
+                token_hash: payload.token_hash,
+                type: 'magiclink'
+              })
+              if (otpErr || !otpData.user) {
+                const errText = mapAuthErrorRu(otpErr?.message || 'Ошибка подтверждения входа Telegram')
+                set({ authError: errText })
+                useAppStore.getState().showToast(errText, 'error')
+                done(false)
+                return
+              }
+              const meta = otpData.user.user_metadata as
+                | { username?: string; display_name?: string }
+                | undefined
+              await loadSessionUser(otpData.user.id, meta?.username, meta?.display_name)
+              useAppStore
+                .getState()
+                .showToast(
+                  payload.label ? `Вход выполнен через Telegram (${payload.label})` : 'Вход выполнен!',
+                  'success'
+                )
+              done(true)
+              return
+            }
+            if (payload.status === 'failed' || payload.status === 'expired') {
+              const errText = payload.error || 'Вход через Telegram не удался'
+              set({ authError: errText })
+              useAppStore.getState().showToast(errText, 'error')
+              done(false)
+            }
+          } catch {
+            // Keep polling on transient network blips
+          } finally {
+            busy = false
+          }
+        }
+
+        telegramPollTimer = setInterval(() => {
+          void checkOnce()
+        }, 1500)
+        void checkOnce()
+      })
+    } catch (err) {
+      const msg = mapAuthErrorRu(
+        err instanceof Error ? err.message : 'Ошибка подключения к Telegram-боту'
+      )
+      set({ oauthLoadingProvider: null, telegramPending: null, authError: msg })
+      useAppStore.getState().showToast(msg, 'error')
+      return false
+    }
+  }
+
+  const runCustomOAuthFlow = async (
+    provider: 'yandex' | 'vk',
+    mode: 'login' | 'link'
+  ): Promise<boolean> => {
+    set({ oauthLoadingProvider: provider, authError: null })
+    try {
+      const redirectUrl = await window.api.auth.getOAuthRedirectUrl()
+      const headers = await getEdgeFunctionHeaders(mode === 'link')
+      const res = await fetch(`${SOCIAL_AUTH_FUNCTION_URL}/oauth/init`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ provider, mode, redirect_url: redirectUrl })
+      })
+      const initJson = (await res.json().catch(() => ({}))) as {
+        auth_url?: string
+        error?: string
+      }
+      if (!res.ok || !initJson.auth_url) {
+        const msg =
+          initJson.error ||
+          `Edge Function social-auth не настроена для ${PROVIDER_LABELS[provider]}.`
+        set({ oauthLoadingProvider: null, authError: msg })
+        useAppStore.getState().showToast(msg, 'error')
+        return false
+      }
+
+      const cb = await window.api.auth.startOAuthLoopback(initJson.auth_url)
+      if (cb.cancelled) {
+        set({ oauthLoadingProvider: null })
+        return false
+      }
+      if (!cb.ok) {
+        const msg = mapAuthErrorRu(cb.error || `Ошибка входа через ${PROVIDER_LABELS[provider]}`)
+        set({ oauthLoadingProvider: null, authError: msg })
+        useAppStore.getState().showToast(msg, 'error')
+        return false
+      }
+
+      if (mode === 'link') {
+        await get().refreshLinkedIdentities()
+        set({ oauthLoadingProvider: null })
+        useAppStore
+          .getState()
+          .showToast(
+            cb.label
+              ? `${PROVIDER_LABELS[provider]} (${cb.label}) привязан!`
+              : `${PROVIDER_LABELS[provider]} привязан!`,
+            'success'
+          )
+        return true
+      }
+
+      if (!cb.tokenHash) {
+        const msg = 'Ответ авторизации не содержит токен входа'
+        set({ oauthLoadingProvider: null, authError: msg })
+        useAppStore.getState().showToast(msg, 'error')
+        return false
+      }
+
+      const { data: otpData, error: otpErr } = await supabase.auth.verifyOtp({
+        token_hash: cb.tokenHash,
+        type: 'magiclink'
+      })
+      if (otpErr || !otpData.user) {
+        const msg = mapAuthErrorRu(otpErr?.message || 'Ошибка подтверждения сессии')
+        set({ oauthLoadingProvider: null, authError: msg })
+        useAppStore.getState().showToast(msg, 'error')
+        return false
+      }
+
+      const meta = otpData.user.user_metadata as
+        | { username?: string; display_name?: string }
+        | undefined
+      await loadSessionUser(otpData.user.id, meta?.username, meta?.display_name)
+      set({ oauthLoadingProvider: null, authError: null })
+      useAppStore
+        .getState()
+        .showToast(`Вход выполнен через ${PROVIDER_LABELS[provider]}!`, 'success')
+      return true
+    } catch (err) {
+      const msg = mapAuthErrorRu(
+        err instanceof Error ? err.message : `Ошибка ${PROVIDER_LABELS[provider]}`
+      )
+      set({ oauthLoadingProvider: null, authError: msg })
+      useAppStore.getState().showToast(msg, 'error')
+      return false
+    }
+  }
+
+  const runNativeOAuthFlow = async (
+    provider: 'google' | 'discord',
+    mode: 'login' | 'link'
+  ): Promise<boolean> => {
+    set({ oauthLoadingProvider: provider, authError: null })
+    try {
+      const redirectTo = await window.api.auth.getOAuthRedirectUrl()
+      const initRes =
+        mode === 'link'
+          ? await supabase.auth.linkIdentity({
+              provider,
+              options: { redirectTo, skipBrowserRedirect: true }
+            })
+          : await supabase.auth.signInWithOAuth({
+              provider,
+              options: { redirectTo, skipBrowserRedirect: true }
+            })
+
+      if (initRes.error || !initRes.data?.url) {
+        const msg = mapAuthErrorRu(
+          initRes.error?.message || `Провайдер ${PROVIDER_LABELS[provider]} недоступен`
+        )
+        set({ oauthLoadingProvider: null, authError: msg })
+        useAppStore.getState().showToast(msg, 'error')
+        return false
+      }
+
+      const cb = await window.api.auth.startOAuthLoopback(initRes.data.url)
+      if (cb.cancelled) {
+        set({ oauthLoadingProvider: null })
+        return false
+      }
+      if (!cb.ok) {
+        const msg = mapAuthErrorRu(cb.error || `Ошибка входа через ${PROVIDER_LABELS[provider]}`)
+        set({ oauthLoadingProvider: null, authError: msg })
+        useAppStore.getState().showToast(msg, 'error')
+        return false
+      }
+
+      if (cb.code) {
+        const { data, error } = await supabase.auth.exchangeCodeForSession(cb.code)
+        if (error) {
+          const msg = mapAuthErrorRu(error.message)
+          set({ oauthLoadingProvider: null, authError: msg })
+          useAppStore.getState().showToast(msg, 'error')
+          return false
+        }
+        if (data.user) {
+          const meta = data.user.user_metadata as
+            | { username?: string; display_name?: string; full_name?: string; name?: string }
+            | undefined
+          await loadSessionUser(
+            data.user.id,
+            meta?.username,
+            meta?.display_name ?? meta?.full_name ?? meta?.name
+          )
+        }
+      } else if (cb.accessToken && cb.refreshToken) {
+        const { data, error } = await supabase.auth.setSession({
+          access_token: cb.accessToken,
+          refresh_token: cb.refreshToken
+        })
+        if (error) {
+          const msg = mapAuthErrorRu(error.message)
+          set({ oauthLoadingProvider: null, authError: msg })
+          useAppStore.getState().showToast(msg, 'error')
+          return false
+        }
+        if (data.user) {
+          const meta = data.user.user_metadata as
+            | { username?: string; display_name?: string; full_name?: string; name?: string }
+            | undefined
+          await loadSessionUser(
+            data.user.id,
+            meta?.username,
+            meta?.display_name ?? meta?.full_name ?? meta?.name
+          )
+        }
+      } else if (mode === 'link') {
+        await get().refreshLinkedIdentities()
+      }
+
+      set({ oauthLoadingProvider: null, authError: null })
+      useAppStore
+        .getState()
+        .showToast(
+          mode === 'link'
+            ? `${PROVIDER_LABELS[provider]} привязан к аккаунту!`
+            : `Вход выполнен через ${PROVIDER_LABELS[provider]}!`,
+          'success'
+        )
+      return true
+    } catch (err) {
+      const msg = mapAuthErrorRu(
+        err instanceof Error ? err.message : `Ошибка ${PROVIDER_LABELS[provider]}`
+      )
+      set({ oauthLoadingProvider: null, authError: msg })
+      useAppStore.getState().showToast(msg, 'error')
+      return false
+    }
   }
 
   return {
@@ -285,8 +687,133 @@ export const useSocialStore = create<SocialState>((set, get) => {
     searching: false,
     unreadCount: 0,
     avatarUploading: false,
+    oauthLoadingProvider: null,
+    telegramPending: null,
+    linkedIdentities: buildEmptyLinkedIdentities(),
+    hasPasswordLogin: false,
 
     clearAuthError: () => set({ authError: null }),
+
+    cancelSocialAuth: () => {
+      clearTelegramPolling()
+      void window.api.auth.cancelOAuthLoopback()
+      set({ oauthLoadingProvider: null, telegramPending: null })
+    },
+
+    refreshLinkedIdentities: async () => {
+      const uid = get().userId
+      if (!uid) {
+        set({ linkedIdentities: buildEmptyLinkedIdentities(), hasPasswordLogin: false })
+        return
+      }
+
+      const [nativeRes, customRes] = await Promise.all([
+        supabase.auth.getUserIdentities(),
+        supabase.from('linked_identities').select('*').eq('user_id', uid)
+      ])
+
+      const nativeList = nativeRes.data?.identities ?? []
+      const hasPassword = nativeList.some((i) => i.provider === 'email')
+      const customRows = (customRes.data ?? []) as Array<{
+        id: string
+        provider: SocialAuthProvider
+        provider_username: string | null
+        provider_display_name: string | null
+      }>
+
+      const merged = ALL_PROVIDERS.map((provider): LinkedIdentity => {
+        if (provider === 'google' || provider === 'discord') {
+          const found = nativeList.find((i) => i.provider === provider)
+          const idData = (found?.identity_data ?? {}) as Record<string, unknown>
+          const displayName =
+            typeof idData.full_name === 'string'
+              ? idData.full_name
+              : typeof idData.name === 'string'
+                ? idData.name
+                : typeof idData.email === 'string'
+                  ? idData.email
+                  : null
+          const username =
+            typeof idData.preferred_username === 'string'
+              ? idData.preferred_username
+              : typeof idData.user_name === 'string'
+                ? idData.user_name
+                : null
+          return {
+            provider,
+            linked: Boolean(found),
+            username,
+            displayName,
+            identityId: found?.id ?? null,
+            native: true
+          }
+        }
+
+        const foundCustom = customRows.find((r) => r.provider === provider)
+        return {
+          provider,
+          linked: Boolean(foundCustom),
+          username: foundCustom?.provider_username ?? null,
+          displayName: foundCustom?.provider_display_name ?? null,
+          identityId: foundCustom?.id ?? null,
+          native: false
+        }
+      })
+
+      set({ linkedIdentities: merged, hasPasswordLogin: hasPassword })
+    },
+
+    signInWithProvider: async (provider) => {
+      if (provider === 'telegram') return runCustomTelegramFlow('login')
+      if (provider === 'yandex' || provider === 'vk') return runCustomOAuthFlow(provider, 'login')
+      return runNativeOAuthFlow(provider, 'login')
+    },
+
+    linkProvider: async (provider) => {
+      if (!get().userId) return false
+      if (provider === 'telegram') return runCustomTelegramFlow('link')
+      if (provider === 'yandex' || provider === 'vk') return runCustomOAuthFlow(provider, 'link')
+      return runNativeOAuthFlow(provider, 'link')
+    },
+
+    unlinkProvider: async (provider) => {
+      const uid = get().userId
+      if (!uid) return false
+
+      const currentLinkedCount =
+        get().linkedIdentities.filter((i) => i.linked).length + (get().hasPasswordLogin ? 1 : 0)
+      if (currentLinkedCount <= 1) {
+        useAppStore
+          .getState()
+          .showToast('Нельзя отвязать единственный способ входа в аккаунт', 'error')
+        return false
+      }
+
+      if (provider === 'google' || provider === 'discord') {
+        const { data } = await supabase.auth.getUserIdentities()
+        const target = data?.identities.find((i) => i.provider === provider)
+        if (!target) return false
+        const { error } = await supabase.auth.unlinkIdentity(target)
+        if (error) {
+          useAppStore.getState().showToast(mapAuthErrorRu(error.message), 'error')
+          return false
+        }
+      } else {
+        const { error } = await supabase
+          .from('linked_identities')
+          .delete()
+          .eq('user_id', uid)
+          .eq('provider', provider)
+        if (error) {
+          useAppStore.getState().showToast('Не удалось отвязать аккаунт', 'error')
+          return false
+        }
+      }
+
+      await get().refreshLinkedIdentities()
+      useAppStore.getState().showToast(`${PROVIDER_LABELS[provider]} отвязан`, 'info')
+      return true
+    },
 
     init: async () => {
       if (get().initialized) return
@@ -430,6 +957,7 @@ export const useSocialStore = create<SocialState>((set, get) => {
         }
       }
       teardownListeners()
+      void window.api.auth.cancelOAuthLoopback()
       await supabase.auth.signOut()
       set({
         userId: null,
@@ -440,27 +968,70 @@ export const useSocialStore = create<SocialState>((set, get) => {
         inbox: [],
         searchResults: [],
         unreadCount: 0,
-        authError: null
+        authError: null,
+        oauthLoadingProvider: null,
+        telegramPending: null,
+        linkedIdentities: buildEmptyLinkedIdentities(),
+        hasPasswordLogin: false
       })
       useAppStore.getState().showToast('Вы вышли из аккаунта', 'info')
+    },
+
+    checkUsernameAvailable: async (raw) => {
+      const currentUsername = get().profile?.username?.toLowerCase() ?? ''
+      const clean = validateUsername(raw)
+      if (!clean) return 'invalid'
+      if (clean === currentUsername) return 'same'
+      const { data } = await supabase
+        .from('profiles')
+        .select('id')
+        .ilike('username', clean)
+        .maybeSingle()
+      return data ? 'taken' : 'available'
     },
 
     updateProfile: async (patch) => {
       const uid = get().userId
       if (!uid) return false
+
+      const cleanPatch: Record<string, string> = {}
+      if (typeof patch.display_name === 'string') cleanPatch.display_name = patch.display_name
+      if (typeof patch.bio === 'string') cleanPatch.bio = patch.bio
+      if (typeof patch.status_text === 'string') cleanPatch.status_text = patch.status_text
+      if (typeof patch.accent_color === 'string') cleanPatch.accent_color = patch.accent_color
+
+      if (typeof patch.username === 'string') {
+        const cleanU = validateUsername(patch.username)
+        if (!cleanU) {
+          useAppStore
+            .getState()
+            .showToast('Юзернейм: 3–24 символа (a-z, 0-9 или _)', 'error')
+          return false
+        }
+        const currentU = get().profile?.username?.toLowerCase() ?? ''
+        if (cleanU !== currentU) {
+          cleanPatch.username = cleanU
+        }
+      }
+
       const { data, error } = await supabase
         .from('profiles')
-        .update(patch)
+        .update(cleanPatch)
         .eq('id', uid)
         .select('*')
         .single()
       if (error || !data) {
-        useAppStore.getState().showToast('Не удалось сохранить профиль', 'error')
+        const msg = (error?.message || '').toLowerCase()
+        if (error?.code === '23505' || msg.includes('duplicate key') || msg.includes('unique')) {
+          useAppStore.getState().showToast('Этот @username уже занят', 'error')
+        } else {
+          useAppStore.getState().showToast('Не удалось сохранить профиль', 'error')
+        }
         return false
       }
       const nextProf = data as UserProfile
       set({ profile: nextProf })
-      if (patch.display_name) {
+      if (cleanPatch.display_name) {
         useRoomStore.getState().setNickname(nextProf.display_name)
       }
       useAppStore.getState().showToast('Профиль обновлён', 'success')

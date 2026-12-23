@@ -20,6 +20,7 @@ import {
   Users
 } from 'lucide-react'
 import type { SmartPlaylistKind } from '@shared/types'
+import { isUserOnline } from '@renderer/services/supabase'
 import { useAppStore } from '@renderer/store/useAppStore'
 import { useRoomStore } from '@renderer/store/useRoomStore'
 import { useSocialStore } from '@renderer/store/useSocialStore'
@@ -43,7 +44,9 @@ export function Sidebar(): React.JSX.Element {
   const roomMode = useRoomStore((s) => s.mode)
   const roomParticipantsCount = useRoomStore((s) => s.roomState?.participants.length ?? 0)
   const socialProfile = useSocialStore((s) => s.profile)
+  const socialFriends = useSocialStore((s) => s.friends)
   const socialUnread = useSocialStore((s) => s.unreadCount)
+  const onlineFriendsCount = socialFriends.filter((f) => isUserOnline(f.profile.last_seen_at)).length
 
   const smartItems: Array<{ id: SmartPlaylistKind; label: string; icon: typeof Clock }> = [
     { id: 'recent', label: 'Недавно добавленные', icon: Clock },
@@ -336,22 +339,32 @@ export function Sidebar(): React.JSX.Element {
       <button
         type="button"
         onClick={() => setActiveView('friends')}
-        className="mt-2 flex shrink-0 items-center gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.03] px-2.5 py-2 text-left transition-colors hover:bg-white/[0.08]"
+        className="mt-2 flex shrink-0 items-center gap-2.5 rounded-xl border bg-white/[0.03] px-2.5 py-2 text-left transition-all hover:bg-white/[0.08]"
+        style={{
+          borderColor: socialProfile
+            ? `${socialProfile.accent_color || '#7c5cff'}38`
+            : 'rgba(255,255,255,0.07)'
+        }}
       >
-        <div
-          className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/15 text-xs font-bold text-white"
-          style={{
-            background: socialProfile?.avatar_url
-              ? '#18181b'
-              : `linear-gradient(135deg, ${socialProfile?.accent_color || '#7c5cff'}, #0f172a)`
-          }}
-        >
-          {socialProfile?.avatar_url ? (
-            <img src={socialProfile.avatar_url} alt="" className="h-full w-full object-cover" />
-          ) : socialProfile ? (
-            socialProfile.display_name.charAt(0).toUpperCase()
-          ) : (
-            <UserCircle2 className="h-4 w-4 text-zinc-400" />
+        <div className="relative shrink-0">
+          <div
+            className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full border border-white/15 text-xs font-bold text-white"
+            style={{
+              background: socialProfile?.avatar_url
+                ? '#18181b'
+                : `linear-gradient(135deg, ${socialProfile?.accent_color || '#7c5cff'}, #0f172a)`
+            }}
+          >
+            {socialProfile?.avatar_url ? (
+              <img src={socialProfile.avatar_url} alt="" className="h-full w-full object-cover" />
+            ) : socialProfile ? (
+              socialProfile.display_name.charAt(0).toUpperCase()
+            ) : (
+              <UserCircle2 className="h-4 w-4 text-zinc-400" />
+            )}
+          </div>
+          {socialProfile && (
+            <span className="absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full border-2 border-[#0d0f17] bg-emerald-400 shadow-[0_0_6px_#34d399]" />
           )}
         </div>
         <div className="min-w-0 flex-1">
@@ -362,6 +375,11 @@ export function Sidebar(): React.JSX.Element {
             {socialProfile ? `@${socialProfile.username}` : 'Профиль и друзья'}
           </div>
         </div>
+        {socialProfile && onlineFriendsCount > 0 && (
+          <span className="shrink-0 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-emerald-300">
+            {onlineFriendsCount}
+          </span>
+        )}
       </button>
 
       {/* Subtle shortcut hint footer */}

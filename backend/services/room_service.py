@@ -419,6 +419,60 @@ class RoomManager:
         self._broadcast_async_schedule(code.upper(), {"type": "room_state", "state": snap})
         return pub_item, snap
 
+    def add_local_tracks_batch_to_room(
+        self, code: str, track_ids: list[int], added_by: str = "Host"
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        resolved_tracks: list[tuple[dict[str, Any], str]] = []
+        for raw_id in track_ids:
+            try:
+                tid = int(raw_id)
+            except (TypeError, ValueError):
+                continue
+            track = get_track(tid)
+            if not track:
+                continue
+            file_path = track.get("file_path")
+            if not file_path or not Path(str(file_path)).exists():
+                continue
+            resolved_tracks.append((track, str(file_path)))
+
+        with self._lock:
+            room = self._rooms.get(code.upper())
+            if not room:
+                raise LookupError("Комната не найдена")
+
+            added_items: list[dict[str, Any]] = []
+            safe_added_by = (added_by or room.host_name).strip()[:32]
+            now = _now_ms()
+            for track, file_path in resolved_tracks:
+                item = RoomQueueItem(
+                    item_id=room.next_item_id,
+                    track_id=int(track["id"]),
+                    title=str(track.get("title") or "Untitled"),
+                    artist=str(track.get("artist") or "Unknown Artist"),
+                    album=str(track.get("album") or "Unknown Album"),
+                    duration=float(track.get("duration") or 0.0),
+                    added_by=safe_added_by,
+                    added_at=now,
+                    public_cover_url=track.get("public_cover_url"),
+                    source_url=track.get("source_url"),
+                    _file_path=file_path,
+                    _cover_path=track.get("cover_path"),
+                )
+                room.next_item_id += 1
+                room.queue.append(item)
+                if room.current_item_id is None:
+                    room.current_item_id = item.item_id
+                    room.position = 0.0
+                    room.updated_at_ms = now
+                added_items.append(item.to_public_dict(room.code))
+
+            snap = room.snapshot()
+
+        if added_items:
+            self._broadcast_async_schedule(code.upper(), {"type": "room_state", "state": snap})
+        return added_items, snap
+
     def add_uploaded_track_to_room(
         self,
         code: str,

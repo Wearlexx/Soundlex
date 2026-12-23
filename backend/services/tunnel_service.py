@@ -55,6 +55,7 @@ class TunnelService:
         self._download_progress: float = 0.0
         self._public_url: str | None = None
         self._error: str | None = None
+        self._conn_registered: bool = False
         self._ready_event = threading.Event()
         self._stopping = False
 
@@ -156,12 +157,30 @@ class TunnelService:
                 match = _TRYCLOUDFLARE_RE.search(line)
                 if match:
                     url = match.group(0).rstrip("/")
+                    should_signal = False
                     with self._lock:
                         if self._proc is proc:
                             self._public_url = url
-                            self._status = "ready"
-                            self._error = None
-                            self._ready_event.set()
+                            if self._conn_registered:
+                                self._status = "ready"
+                                self._error = None
+                                should_signal = True
+                    if should_signal:
+                        self._ready_event.set()
+
+                if "registered tunnel connection" in line.lower():
+                    has_url = False
+                    with self._lock:
+                        if self._proc is proc:
+                            self._conn_registered = True
+                            has_url = bool(self._public_url)
+                    if has_url:
+                        time.sleep(0.35)
+                        with self._lock:
+                            if self._proc is proc and self._public_url:
+                                self._status = "ready"
+                                self._error = None
+                                self._ready_event.set()
         except Exception:
             pass
         finally:
@@ -212,6 +231,7 @@ class TunnelService:
             self._status = "starting"
             self._public_url = None
             self._error = None
+            self._conn_registered = False
             self._ready_event = threading.Event()
             ready_event = self._ready_event
 
@@ -246,11 +266,19 @@ class TunnelService:
 
         signaled = ready_event.wait(timeout=timeout_sec)
         if not signaled:
+            promoted = False
             with self._lock:
-                if self._status == "starting":
+                alive = self._proc is not None and self._proc.poll() is None
+                if self._status == "starting" and alive and self._public_url:
+                    # Fallback in case cloudflared log format changes
+                    self._status = "ready"
+                    self._error = None
+                    promoted = True
+                elif self._status == "starting":
                     self._error = "Таймаут ожидания публичной ссылки Cloudflare (попробуйте снова или используйте LAN-ссылку)"
                     self._status = "error"
-            self.stop_tunnel()
+            if not promoted:
+                self.stop_tunnel()
             return self.get_status()
 
         return self.get_status()
@@ -263,6 +291,7 @@ class TunnelService:
             self._public_url = None
             self._status = "idle"
             self._error = None
+            self._conn_registered = False
             self._ready_event.set()
 
         if proc is not None and proc.poll() is None:

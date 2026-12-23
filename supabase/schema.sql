@@ -62,7 +62,7 @@ CREATE TABLE IF NOT EXISTS public.shared_inbox (
 CREATE INDEX IF NOT EXISTS idx_shared_inbox_recipient
   ON public.shared_inbox (recipient_id, created_at DESC);
 
--- 4. Auto-create profile when a new user registers
+-- 4. Auto-create profile when a new user registers (password or OAuth)
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -72,18 +72,41 @@ AS $$
 DECLARE
   raw_u TEXT;
   clean_u TEXT;
+  candidate TEXT;
   disp TEXT;
+  avatar TEXT;
 BEGIN
-  raw_u := COALESCE(NEW.raw_user_meta_data->>'username', split_part(NEW.email, '@', 1));
+  raw_u := COALESCE(
+    NEW.raw_user_meta_data->>'username',
+    NEW.raw_user_meta_data->>'preferred_username',
+    NEW.raw_user_meta_data->>'user_name',
+    split_part(COALESCE(NEW.email, ''), '@', 1)
+  );
   clean_u := lower(regexp_replace(COALESCE(raw_u, ''), '[^a-zA-Z0-9_]', '', 'g'));
   IF length(clean_u) < 3 THEN
     clean_u := 'user_' || substr(replace(NEW.id::text, '-', ''), 1, 8);
   END IF;
   clean_u := substr(clean_u, 1, 24);
-  disp := COALESCE(NULLIF(trim(NEW.raw_user_meta_data->>'display_name'), ''), clean_u);
+  candidate := clean_u;
 
-  INSERT INTO public.profiles (id, username, display_name)
-  VALUES (NEW.id, clean_u, disp)
+  IF EXISTS (SELECT 1 FROM public.profiles WHERE lower(username) = lower(candidate)) THEN
+    candidate := substr(clean_u, 1, 18) || '_' || substr(replace(NEW.id::text, '-', ''), 1, 5);
+  END IF;
+
+  disp := COALESCE(
+    NULLIF(trim(NEW.raw_user_meta_data->>'display_name'), ''),
+    NULLIF(trim(NEW.raw_user_meta_data->>'full_name'), ''),
+    NULLIF(trim(NEW.raw_user_meta_data->>'name'), ''),
+    candidate
+  );
+
+  avatar := COALESCE(
+    NULLIF(trim(NEW.raw_user_meta_data->>'avatar_url'), ''),
+    NULLIF(trim(NEW.raw_user_meta_data->>'picture'), '')
+  );
+
+  INSERT INTO public.profiles (id, username, display_name, avatar_url)
+  VALUES (NEW.id, candidate, disp, avatar)
   ON CONFLICT (id) DO NOTHING;
 
   RETURN NEW;
@@ -241,3 +264,56 @@ BEGIN
     ALTER PUBLICATION supabase_realtime ADD TABLE public.shared_inbox;
   END IF;
 END $$;
+
+-- 8. External social identities (Telegram, Yandex ID, VK ID)
+-- Native providers (Google, Discord) are stored directly in auth.identities.
+CREATE TABLE IF NOT EXISTS public.linked_identities (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL CHECK (provider IN ('telegram', 'yandex', 'vk')),
+  provider_user_id TEXT NOT NULL,
+  provider_username TEXT,
+  provider_display_name TEXT,
+  provider_avatar_url TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (provider, provider_user_id),
+  UNIQUE (user_id, provider)
+);
+
+CREATE INDEX IF NOT EXISTS idx_linked_identities_user_id
+  ON public.linked_identities (user_id);
+
+GRANT SELECT, DELETE ON public.linked_identities TO authenticated;
+ALTER TABLE public.linked_identities ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "linked_identities_select_own" ON public.linked_identities;
+CREATE POLICY "linked_identities_select_own"
+  ON public.linked_identities FOR SELECT
+  TO authenticated
+  USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "linked_identities_delete_own" ON public.linked_identities;
+CREATE POLICY "linked_identities_delete_own"
+  ON public.linked_identities FOR DELETE
+  TO authenticated
+  USING (auth.uid() = user_id);
+
+-- 9. Temporary auth sessions for Telegram Bot & Yandex/VK OAuth (Edge Function service_role only)
+CREATE TABLE IF NOT EXISTS public.social_auth_sessions (
+  token TEXT PRIMARY KEY,
+  poll_secret TEXT,
+  provider TEXT NOT NULL CHECK (provider IN ('telegram', 'yandex', 'vk')),
+  mode TEXT NOT NULL DEFAULT 'login' CHECK (mode IN ('login', 'link')),
+  link_user_id UUID REFERENCES public.profiles(id) ON DELETE CASCADE,
+  redirect_url TEXT,
+  code_verifier TEXT,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'completed', 'failed')),
+  token_hash TEXT,
+  result_label TEXT,
+  error_message TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  expires_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '10 minutes')
+);
+
+ALTER TABLE public.social_auth_sessions ENABLE ROW LEVEL SECURITY;
+-- Intentionally no grants/policies for anon or authenticated; strictly accessed via service_role.

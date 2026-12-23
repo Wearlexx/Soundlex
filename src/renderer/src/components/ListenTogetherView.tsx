@@ -8,12 +8,14 @@ import {
   ExternalLink,
   Globe,
   Headphones,
+  ListMusic,
   Loader2,
   LogOut,
   MessageCircle,
   Pause,
   Play,
   Plus,
+  Radio,
   Search,
   Send,
   Share2,
@@ -21,9 +23,11 @@ import {
   Users,
   Wifi
 } from 'lucide-react'
+import { isUserOnline } from '@renderer/services/supabase'
 import { useAppStore } from '@renderer/store/useAppStore'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
 import { useRoomStore } from '@renderer/store/useRoomStore'
+import { useSocialStore } from '@renderer/store/useSocialStore'
 import { formatDuration, toMediaUrl } from '@renderer/utils/format'
 
 const QUICK_REACTIONS = ['🔥', '💜', '🎧', '✨', '👏', '💀']
@@ -48,6 +52,7 @@ export function ListenTogetherView(): React.JSX.Element {
   const joinRoom = useRoomStore((s) => s.joinRoom)
   const leaveRoom = useRoomStore((s) => s.leaveRoom)
   const addLocalTrackToRoom = useRoomStore((s) => s.addLocalTrackToRoom)
+  const addPlaylistToRoom = useRoomStore((s) => s.addPlaylistToRoom)
   const playRoomItem = useRoomStore((s) => s.playRoomItem)
   const removeRoomItem = useRoomStore((s) => s.removeRoomItem)
   const updateRoomSettings = useRoomStore((s) => s.updateRoomSettings)
@@ -59,12 +64,15 @@ export function ListenTogetherView(): React.JSX.Element {
   const openShareModal = useRoomStore((s) => s.openShareModal)
 
   const tracks = useAppStore((s) => s.tracks)
+  const playlists = useAppStore((s) => s.playlists)
+  const friends = useSocialStore((s) => s.friends)
   const showToast = useAppStore((s) => s.showToast)
   const currentTrack = usePlayerStore((s) => s.currentTrack)
   const isPlaying = usePlayerStore((s) => s.isPlaying)
   const togglePlay = usePlayerStore((s) => s.togglePlay)
 
   const [roomName, setRoomName] = useState('Вечерний вайб')
+  const [starterPlaylistId, setStarterPlaylistId] = useState<string>('')
   const [enableTunnel, setEnableTunnel] = useState(true)
   const [allowGuestQueue, setAllowGuestQueue] = useState(true)
   const [allowGuestControl, setAllowGuestControl] = useState(false)
@@ -73,7 +81,9 @@ export function ListenTogetherView(): React.JSX.Element {
   const [savingShare, setSavingShare] = useState(false)
   const [chatText, setChatText] = useState('')
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [pickerTab, setPickerTab] = useState<'tracks' | 'playlists'>('tracks')
   const [pickerQuery, setPickerQuery] = useState('')
+  const [addingPlaylistId, setAddingPlaylistId] = useState<number | null>(null)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
 
   useEffect(() => {
@@ -93,6 +103,20 @@ export function ListenTogetherView(): React.JSX.Element {
       )
       .slice(0, 25)
   }, [tracks, pickerQuery])
+
+  const filteredPlaylists = useMemo(() => {
+    const q = pickerQuery.trim().toLowerCase()
+    if (!q) return playlists
+    return playlists.filter((pl) => pl.name.toLowerCase().includes(q))
+  }, [playlists, pickerQuery])
+
+  const friendsInRooms = useMemo(
+    () =>
+      friends.filter(
+        (f) => isUserOnline(f.profile.last_seen_at) && Boolean(f.profile.active_room_url)
+      ),
+    [friends]
+  )
 
   const copyText = (text: string, key: string, toastMsg: string): void => {
     void navigator.clipboard.writeText(text)
@@ -173,6 +197,27 @@ export function ListenTogetherView(): React.JSX.Element {
                 />
               </div>
 
+              {playlists.length > 0 && (
+                <div>
+                  <label className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-zinc-300">
+                    <ListMusic className="h-3.5 w-3.5 text-violet-300" />
+                    <span>Стартовый плейлист (необязательно)</span>
+                  </label>
+                  <select
+                    value={starterPlaylistId}
+                    onChange={(e) => setStarterPlaylistId(e.target.value)}
+                    className="w-full rounded-xl border border-white/10 bg-zinc-950/85 px-3 py-2 text-xs text-white outline-none focus:border-violet-400/50"
+                  >
+                    <option value="">Без плейлиста (текущий трек)</option>
+                    {playlists.map((pl) => (
+                      <option key={pl.id} value={String(pl.id)}>
+                        {pl.name} ({pl.track_count ?? 0} треков)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <div className="space-y-2 text-xs">
                 <label className="flex cursor-pointer items-center justify-between rounded-xl bg-white/[0.03] px-3 py-2">
                   <span className="flex items-center gap-2 text-zinc-200">
@@ -217,15 +262,20 @@ export function ListenTogetherView(): React.JSX.Element {
               <button
                 type="button"
                 disabled={isBusy}
-                onClick={() =>
+                onClick={() => {
+                  const chosen = starterPlaylistId
+                    ? playlists.find((p) => String(p.id) === starterPlaylistId)
+                    : undefined
                   void createRoom({
                     name: roomName,
                     hostName: nickname,
                     allowGuestQueue,
                     allowGuestControl,
-                    enablePublicTunnel: enableTunnel
+                    enablePublicTunnel: enableTunnel,
+                    initialPlaylistId: chosen?.id ?? null,
+                    initialPlaylistName: chosen?.name
                   })
-                }
+                }}
                 className="ambient-transition flex w-full items-center justify-center gap-2 rounded-2xl py-3 text-xs font-bold text-black shadow-lg transition-transform hover:brightness-110 active:scale-[0.99] disabled:opacity-60"
                 style={{
                   backgroundColor: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
@@ -315,6 +365,63 @@ export function ListenTogetherView(): React.JSX.Element {
             </form>
           </div>
         </div>
+
+        {/* Friends currently in active rooms */}
+        {friendsInRooms.length > 0 && (
+          <div className="glass-card rounded-3xl p-5">
+            <div className="mb-3 flex items-center gap-2 text-xs font-bold tracking-wider text-violet-200 uppercase">
+              <Radio className="h-3.5 w-3.5 animate-pulse text-emerald-400" />
+              <span>Друзья сейчас в комнатах</span>
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {friendsInRooms.map((f) => {
+                const p = f.profile
+                return (
+                  <div
+                    key={f.friendship.id}
+                    className="flex items-center justify-between gap-3 rounded-2xl border border-violet-400/20 bg-violet-500/[0.08] px-3.5 py-2.5"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="relative shrink-0">
+                        <div
+                          className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full border border-white/15 text-xs font-bold text-white"
+                          style={{
+                            background: p.avatar_url
+                              ? '#18181b'
+                              : `linear-gradient(135deg, ${p.accent_color || '#7c5cff'}, #0f172a)`
+                          }}
+                        >
+                          {p.avatar_url ? (
+                            <img src={p.avatar_url} alt="" className="h-full w-full object-cover" />
+                          ) : (
+                            p.display_name.charAt(0).toUpperCase()
+                          )}
+                        </div>
+                        <span className="absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full border-2 border-[#111320] bg-emerald-400" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-bold text-white">
+                          {p.display_name} <span className="font-mono text-[10px] font-normal text-zinc-400">@{p.username}</span>
+                        </div>
+                        <div className="truncate text-[11px] text-violet-200/90">
+                          {p.active_room_name || 'Комната Soundlex'}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void joinRoom(p.active_room_url!, nickname)}
+                      className="shrink-0 rounded-xl bg-violet-500 px-3 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-violet-400 disabled:opacity-50"
+                    >
+                      Зайти
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
       </div>
     )
   }
@@ -557,8 +664,40 @@ export function ListenTogetherView(): React.JSX.Element {
                 )}
                 <button
                   type="button"
-                  onClick={() => setPickerOpen((prev) => !prev)}
-                  className="flex items-center gap-1 rounded-lg border border-violet-400/35 bg-violet-500/20 px-2.5 py-1 text-[11px] font-semibold text-violet-100 hover:bg-violet-500/30"
+                  onClick={() => {
+                    if (pickerOpen && pickerTab === 'playlists') {
+                      setPickerOpen(false)
+                    } else {
+                      setPickerTab('playlists')
+                      setPickerQuery('')
+                      setPickerOpen(true)
+                    }
+                  }}
+                  className={`flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                    pickerOpen && pickerTab === 'playlists'
+                      ? 'border-emerald-400/50 bg-emerald-500/25 text-emerald-100'
+                      : 'border-emerald-400/30 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/22'
+                  }`}
+                >
+                  <ListMusic className="h-3 w-3" />
+                  <span>+ Плейлист</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (pickerOpen && pickerTab === 'tracks') {
+                      setPickerOpen(false)
+                    } else {
+                      setPickerTab('tracks')
+                      setPickerQuery('')
+                      setPickerOpen(true)
+                    }
+                  }}
+                  className={`flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                    pickerOpen && pickerTab === 'tracks'
+                      ? 'border-violet-400/55 bg-violet-500/30 text-white'
+                      : 'border-violet-400/35 bg-violet-500/20 text-violet-100 hover:bg-violet-500/30'
+                  }`}
                 >
                   <Plus className="h-3 w-3" />
                   <span>Из медиатеки</span>
@@ -569,34 +708,156 @@ export function ListenTogetherView(): React.JSX.Element {
 
           {pickerOpen && canAdd && (
             <div className="mb-3 shrink-0 rounded-xl border border-white/10 bg-black/35 p-2.5">
+              <div className="mb-2 flex items-center gap-1 rounded-lg bg-white/[0.04] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPickerTab('tracks')
+                    setPickerQuery('')
+                  }}
+                  className={`flex-1 rounded-md py-1 text-[11px] font-semibold transition-colors ${
+                    pickerTab === 'tracks' ? 'bg-white/[0.12] text-white' : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  Треки
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPickerTab('playlists')
+                    setPickerQuery('')
+                  }}
+                  className={`flex-1 rounded-md py-1 text-[11px] font-semibold transition-colors ${
+                    pickerTab === 'playlists' ? 'bg-white/[0.12] text-white' : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  Плейлисты ({playlists.length})
+                </button>
+              </div>
+
               <div className="mb-2 flex items-center gap-2 rounded-lg bg-white/[0.05] px-2.5 py-1.5">
                 <Search className="h-3.5 w-3.5 text-zinc-500" />
                 <input
                   type="text"
                   value={pickerQuery}
                   onChange={(e) => setPickerQuery(e.target.value)}
-                  placeholder="Найти трек в медиатеке..."
+                  placeholder={
+                    pickerTab === 'tracks'
+                      ? 'Найти трек в медиатеке...'
+                      : 'Найти плейлист...'
+                  }
                   className="w-full bg-transparent text-xs text-white placeholder-zinc-500 outline-none"
                 />
               </div>
-              <div className="max-h-40 space-y-1 overflow-y-auto pr-1">
-                {filteredLibrary.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => {
-                      void addLocalTrackToRoom(t)
-                      setPickerOpen(false)
-                    }}
-                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-white/10"
-                  >
-                    <span className="truncate">
-                      <b>{t.title}</b> <span className="text-zinc-400">— {t.artist}</span>
-                    </span>
-                    <Plus className="h-3.5 w-3.5 shrink-0 text-violet-300" />
-                  </button>
-                ))}
-              </div>
+
+              {pickerTab === 'tracks' ? (
+                <div className="max-h-44 space-y-1 overflow-y-auto pr-1">
+                  {filteredLibrary.length === 0 ? (
+                    <div className="py-4 text-center text-[11px] text-zinc-500">
+                      Треки не найдены
+                    </div>
+                  ) : (
+                    filteredLibrary.map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => {
+                          void addLocalTrackToRoom(t)
+                          setPickerOpen(false)
+                        }}
+                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-zinc-200 hover:bg-white/10"
+                      >
+                        <span className="truncate">
+                          <b>{t.title}</b> <span className="text-zinc-400">— {t.artist}</span>
+                        </span>
+                        <Plus className="h-3.5 w-3.5 shrink-0 text-violet-300" />
+                      </button>
+                    ))
+                  )}
+                </div>
+              ) : (
+                <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                  {filteredPlaylists.length === 0 ? (
+                    <div className="py-4 text-center text-[11px] text-zinc-500">
+                      Плейлисты не найдены
+                    </div>
+                  ) : (
+                    filteredPlaylists.map((pl) => {
+                      const plCover = toMediaUrl(pl.cover_path)
+                      const busyPl = addingPlaylistId === pl.id
+                      return (
+                        <div
+                          key={pl.id}
+                          className="flex items-center justify-between gap-2.5 rounded-lg border border-white/[0.06] bg-white/[0.03] px-2.5 py-2 hover:bg-white/[0.07]"
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <div className="h-8 w-8 shrink-0 overflow-hidden rounded-md bg-zinc-800">
+                              {plCover ? (
+                                <img src={plCover} alt="" className="h-full w-full object-cover" />
+                              ) : (
+                                <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-violet-500/30 to-emerald-500/20">
+                                  <ListMusic className="h-3.5 w-3.5 text-zinc-200" />
+                                </div>
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="truncate text-xs font-semibold text-white">
+                                {pl.name}
+                              </div>
+                              <div className="text-[10px] text-zinc-400">
+                                {pl.track_count ?? 0} треков
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={busyPl}
+                              onClick={async () => {
+                                setAddingPlaylistId(pl.id)
+                                try {
+                                  await addPlaylistToRoom(pl.id, pl.name)
+                                  setPickerOpen(false)
+                                } finally {
+                                  setAddingPlaylistId(null)
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md border border-white/12 bg-white/[0.08] px-2 py-1 text-[10.5px] font-semibold text-zinc-100 hover:bg-white/[0.16] disabled:opacity-50"
+                            >
+                              {busyPl ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Plus className="h-3 w-3" />
+                              )}
+                              <span>Добавить</span>
+                            </button>
+                            {mode === 'host' && (
+                              <button
+                                type="button"
+                                disabled={busyPl}
+                                onClick={async () => {
+                                  setAddingPlaylistId(pl.id)
+                                  try {
+                                    await addPlaylistToRoom(pl.id, pl.name, { playFirst: true })
+                                    setPickerOpen(false)
+                                  } finally {
+                                    setAddingPlaylistId(null)
+                                  }
+                                }}
+                                title="Добавить и сразу включить"
+                                className="inline-flex items-center gap-1 rounded-md bg-violet-500 px-2 py-1 text-[10.5px] font-semibold text-white hover:bg-violet-400 disabled:opacity-50"
+                              >
+                                <Play className="h-2.5 w-2.5 fill-current" />
+                                <span>Играть</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })
+                  )}
+                </div>
+              )}
             </div>
           )}
 

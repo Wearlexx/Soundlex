@@ -198,6 +198,11 @@ const api: ElectronAPI = {
     updateSettings: (patch) => ipcRenderer.invoke('system:update-settings', patch),
     openExternal: (url) => ipcRenderer.invoke('system:open-external', url)
   },
+  auth: {
+    getOAuthRedirectUrl: () => ipcRenderer.invoke('auth:get-oauth-redirect-url'),
+    startOAuthLoopback: (authUrl) => ipcRenderer.invoke('auth:start-oauth-loopback', authUrl),
+    cancelOAuthLoopback: () => ipcRenderer.invoke('auth:cancel-oauth-loopback')
+  },
   backend: {
     getUrl: () => ipcRenderer.invoke('backend:get-url'),
     ensure: () => ipcRenderer.invoke('backend:ensure')
