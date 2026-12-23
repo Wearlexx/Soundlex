@@ -15,10 +15,14 @@ import {
   Music2,
   Plus,
   Settings,
-  Trash2
+  Trash2,
+  UserCircle2,
+  Users
 } from 'lucide-react'
 import type { SmartPlaylistKind } from '@shared/types'
 import { useAppStore } from '@renderer/store/useAppStore'
+import { useRoomStore } from '@renderer/store/useRoomStore'
+import { useSocialStore } from '@renderer/store/useSocialStore'
 
 export function Sidebar(): React.JSX.Element {
   const activeView = useAppStore((s) => s.activeView)
@@ -36,6 +40,10 @@ export function Sidebar(): React.JSX.Element {
   const deletePlaylist = useAppStore((s) => s.deletePlaylist)
   const importFiles = useAppStore((s) => s.importFiles)
   const importFolder = useAppStore((s) => s.importFolder)
+  const roomMode = useRoomStore((s) => s.mode)
+  const roomParticipantsCount = useRoomStore((s) => s.roomState?.participants.length ?? 0)
+  const socialProfile = useSocialStore((s) => s.profile)
+  const socialUnread = useSocialStore((s) => s.unreadCount)
 
   const smartItems: Array<{ id: SmartPlaylistKind; label: string; icon: typeof Clock }> = [
     { id: 'recent', label: 'Недавно добавленные', icon: Clock },
@@ -61,6 +69,19 @@ export function Sidebar(): React.JSX.Element {
     { id: 'favorites' as const, label: 'Избранное', icon: Heart, badge: favoritesCount },
     { id: 'tracks' as const, label: 'Все треки', icon: Music2, badge: tracksCount },
     { id: 'import-url' as const, label: 'Импорт по ссылке', icon: Link2 },
+    {
+      id: 'room' as const,
+      label: 'Комната',
+      icon: Users,
+      badge: roomMode !== 'idle' ? Math.max(1, roomParticipantsCount) : undefined,
+      live: roomMode !== 'idle'
+    },
+    {
+      id: 'friends' as const,
+      label: 'Друзья',
+      icon: UserCircle2,
+      badge: socialUnread > 0 ? socialUnread : undefined
+    },
     { id: 'wrapped' as const, label: 'Итоги', icon: BarChart3 },
     { id: 'settings' as const, label: 'Настройки', icon: Settings }
   ]
@@ -106,7 +127,10 @@ export function Sidebar(): React.JSX.Element {
                 <span>{item.label}</span>
               </span>
               {typeof item.badge === 'number' && item.badge > 0 && (
-                <span className="relative z-10 rounded-full bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+                <span className="relative z-10 flex items-center gap-1 rounded-full bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+                  {'live' in item && item.live && (
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                  )}
                   {item.badge}
                 </span>
               )}
@@ -307,6 +331,38 @@ export function Sidebar(): React.JSX.Element {
           })
         )}
       </div>
+
+      {/* Profile quick pill */}
+      <button
+        type="button"
+        onClick={() => setActiveView('friends')}
+        className="mt-2 flex shrink-0 items-center gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.03] px-2.5 py-2 text-left transition-colors hover:bg-white/[0.08]"
+      >
+        <div
+          className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/15 text-xs font-bold text-white"
+          style={{
+            background: socialProfile?.avatar_url
+              ? '#18181b'
+              : `linear-gradient(135deg, ${socialProfile?.accent_color || '#7c5cff'}, #0f172a)`
+          }}
+        >
+          {socialProfile?.avatar_url ? (
+            <img src={socialProfile.avatar_url} alt="" className="h-full w-full object-cover" />
+          ) : socialProfile ? (
+            socialProfile.display_name.charAt(0).toUpperCase()
+          ) : (
+            <UserCircle2 className="h-4 w-4 text-zinc-400" />
+          )}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-xs font-semibold text-white">
+            {socialProfile ? socialProfile.display_name : 'Войти в аккаунт'}
+          </div>
+          <div className="truncate font-mono text-[10px] text-zinc-400">
+            {socialProfile ? `@${socialProfile.username}` : 'Профиль и друзья'}
+          </div>
+        </div>
+      </button>
 
       {/* Subtle shortcut hint footer */}
       <div className="mt-2 flex shrink-0 items-center justify-between border-t border-white/[0.06] px-2 pt-2.5 text-[10px] text-zinc-500">

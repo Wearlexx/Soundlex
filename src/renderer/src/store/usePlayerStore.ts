@@ -447,7 +447,10 @@ function startNewSession(
   autoPlay: boolean,
   wasRepeated = false
 ): void {
-  if (isSecondaryRendererWindow()) return
+  if (isSecondaryRendererWindow() || !Number.isFinite(trackId) || trackId <= 0) {
+    activeSession = null
+    return
+  }
   const mode = mapEffectToAnalyticsMode(effect)
   activeSession = {
     trackId,

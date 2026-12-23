@@ -2,13 +2,25 @@ from __future__ import annotations
 
 import asyncio
 import json
+import mimetypes
+import re
 import time
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
+from urllib.parse import quote, urlparse
 
-from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import (
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 import httpx
 from pydantic import BaseModel
 
@@ -35,7 +47,14 @@ from services.ffmpeg_utils import find_ffmpeg
 from services.loudness_service import loudness_analyzer
 from services.lyrics_service import find_lyrics
 from services.playlist_sync_service import playlist_sync_manager
+from services.room_service import (
+    room_manager,
+    save_remote_track_to_library,
+    share_manager,
+)
+from services.room_web_pages import render_room_guest_html, render_share_track_html
 from services.tags_service import search_itunes_covers, update_track_tags
+from services.tunnel_service import tunnel_service
 from services.taskbar_monitor import (
     get_taskbar_state,
     get_taskbar_trace,
@@ -56,7 +75,9 @@ from ws_manager import broadcaster
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
     ensure_dirs()
     init_db()
-    broadcaster.attach_loop(asyncio.get_running_loop())
+    loop = asyncio.get_running_loop()
+    broadcaster.attach_loop(loop)
+    room_manager.attach_loop(loop)
     loudness_analyzer.schedule_missing_scan()
     waveform_analyzer.schedule_missing_scan()
     playlist_sync_manager.start_scheduler()
@@ -67,9 +88,11 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
         loudness_analyzer.shutdown()
         waveform_analyzer.shutdown()
         queue_manager.shutdown()
+        room_manager.cleanup()
+        tunnel_service.stop_tunnel()
 
 
-app = FastAPI(title="Soundlex Backend", version="0.3.1", lifespan=lifespan)
+app = FastAPI(title="Soundlex Backend", version="0.4.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -78,6 +101,46 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+_PUBLIC_TUNNEL_PATH_PATTERNS = (
+    re.compile(r"^/room/[A-Za-z0-9]{4,12}$"),
+    re.compile(r"^/share/[A-Za-z0-9_-]{4,24}$"),
+    re.compile(r"^/api/rooms/[A-Za-z0-9]{4,12}/state$"),
+    re.compile(r"^/api/rooms/[A-Za-z0-9]{4,12}/audio/\d+$"),
+    re.compile(r"^/api/rooms/[A-Za-z0-9]{4,12}/cover/\d+$"),
+    re.compile(r"^/api/rooms/[A-Za-z0-9]{4,12}/queue/upload$"),
+    re.compile(r"^/api/rooms/[A-Za-z0-9]{4,12}/chat$"),
+    re.compile(r"^/api/rooms/[A-Za-z0-9]{4,12}/control$"),
+    re.compile(r"^/ws/room/[A-Za-z0-9]{4,12}$"),
+    re.compile(r"^/api/share/[A-Za-z0-9_-]{4,24}$"),
+    re.compile(r"^/api/share/[A-Za-z0-9_-]{4,24}/audio$"),
+    re.compile(r"^/api/share/[A-Za-z0-9_-]{4,24}/cover$"),
+)
+
+
+def _is_remote_request(headers: dict[str, str]) -> bool:
+    for h in ("cf-connecting-ip", "cf-ray", "x-forwarded-for"):
+        if headers.get(h):
+            return True
+    host = (headers.get("host") or "").strip().lower()
+    if host and not (host.startswith("127.0.0.1") or host.startswith("localhost") or host.startswith("[::1]")):
+        return True
+    return False
+
+
+def _is_public_tunnel_path(path: str) -> bool:
+    return any(p.match(path) for p in _PUBLIC_TUNNEL_PATH_PATTERNS)
+
+
+@app.middleware("http")
+async def tunnel_security_middleware(request: Request, call_next):
+    hdrs = {k.lower(): v for k, v in request.headers.items()}
+    if _is_remote_request(hdrs) and not _is_public_tunnel_path(request.url.path):
+        return JSONResponse(
+            status_code=403,
+            content={"detail": "Доступ запрещён через публичный туннель"},
+        )
+    return await call_next(request)
 
 
 @app.get("/api/health", response_model=HealthResponse)
@@ -859,6 +922,8 @@ async def sse_events() -> StreamingResponse:
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 
 
+
+
 class ZOrderRequest(BaseModel):
     widget_hwnd: int
     expanded: bool = False
@@ -988,3 +1053,464 @@ async def taskbar_stream(
             unregister_widget_stream(widget_hwnd)
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
+
+
+# ---------------------------------------------------------------------------
+# Listen Together (Rooms) + Cloudflare Quick Tunnel + Track Sharing
+# ---------------------------------------------------------------------------
+
+def _serve_file_with_range(
+    file_path: Path,
+    request: Request,
+    media_type: str | None = None,
+    download_filename: str | None = None,
+) -> StreamingResponse:
+    if not file_path.exists() or not file_path.is_file():
+        raise HTTPException(status_code=404, detail="File not found")
+
+    file_size = file_path.stat().st_size
+    resolved_mime = media_type or mimetypes.guess_type(str(file_path))[0] or "audio/mpeg"
+    headers: dict[str, str] = {
+        "Accept-Ranges": "bytes",
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
+        "Cache-Control": "no-store",
+    }
+    if download_filename:
+        safe_ascii = download_filename.encode("ascii", "ignore").decode("ascii").strip() or "track.mp3"
+        headers["Content-Disposition"] = (
+            f"attachment; filename=\"{safe_ascii}\"; filename*=UTF-8''{quote(download_filename)}"
+        )
+
+    range_header = request.headers.get("range")
+    start = 0
+    end = max(0, file_size - 1)
+    status_code = 200
+
+    if range_header and file_size > 0:
+        m = re.match(r"^bytes=(\d*)-(\d*)$", range_header.strip(), re.IGNORECASE)
+        if not m:
+            raise HTTPException(status_code=416, detail="Invalid Range header")
+        s_str, e_str = m.group(1), m.group(2)
+        if not s_str and not e_str:
+            raise HTTPException(status_code=416, detail="Invalid Range header")
+        if not s_str:
+            suffix = int(e_str)
+            start = max(0, file_size - suffix)
+            end = file_size - 1
+        else:
+            start = int(s_str)
+            end = int(e_str) if e_str else file_size - 1
+        if start < 0 or start >= file_size or end < start:
+            raise HTTPException(status_code=416, detail="Range Not Satisfiable")
+        end = min(end, file_size - 1)
+        status_code = 206
+        headers["Content-Range"] = f"bytes {start}-{end}/{file_size}"
+
+    chunk_total = (end - start + 1) if file_size > 0 else 0
+    headers["Content-Length"] = str(chunk_total)
+
+    def _iter_file():
+        if chunk_total <= 0:
+            return
+        with file_path.open("rb") as fh:
+            fh.seek(start)
+            remaining = chunk_total
+            while remaining > 0:
+                buf = fh.read(min(64 * 1024, remaining))
+                if not buf:
+                    break
+                remaining -= len(buf)
+                yield buf
+
+    return StreamingResponse(_iter_file(), status_code=status_code, media_type=resolved_mime, headers=headers)
+
+
+# --- Tunnel endpoints (local only) ---
+@app.get("/api/tunnel/status")
+async def get_tunnel_status() -> dict:
+    return await asyncio.to_thread(tunnel_service.get_status)
+
+
+@app.post("/api/tunnel/start")
+async def start_tunnel() -> dict:
+    return await asyncio.to_thread(tunnel_service.ensure_tunnel, DEFAULT_PORT)
+
+
+@app.post("/api/tunnel/stop")
+async def stop_tunnel() -> dict:
+    return await asyncio.to_thread(tunnel_service.stop_tunnel)
+
+
+# --- Room Host endpoints (local only) ---
+class CreateRoomRequest(BaseModel):
+    name: str = "Комната Soundlex"
+    host_name: str = "Host"
+    allow_guest_queue: bool = True
+    allow_guest_control: bool = False
+
+
+class UpdateRoomSettingsRequest(BaseModel):
+    name: str | None = None
+    allow_guest_queue: bool | None = None
+    allow_guest_control: bool | None = None
+
+
+class AddLocalTrackRequest(BaseModel):
+    track_id: int
+    added_by: str = "Host"
+
+
+class UpdatePlaybackRequest(BaseModel):
+    current_item_id: int | None = None
+    is_playing: bool | None = None
+    position: float | None = None
+    speed: float | None = None
+    reverb: float | None = None
+    preset: str | None = None
+
+
+class RoomChatRequest(BaseModel):
+    sender: str = "Гость"
+    text: str
+
+
+class RoomControlRequest(BaseModel):
+    sender: str = "Гость"
+    action: str
+    payload: dict = {}
+    is_host: bool = False
+
+
+@app.post("/api/rooms/create")
+async def create_room(payload: CreateRoomRequest) -> dict:
+    return room_manager.create_room(
+        name=payload.name,
+        host_name=payload.host_name,
+        allow_guest_queue=payload.allow_guest_queue,
+        allow_guest_control=payload.allow_guest_control,
+    )
+
+
+@app.post("/api/rooms/close")
+async def close_room(code: str | None = None) -> dict:
+    closed = room_manager.close_room(code)
+    return {"ok": closed}
+
+
+@app.get("/api/rooms/host")
+async def get_host_room() -> dict:
+    snap = room_manager.get_active_host_room()
+    return {"room": snap}
+
+
+@app.patch("/api/rooms/{code}/settings")
+async def update_room_settings(code: str, payload: UpdateRoomSettingsRequest) -> dict:
+    snap = room_manager.update_room_settings(
+        code,
+        name=payload.name,
+        allow_guest_queue=payload.allow_guest_queue,
+        allow_guest_control=payload.allow_guest_control,
+    )
+    if not snap:
+        raise HTTPException(status_code=404, detail="Комната не найдена")
+    return snap
+
+
+@app.post("/api/rooms/{code}/queue/local")
+async def add_local_track_to_room(code: str, payload: AddLocalTrackRequest) -> dict:
+    try:
+        item, snap = room_manager.add_local_track_to_room(code, payload.track_id, payload.added_by)
+        return {"item": item, "state": snap}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.delete("/api/rooms/{code}/queue/{item_id}")
+async def remove_room_queue_item(code: str, item_id: int) -> dict:
+    snap = room_manager.remove_queue_item(code, item_id)
+    if not snap:
+        raise HTTPException(status_code=404, detail="Комната не найдена")
+    return snap
+
+
+@app.post("/api/rooms/{code}/playback")
+async def update_room_playback(code: str, payload: UpdatePlaybackRequest) -> dict:
+    pb = room_manager.update_playback(code, payload.model_dump(exclude_unset=True))
+    if pb is None:
+        raise HTTPException(status_code=404, detail="Комната не найдена")
+    return {"playback": pb}
+
+
+# --- Room Public / Guest endpoints ---
+@app.get("/room/{code}", response_class=HTMLResponse)
+async def room_guest_page(code: str) -> HTMLResponse:
+    snap = room_manager.get_room_snapshot(code)
+    if not snap:
+        return HTMLResponse(
+            content="<html><body style='background:#08090f;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh'><div><h2>Комната не найдена или закрыта</h2></div></body></html>",
+            status_code=404,
+        )
+    return HTMLResponse(content=render_room_guest_html(code), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/rooms/{code}/state")
+async def get_room_state(code: str) -> dict:
+    snap = room_manager.get_room_snapshot(code)
+    if not snap:
+        raise HTTPException(status_code=404, detail="Комната не найдена")
+    return snap
+
+
+@app.get("/api/rooms/{code}/audio/{item_id}")
+async def stream_room_audio(
+    code: str, item_id: int, request: Request, download: int = 0
+) -> StreamingResponse:
+    fp = room_manager.get_item_file_path(code, item_id)
+    if not fp:
+        raise HTTPException(status_code=404, detail="Аудиофайл не найден")
+    snap = room_manager.get_room_snapshot(code)
+    item = next((i for i in (snap or {}).get("queue", []) if i["item_id"] == item_id), None)
+    dl_name = None
+    if download and item:
+        dl_name = f"{item.get('artist', 'Unknown')} - {item.get('title', 'track')}{fp.suffix or '.mp3'}"
+    return _serve_file_with_range(fp, request, download_filename=dl_name)
+
+
+@app.get("/api/rooms/{code}/cover/{item_id}")
+async def get_room_cover(code: str, item_id: int) -> FileResponse:
+    cp = room_manager.get_item_cover_path(code, item_id)
+    if not cp:
+        raise HTTPException(status_code=404, detail="Обложка не найдена")
+    media_type = "image/png" if cp.suffix.lower() == ".png" else "image/jpeg"
+    return FileResponse(str(cp), media_type=media_type, headers={"Access-Control-Allow-Origin": "*"})
+
+
+@app.post("/api/rooms/{code}/queue/upload")
+async def upload_track_to_room(
+    code: str,
+    file: UploadFile = File(...),
+    added_by: str = Form("Гость"),
+) -> dict:
+    try:
+        raw = await file.read()
+        item, snap = await asyncio.to_thread(
+            room_manager.add_uploaded_track_to_room,
+            code,
+            file.filename or "track.mp3",
+            raw,
+            added_by,
+        )
+        return {"item": item, "state": snap}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/rooms/{code}/chat")
+async def post_room_chat(code: str, payload: RoomChatRequest) -> dict:
+    msg = room_manager.add_chat(code, payload.sender, payload.text)
+    if not msg:
+        raise HTTPException(status_code=400, detail="Пустое сообщение или комната не найдена")
+    return {"message": msg}
+
+
+@app.post("/api/rooms/{code}/control")
+async def post_room_control(code: str, payload: RoomControlRequest) -> dict:
+    try:
+        snap = room_manager.apply_guest_control(
+            code, payload.sender, payload.action, payload.payload, is_host=payload.is_host
+        )
+        return {"state": snap}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
+@app.websocket("/ws/room/{code}")
+async def ws_room(
+    websocket: WebSocket,
+    code: str,
+    name: str = "Гость",
+    role: str = "guest",
+) -> None:
+    safe_role = "host" if role == "host" and not _is_remote_request({k.lower(): v for k, v in websocket.headers.items()}) else "guest"
+    res = await room_manager.connect_ws(code, websocket, name=name, role=safe_role)
+    if not res:
+        await websocket.close(code=4404)
+        return
+    try:
+        while True:
+            raw = await websocket.receive_text()
+            try:
+                msg = json.loads(raw)
+            except Exception:
+                continue
+            if not isinstance(msg, dict):
+                continue
+            mtype = msg.get("type")
+            if mtype == "ping":
+                await websocket.send_text(
+                    json.dumps(
+                        {
+                            "type": "pong",
+                            "client_ts": msg.get("client_ts", 0),
+                            "server_ts": int(time.time() * 1000),
+                        }
+                    )
+                )
+            elif mtype == "chat":
+                room_manager.add_chat(code, name, str(msg.get("text") or ""))
+            elif mtype == "reaction":
+                room_manager.emit_reaction(code, name, str(msg.get("emoji") or ""))
+            elif mtype == "control":
+                try:
+                    room_manager.apply_guest_control(
+                        code,
+                        name,
+                        str(msg.get("action") or ""),
+                        msg.get("payload") if isinstance(msg.get("payload"), dict) else {},
+                        is_host=(safe_role == "host"),
+                    )
+                except (PermissionError, LookupError):
+                    pass
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        await room_manager.disconnect_ws(code, websocket)
+
+
+# --- Track Sharing endpoints ---
+class CreateShareRequest(BaseModel):
+    track_id: int
+    ttl_hours: int = 24
+
+
+@app.post("/api/share/create")
+async def create_track_share(payload: CreateShareRequest) -> dict:
+    try:
+        return share_manager.create_share(payload.track_id, ttl_hours=payload.ttl_hours)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/share/list")
+async def list_track_shares() -> dict:
+    return {"items": share_manager.list_shares()}
+
+
+@app.delete("/api/share/{token}")
+async def delete_track_share(token: str) -> dict:
+    return {"ok": share_manager.delete_share(token)}
+
+
+@app.get("/share/{token}", response_class=HTMLResponse)
+async def share_track_page(token: str) -> HTMLResponse:
+    meta = share_manager.get_public_share(token)
+    if not meta:
+        return HTMLResponse(
+            content="<html><body style='background:#08090f;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh'><div><h2>Ссылка истекла или трек не найден</h2></div></body></html>",
+            status_code=404,
+        )
+    return HTMLResponse(
+        content=render_share_track_html(meta, token),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/share/{token}")
+async def get_share_metadata(token: str) -> dict:
+    meta = share_manager.get_public_share(token)
+    if not meta:
+        raise HTTPException(status_code=404, detail="Ссылка не найдена или истекла")
+    return meta
+
+
+@app.get("/api/share/{token}/audio")
+async def stream_shared_audio(
+    token: str, request: Request, download: int = 0
+) -> StreamingResponse:
+    res = share_manager.get_audio_path(token)
+    if not res:
+        raise HTTPException(status_code=404, detail="Аудиофайл не найден")
+    fp, dl_name = res
+    return _serve_file_with_range(fp, request, download_filename=dl_name if download else None)
+
+
+@app.get("/api/share/{token}/cover")
+async def get_shared_cover(token: str) -> FileResponse:
+    cp = share_manager.get_cover_path(token)
+    if not cp:
+        raise HTTPException(status_code=404, detail="Обложка не найдена")
+    media_type = "image/png" if cp.suffix.lower() == ".png" else "image/jpeg"
+    return FileResponse(str(cp), media_type=media_type, headers={"Access-Control-Allow-Origin": "*"})
+
+
+# --- Save friend's room track or share URL to local library (local only) ---
+class SaveRemoteTrackRequest(BaseModel):
+    audio_url: str | None = None
+    cover_url: str | None = None
+    title: str | None = None
+    artist: str | None = None
+    album: str | None = None
+    source_url: str | None = None
+    share_url: str | None = None
+
+
+@app.post("/api/rooms/save-track")
+async def save_remote_track(payload: SaveRemoteTrackRequest) -> dict:
+    try:
+        audio_url = payload.audio_url
+        cover_url = payload.cover_url
+        title = payload.title
+        artist = payload.artist
+        album = payload.album
+        source_url = payload.source_url
+
+        if payload.share_url and payload.share_url.strip():
+            raw = payload.share_url.strip()
+            parsed = urlparse(raw)
+            m = re.search(r"/share/([A-Za-z0-9_-]+)", parsed.path)
+            if not m:
+                raise ValueError("Некорректная ссылка Soundlex Share")
+            token = m.group(1)
+            origin = f"{parsed.scheme}://{parsed.netloc}"
+            async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+                meta_resp = await client.get(f"{origin}/api/share/{token}")
+                meta_resp.raise_for_status()
+                meta = meta_resp.json()
+            audio_url = f"{origin}{meta['audio_url']}" if str(meta.get("audio_url", "")).startswith("/") else meta.get("audio_url")
+            raw_cov = meta.get("cover_url")
+            cover_url = f"{origin}{raw_cov}" if isinstance(raw_cov, str) and raw_cov.startswith("/") else raw_cov
+            title = title or meta.get("title")
+            artist = artist or meta.get("artist")
+            album = album or meta.get("album")
+            source_url = source_url or meta.get("source_url") or raw
+
+        if not audio_url:
+            raise ValueError("Не указан audio_url или share_url")
+
+        saved = await asyncio.to_thread(
+            save_remote_track_to_library,
+            audio_url=audio_url,
+            title=title,
+            artist=artist,
+            album=album,
+            cover_url=cover_url,
+            source_url=source_url,
+        )
+        return {"track": saved}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=format_user_error(exc)) from exc

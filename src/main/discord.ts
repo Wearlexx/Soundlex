@@ -329,6 +329,7 @@ export async function fetchItunesCoverUrl(
 }
 
 function readDbPublicCoverSafe(trackId: number): string | null {
+  if (!Number.isFinite(trackId) || trackId <= 0) return null
   try {
     return getTrackPublicCoverUrl(trackId)
   } catch {
@@ -337,6 +338,7 @@ function readDbPublicCoverSafe(trackId: number): string | null {
 }
 
 function saveDbPublicCoverSafe(trackId: number, url: string): void {
+  if (!Number.isFinite(trackId) || trackId <= 0) return
   try {
     updateTrackPublicCoverUrl(trackId, url)
   } catch {
@@ -368,6 +370,7 @@ export function resolveLargeImageKey(track: Track): string {
 }
 
 function ensureTrackPublicCoverAsync(track: Track): void {
+  if (!Number.isFinite(track.id) || track.id <= 0) return
   if (track.public_cover_url?.trim().startsWith('https://')) return
   if (resolvedCoverCache.has(track.id) || inFlightCoverLookups.has(track.id)) return
 

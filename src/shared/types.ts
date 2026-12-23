@@ -299,6 +299,135 @@ export interface WidgetTaskbarLayout {
   pillHeight: number
 }
 
+export type TunnelStatusKind = 'idle' | 'downloading' | 'starting' | 'ready' | 'error'
+
+export interface TunnelStatus {
+  status: TunnelStatusKind
+  download_progress: number
+  public_url: string | null
+  lan_url: string
+  error: string | null
+  binary_available: boolean
+}
+
+export interface RoomParticipant {
+  id: string
+  name: string
+  role: 'host' | 'guest'
+  joined_at: number
+}
+
+export interface RoomQueueItem {
+  item_id: number
+  track_id: number | null
+  title: string
+  artist: string
+  album: string
+  duration: number
+  audio_url: string
+  cover_url: string | null
+  public_cover_url?: string | null
+  source_url?: string | null
+  added_by: string
+  added_at: number
+}
+
+export interface RoomChatMessage {
+  id: number
+  sender: string
+  text: string
+  ts: number
+  kind: 'chat' | 'system'
+}
+
+export interface RoomPlaybackState {
+  current_item_id: number | null
+  is_playing: boolean
+  position: number
+  updated_at_ms: number
+  speed: number
+  reverb: number
+  preset: string
+}
+
+export interface RoomStateSnapshot {
+  code: string
+  name: string
+  host_name: string
+  created_at: number
+  allow_guest_queue: boolean
+  allow_guest_control: boolean
+  queue: RoomQueueItem[]
+  playback: RoomPlaybackState
+  participants: RoomParticipant[]
+  messages: RoomChatMessage[]
+  server_ts: number
+}
+
+export interface ShareTrackInfo {
+  token: string
+  track_id: number
+  title: string
+  artist: string
+  album: string
+  duration: number
+  audio_url: string
+  cover_url: string | null
+  source_url?: string | null
+  created_at: number
+  expires_at: number
+  public_url?: string | null
+  lan_url?: string | null
+}
+
+export interface UserProfile {
+  id: string
+  username: string
+  display_name: string
+  bio: string
+  avatar_url: string | null
+  accent_color: string
+  status_text: string
+  current_track_title: string | null
+  current_track_artist: string | null
+  current_track_cover: string | null
+  current_effect: string | null
+  is_playing: boolean
+  active_room_url: string | null
+  active_room_name: string | null
+  last_seen_at: string
+  created_at: string
+}
+
+export interface FriendshipRecord {
+  id: string
+  requester_id: string
+  addressee_id: string
+  status: 'pending' | 'accepted'
+  created_at: string
+  updated_at: string
+}
+
+export interface FriendEntry {
+  friendship: FriendshipRecord
+  profile: UserProfile
+  direction: 'incoming' | 'outgoing' | 'friend'
+}
+
+export interface SharedInboxItem {
+  id: string
+  sender_id: string
+  recipient_id: string
+  track_title: string
+  track_artist: string
+  track_cover: string | null
+  share_url: string
+  note: string
+  is_read: boolean
+  created_at: string
+  sender?: UserProfile | null
+}
+
 export interface ElectronAPI {
   window: {
     minimize: () => Promise<void>

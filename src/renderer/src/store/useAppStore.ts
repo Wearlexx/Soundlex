@@ -7,6 +7,8 @@ export type ActiveView =
   | 'favorites'
   | 'tracks'
   | 'import-url'
+  | 'room'
+  | 'friends'
   | 'wrapped'
   | 'settings'
   | 'playlist'

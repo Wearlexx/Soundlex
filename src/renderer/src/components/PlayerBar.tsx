@@ -9,6 +9,7 @@ import {
   Play,
   Repeat,
   Repeat1,
+  Share2,
   Shuffle,
   SkipBack,
   SkipForward,
@@ -21,6 +22,7 @@ import { SleepTimerControl } from '@renderer/components/SleepTimerControl'
 import { WaveformSeekBar } from '@renderer/components/WaveformSeekBar'
 import { useAppStore } from '@renderer/store/useAppStore'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
+import { useRoomStore } from '@renderer/store/useRoomStore'
 import { formatDuration, toMediaUrl } from '@renderer/utils/format'
 
 interface PlayerBarProps {
@@ -51,6 +53,7 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
   const cycleRepeat = usePlayerStore((s) => s.cycleRepeat)
   const toggleLoopPoint = usePlayerStore((s) => s.toggleLoopPoint)
   const toggleTrackFavorite = useAppStore((s) => s.toggleTrackFavorite)
+  const openShareModal = useRoomStore((s) => s.openShareModal)
 
   const coverUrl = toMediaUrl(currentTrack?.cover_path)
   const isFav = Boolean(currentTrack?.is_favorite)
@@ -131,19 +134,32 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
           </div>
 
           {currentTrack && (
-            <button
-              type="button"
-              onClick={() => void toggleTrackFavorite(currentTrack.id)}
-              title={isFav ? 'Убрать из избранного' : 'В избранное'}
-              aria-label={isFav ? 'Убрать из избранного' : 'В избранное'}
-              className={`shrink-0 rounded-xl p-1.5 transition-all active:scale-90 ${
-                isFav
-                  ? 'text-rose-400 hover:bg-rose-500/15'
-                  : 'text-zinc-500 hover:bg-white/[0.08] hover:text-zinc-200'
-              }`}
-            >
-              <Heart className={`h-4 w-4 ${isFav ? 'fill-current' : ''}`} />
-            </button>
+            <div className="flex shrink-0 items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => void toggleTrackFavorite(currentTrack.id)}
+                title={isFav ? 'Убрать из избранного' : 'В избранное'}
+                aria-label={isFav ? 'Убрать из избранного' : 'В избранное'}
+                className={`shrink-0 rounded-xl p-1.5 transition-all active:scale-90 ${
+                  isFav
+                    ? 'text-rose-400 hover:bg-rose-500/15'
+                    : 'text-zinc-500 hover:bg-white/[0.08] hover:text-zinc-200'
+                }`}
+              >
+                <Heart className={`h-4 w-4 ${isFav ? 'fill-current' : ''}`} />
+              </button>
+              {currentTrack.id > 0 && currentTrack.file_path && (
+                <button
+                  type="button"
+                  onClick={() => void openShareModal(currentTrack)}
+                  title="Поделиться треком"
+                  aria-label="Поделиться треком"
+                  className="shrink-0 rounded-xl p-1.5 text-zinc-500 transition-all hover:bg-white/[0.08] hover:text-violet-200 active:scale-90"
+                >
+                  <Share2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
           )}
         </div>
 

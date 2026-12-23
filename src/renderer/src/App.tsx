@@ -13,10 +13,12 @@ import { DropZoneOverlay } from '@renderer/components/DropZoneOverlay'
 import { ThemeStudioDrawer } from '@renderer/components/ThemeStudioDrawer'
 import { CommandPalette } from '@renderer/components/CommandPalette'
 import { EditTrackModal } from '@renderer/components/EditTrackModal'
+import { ShareTrackModal } from '@renderer/components/ShareTrackModal'
 import { useAppStore } from '@renderer/store/useAppStore'
 import { useImportStore } from '@renderer/store/useImportStore'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
 import { getThemePreset, useThemeStore } from '@renderer/store/useThemeStore'
+import { useSocialStore } from '@renderer/store/useSocialStore'
 import { getTrackContextLabel, toMediaUrl } from '@renderer/utils/format'
 
 export function App(): React.JSX.Element {
@@ -115,6 +117,7 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     void initialize()
     void initBackend()
+    void useSocialStore.getState().init()
     const unsubscribe = window.api.window.onMaximizedChange((maximized) => {
       setIsMaximized(maximized)
     })
@@ -485,6 +488,7 @@ export function App(): React.JSX.Element {
 
       <ThemeStudioDrawer />
       <EditTrackModal />
+      <ShareTrackModal />
       <QueueDrawer open={queueDrawerOpen} onClose={() => setQueueDrawerOpen(false)} />
       <CommandPalette
         open={commandPaletteOpen}

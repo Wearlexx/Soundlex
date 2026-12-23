@@ -41,21 +41,26 @@ import {
   RefreshCw,
   Save,
   Server,
+  Share2,
   Shield,
   Shuffle,
   Sparkles,
   Trash2,
   Upload,
+  Users,
   Waves,
   X
 } from 'lucide-react'
 import type { DiscordStatus, SystemSettings, Track, UpdateStatus } from '@shared/types'
 import { ImportQueuePanel } from '@renderer/components/ImportQueuePanel'
+import { ListenTogetherView } from '@renderer/components/ListenTogetherView'
 import { LiveSpectrumBar } from '@renderer/components/LiveSpectrumBar'
+import { ProfileFriendsView } from '@renderer/components/ProfileFriendsView'
 import { WrappedView } from '@renderer/components/WrappedView'
 import { useAppStore } from '@renderer/store/useAppStore'
 import { useImportStore } from '@renderer/store/useImportStore'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
+import { useRoomStore } from '@renderer/store/useRoomStore'
 import { THEME_PRESETS, useThemeStore } from '@renderer/store/useThemeStore'
 import { formatDuration, formatTotalDuration, toMediaUrl } from '@renderer/utils/format'
 
@@ -83,6 +88,9 @@ function TrackTable({
   const showToast = useAppStore((s) => s.showToast)
   const addTrackToPlaylist = useAppStore((s) => s.addTrackToPlaylist)
   const removeTrackFromPlaylist = useAppStore((s) => s.removeTrackFromPlaylist)
+  const openShareModal = useRoomStore((s) => s.openShareModal)
+  const addLocalTrackToRoom = useRoomStore((s) => s.addLocalTrackToRoom)
+  const roomMode = useRoomStore((s) => s.mode)
 
   const currentTrack = usePlayerStore((s) => s.currentTrack)
   const isPlaying = usePlayerStore((s) => s.isPlaying)
@@ -130,7 +138,7 @@ function TrackTable({
     <div
       className={`glass-card overflow-hidden rounded-2xl ${fullHeight ? 'flex min-h-0 flex-1 flex-col' : ''}`}
     >
-      <div className="grid shrink-0 grid-cols-[44px_minmax(0,2fr)_minmax(0,1.2fr)_64px_164px] items-center gap-3 border-b border-white/[0.06] px-4 py-2.5 text-[11px] font-medium tracking-wider text-zinc-500 uppercase">
+      <div className="grid shrink-0 grid-cols-[44px_minmax(0,2fr)_minmax(0,1.2fr)_64px_192px] items-center gap-3 border-b border-white/[0.06] px-4 py-2.5 text-[11px] font-medium tracking-wider text-zinc-500 uppercase">
         <span className="text-center">#</span>
         <span>Название</span>
         <span>Альбом</span>
@@ -169,7 +177,7 @@ function TrackTable({
                     y: Math.min(window.innerHeight - 280, e.clientY)
                   })
                 }}
-                className="group absolute top-0 left-0 grid w-full grid-cols-[44px_minmax(0,2fr)_minmax(0,1.2fr)_64px_164px] items-center gap-3 border-b border-white/[0.035] px-4 transition-colors hover:bg-white/[0.05]"
+                className="group absolute top-0 left-0 grid w-full grid-cols-[44px_minmax(0,2fr)_minmax(0,1.2fr)_64px_192px] items-center gap-3 border-b border-white/[0.035] px-4 transition-colors hover:bg-white/[0.05]"
                 style={{
                   height: `${vRow.size}px`,
                   transform: `translateY(${vRow.start}px)`,
@@ -331,6 +339,21 @@ function TrackTable({
                     <Pencil className="h-3.5 w-3.5" />
                   </button>
 
+                  {track.file_path && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        void openShareModal(track)
+                      }}
+                      title="Поделиться треком"
+                      aria-label="Поделиться треком"
+                      className="rounded-md p-1.5 text-zinc-500 opacity-0 transition-all hover:bg-white/10 hover:text-violet-200 group-hover:opacity-100"
+                    >
+                      <Share2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={(e) => {
@@ -450,6 +473,32 @@ function TrackTable({
             <Pencil className="h-3.5 w-3.5 text-zinc-400" />
             <span>Редактировать теги и обложку</span>
           </button>
+          {contextMenu.track.file_path && (
+            <button
+              type="button"
+              onClick={() => {
+                void openShareModal(contextMenu.track)
+                setContextMenu(null)
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-zinc-200 transition-colors hover:bg-white/10 hover:text-violet-200"
+            >
+              <Share2 className="h-3.5 w-3.5 text-violet-400" />
+              <span>Поделиться треком</span>
+            </button>
+          )}
+          {roomMode !== 'idle' && contextMenu.track.file_path && (
+            <button
+              type="button"
+              onClick={() => {
+                void addLocalTrackToRoom(contextMenu.track)
+                setContextMenu(null)
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-emerald-200 transition-colors hover:bg-emerald-500/15"
+            >
+              <Users className="h-3.5 w-3.5 text-emerald-400" />
+              <span>Добавить в комнату</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -633,6 +682,11 @@ function ImportUrlView(): React.JSX.Element {
       return
     }
     try {
+      if (/\/share\/[A-Za-z0-9_-]{4,24}/i.test(value)) {
+        await useRoomStore.getState().saveSharedTrackUrl(value)
+        if (!targetUrl) setUrl('')
+        return
+      }
       const limit = detectPlatformBadge(value) === 'Telegram Канал' ? telegramLimit : undefined
       await importUrl(value, limit)
       if (!targetUrl) setUrl('')
@@ -922,6 +976,7 @@ function SettingsView(): React.JSX.Element {
   const isSavingSettings = useImportStore((s) => s.isSavingSettings)
 
   const setStudioOpen = useThemeStore((s) => s.setStudioOpen)
+  const roomMode = useRoomStore((s) => s.mode)
   const themeConfig = useThemeStore((s) => s.config)
   const applyPreset = useThemeStore((s) => s.applyPreset)
   const selectWallpaper = useThemeStore((s) => s.selectWallpaper)
@@ -1999,6 +2054,7 @@ export function MainContent(): React.JSX.Element {
   const toggleShuffle = usePlayerStore((s) => s.toggleShuffle)
   const shuffle = usePlayerStore((s) => s.shuffle)
   const setStudioOpen = useThemeStore((s) => s.setStudioOpen)
+  const roomMode = useRoomStore((s) => s.mode)
 
   const favoriteTracks = tracks.filter((t) => Boolean(t.is_favorite))
   const heroCoverUrl = toMediaUrl(currentTrack?.cover_path ?? tracks[0]?.cover_path)
@@ -2075,7 +2131,8 @@ export function MainContent(): React.JSX.Element {
     activeView === 'favorites' ||
     activeView === 'artist' ||
     activeView === 'album' ||
-    activeView === 'smart-playlist'
+    activeView === 'smart-playlist' ||
+    (activeView === 'room' && roomMode !== 'idle')
 
   const artistTracks = selectedArtist
     ? tracks.filter((t) => (t.artist || 'Unknown Artist').toLowerCase() === selectedArtist.toLowerCase())
@@ -2141,6 +2198,10 @@ export function MainContent(): React.JSX.Element {
           className={`relative z-10 flex flex-col ${isFullHeightView ? 'min-h-0 flex-1' : ''}`}
         >
           {activeView === 'import-url' && <ImportUrlView />}
+
+          {activeView === 'room' && <ListenTogetherView />}
+
+          {activeView === 'friends' && <ProfileFriendsView />}
 
           {activeView === 'wrapped' && <WrappedView />}
 

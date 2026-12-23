@@ -23,6 +23,9 @@ export function formatTotalDuration(seconds: number): string {
 
 export function toMediaUrl(filePath: string | null | undefined): string | null {
   if (!filePath) return null
+  if (filePath.startsWith('http://') || filePath.startsWith('https://')) {
+    return filePath
+  }
   return `media://local/?path=${encodeURIComponent(filePath)}`
 }
 
