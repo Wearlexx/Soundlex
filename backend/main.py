@@ -92,7 +92,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
         tunnel_service.stop_tunnel()
 
 
-app = FastAPI(title="Soundlex Backend", version="0.5.0", lifespan=lifespan)
+app = FastAPI(title="Soundlex Backend", version="0.5.1", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -129,6 +129,8 @@ def _is_remote_request(headers: dict[str, str]) -> bool:
 
 
 def _is_public_tunnel_path(path: str) -> bool:
+    if path == "/api/tunnel/ping":
+        return True
     return any(p.match(path) for p in _PUBLIC_TUNNEL_PATH_PATTERNS)
 
 
@@ -1130,6 +1132,11 @@ def _serve_file_with_range(
 
 
 # --- Tunnel endpoints (local only) ---
+@app.get("/api/tunnel/ping")
+async def tunnel_ping() -> dict:
+    return {"ok": True}
+
+
 @app.get("/api/tunnel/status")
 async def get_tunnel_status() -> dict:
     return await asyncio.to_thread(tunnel_service.get_status)

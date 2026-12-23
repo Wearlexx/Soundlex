@@ -44,6 +44,12 @@ def get_lan_base_url(port: int = DEFAULT_PORT) -> str:
     return f"http://{get_lan_ip()}:{port}"
 
 
+def _pick_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
 class TunnelService:
     """Manages an on-demand Cloudflare Quick Tunnel (cloudflared) for zero-setup public links."""
 
@@ -51,6 +57,7 @@ class TunnelService:
         self._lock = threading.Lock()
         self._proc: subprocess.Popen[str] | None = None
         self._reader_thread: threading.Thread | None = None
+        self._metrics_port: int | None = None
         self._status: str = "idle"  # idle | downloading | starting | ready | error
         self._download_progress: float = 0.0
         self._public_url: str | None = None
@@ -58,6 +65,49 @@ class TunnelService:
         self._conn_registered: bool = False
         self._ready_event = threading.Event()
         self._stopping = False
+
+    def _is_metrics_ready(self, port: int | None = None) -> bool:
+        mport = port if port is not None else self._metrics_port
+        if not mport:
+            return False
+        try:
+            with httpx.Client(trust_env=False, timeout=1.5) as client:
+                r = client.get(f"http://127.0.0.1:{mport}/ready")
+                if r.status_code != 200:
+                    return False
+                data = r.json()
+                return int(data.get("readyConnections") or 0) >= 1
+        except Exception:
+            return False
+
+    def _verify_public_ping(
+        self, public_url: str, metrics_port: int | None = None, timeout_sec: float = 8.0
+    ) -> bool:
+        ping_url = f"{public_url.rstrip('/')}/api/tunnel/ping"
+        deadline = time.monotonic() + timeout_sec
+        saw_530 = False
+        while time.monotonic() < deadline:
+            with self._lock:
+                if self._stopping:
+                    return False
+            try:
+                with httpx.Client(trust_env=False, timeout=3.5, follow_redirects=False) as client:
+                    r = client.get(ping_url)
+                    if r.status_code == 200:
+                        return True
+                    if r.status_code in (530, 502, 503):
+                        saw_530 = True
+            except httpx.ConnectError as exc:
+                # Fresh *.trycloudflare.com subdomains can take several seconds to appear in ISP DNS
+                # (Windows also caches NXDOMAIN). Do not tear down a healthy tunnel for local DNS lag.
+                if "getaddrinfo failed" in str(exc).lower() and self._is_metrics_ready(metrics_port):
+                    return True
+            except Exception:
+                pass
+            time.sleep(0.8)
+        if saw_530:
+            return False
+        return self._is_metrics_ready(metrics_port)
 
     def get_status(self) -> dict[str, Any]:
         with self._lock:
@@ -162,24 +212,15 @@ class TunnelService:
                         if self._proc is proc:
                             self._public_url = url
                             if self._conn_registered:
-                                self._status = "ready"
-                                self._error = None
                                 should_signal = True
                     if should_signal:
                         self._ready_event.set()
 
                 if "registered tunnel connection" in line.lower():
-                    has_url = False
                     with self._lock:
                         if self._proc is proc:
                             self._conn_registered = True
-                            has_url = bool(self._public_url)
-                    if has_url:
-                        time.sleep(0.35)
-                        with self._lock:
-                            if self._proc is proc and self._public_url:
-                                self._status = "ready"
-                                self._error = None
+                            if self._public_url:
                                 self._ready_event.set()
         except Exception:
             pass
@@ -199,39 +240,16 @@ class TunnelService:
                     self._proc = None
                     self._ready_event.set()
 
-    def ensure_tunnel(self, port: int = DEFAULT_PORT, timeout_sec: float = 28.0) -> dict[str, Any]:
-        with self._lock:
-            self._stopping = False
-            if self._proc is not None and self._proc.poll() is None and self._public_url:
-                return {
-                    "status": "ready",
-                    "download_progress": 100.0,
-                    "public_url": self._public_url,
-                    "lan_url": get_lan_base_url(port),
-                    "error": None,
-                    "binary_available": True,
-                }
-            already_starting = self._proc is not None and self._proc.poll() is None
-            ready_event = self._ready_event
-
-        if already_starting:
-            ready_event.wait(timeout=timeout_sec)
-            return self.get_status()
-
-        binary = self._find_binary()
-        if not binary:
-            try:
-                binary = self._download_binary()
-            except Exception:
-                return self.get_status()
-
+    def _start_attempt(self, binary: str, port: int, protocol: str, timeout_sec: float = 15.0) -> bool:
+        metrics_port = _pick_free_port()
         with self._lock:
             if self._stopping:
-                return self.get_status()
+                return False
             self._status = "starting"
             self._public_url = None
             self._error = None
             self._conn_registered = False
+            self._metrics_port = metrics_port
             self._ready_event = threading.Event()
             ready_event = self._ready_event
 
@@ -241,7 +259,11 @@ class TunnelService:
                 "--url",
                 f"http://127.0.0.1:{port}",
                 "--protocol",
-                "http2",
+                protocol,
+                "--edge-ip-version",
+                "4",
+                "--metrics",
+                f"127.0.0.1:{metrics_port}",
                 "--no-autoupdate",
             ]
             try:
@@ -257,30 +279,109 @@ class TunnelService:
             except Exception as exc:
                 self._status = "error"
                 self._error = f"Не удалось запустить cloudflared: {exc}"
-                return self.get_status()
+                return False
 
             self._proc = proc
             t = threading.Thread(target=self._read_stderr, args=(proc,), daemon=True)
             self._reader_thread = t
             t.start()
 
-        signaled = ready_event.wait(timeout=timeout_sec)
-        if not signaled:
-            promoted = False
+        deadline = time.monotonic() + timeout_sec
+        connected = False
+        public_url: str | None = None
+        while time.monotonic() < deadline:
+            if ready_event.wait(timeout=0.5):
+                with self._lock:
+                    if self._proc is not proc or self._stopping:
+                        return False
+                    public_url = self._public_url
+                    if public_url and self._conn_registered:
+                        connected = True
+                        break
+            else:
+                with self._lock:
+                    if self._proc is not proc or self._stopping:
+                        return False
+                    public_url = self._public_url
+                if public_url and self._is_metrics_ready(metrics_port):
+                    connected = True
+                    break
+
+        if not connected or not public_url:
+            self.stop_tunnel()
             with self._lock:
-                alive = self._proc is not None and self._proc.poll() is None
-                if self._status == "starting" and alive and self._public_url:
-                    # Fallback in case cloudflared log format changes
+                self._stopping = False
+            return False
+
+        # Verify Cloudflare edge actually routes to our tunnel before returning URL
+        if self._verify_public_ping(public_url, metrics_port=metrics_port, timeout_sec=8.0):
+            with self._lock:
+                if self._proc is proc and not self._stopping:
                     self._status = "ready"
                     self._error = None
-                    promoted = True
-                elif self._status == "starting":
-                    self._error = "Таймаут ожидания публичной ссылки Cloudflare (попробуйте снова или используйте LAN-ссылку)"
-                    self._status = "error"
-            if not promoted:
-                self.stop_tunnel()
+                    self._public_url = public_url
+                    return True
+
+        self.stop_tunnel()
+        with self._lock:
+            self._stopping = False
+        return False
+
+    def ensure_tunnel(self, port: int = DEFAULT_PORT, timeout_sec: float = 16.0) -> dict[str, Any]:
+        with self._lock:
+            self._stopping = False
+            existing_proc = self._proc
+            existing_url = self._public_url
+            existing_mport = self._metrics_port
+            already_starting = (
+                existing_proc is not None
+                and existing_proc.poll() is None
+                and not existing_url
+                and self._status == "starting"
+            )
+            ready_event = self._ready_event
+
+        if existing_proc is not None and existing_proc.poll() is None and existing_url:
+            # Verify existing tunnel is genuinely healthy (not a zombie returning 503 / Error 1033)
+            if self._is_metrics_ready(existing_mport):
+                return {
+                    "status": "ready",
+                    "download_progress": 100.0,
+                    "public_url": existing_url,
+                    "lan_url": get_lan_base_url(port),
+                    "error": None,
+                    "binary_available": True,
+                }
+            # Dead/unconnected tunnel — tear down and recreate cleanly
+            self.stop_tunnel()
+            with self._lock:
+                self._stopping = False
+        elif already_starting:
+            ready_event.wait(timeout=timeout_sec)
             return self.get_status()
 
+        binary = self._find_binary()
+        if not binary:
+            try:
+                binary = self._download_binary()
+            except Exception:
+                return self.get_status()
+
+        # Try HTTP/2 first; if edge blocks or stalls, automatically fall back to QUIC
+        for proto in ("http2", "quic"):
+            with self._lock:
+                if self._stopping:
+                    return self.get_status()
+            if self._start_attempt(binary, port, proto, timeout_sec=15.0):
+                return self.get_status()
+
+        with self._lock:
+            self._status = "error"
+            self._public_url = None
+            self._error = (
+                "Не удалось установить стабильное соединение с Cloudflare (ни HTTP/2, ни QUIC). "
+                "Попробуйте снова или используйте LAN-ссылку."
+            )
         return self.get_status()
 
     def stop_tunnel(self) -> dict[str, Any]:
@@ -288,6 +389,7 @@ class TunnelService:
             self._stopping = True
             proc = self._proc
             self._proc = None
+            self._metrics_port = None
             self._public_url = None
             self._status = "idle"
             self._error = None
