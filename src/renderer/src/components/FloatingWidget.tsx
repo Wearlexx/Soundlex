@@ -114,6 +114,7 @@ export function FloatingWidget(): React.JSX.Element {
   const isDraggingVolumeRef = useRef(false)
   const isDraggingEffectRef = useRef(false)
   const isDraggingSeekRef = useRef(false)
+  const committedSeekRef = useRef<{ value: number; until: number } | null>(null)
   const expandedRef = useRef(false)
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -132,12 +133,31 @@ export function FloatingWidget(): React.JSX.Element {
     })
 
     const unsubscribe = window.api.playerSync.onStateUpdate((next) => {
-      setState((prev) => ({
-        ...next,
-        ...(isDraggingVolumeRef.current ? { volume: prev.volume, isMuted: prev.isMuted } : {}),
-        ...(isDraggingEffectRef.current ? { audioEffect: prev.audioEffect } : {}),
-        ...(isDraggingSeekRef.current ? { currentTime: prev.currentTime } : {})
-      }))
+      setState((prev) => {
+        if (prev.track?.id !== next.track?.id) {
+          committedSeekRef.current = null
+        }
+        let holdCurrentTime: { currentTime: number } | Record<string, never> = {}
+        if (isDraggingSeekRef.current) {
+          holdCurrentTime = { currentTime: prev.currentTime }
+        } else if (committedSeekRef.current) {
+          const committed = committedSeekRef.current
+          if (
+            performance.now() >= committed.until ||
+            Math.abs(next.currentTime - committed.value) < 1.5
+          ) {
+            committedSeekRef.current = null
+          } else {
+            holdCurrentTime = { currentTime: committed.value }
+          }
+        }
+        return {
+          ...next,
+          ...(isDraggingVolumeRef.current ? { volume: prev.volume, isMuted: prev.isMuted } : {}),
+          ...(isDraggingEffectRef.current ? { audioEffect: prev.audioEffect } : {}),
+          ...holdCurrentTime
+        }
+      })
     })
 
     const unsubCollapse = window.api.widget.onCollapse(() => {
@@ -285,6 +305,7 @@ export function FloatingWidget(): React.JSX.Element {
     const targetSec = ratioFromEvent(e) * Math.max(0, state.duration)
     isDraggingSeekRef.current = false
     setScrubTime(null)
+    committedSeekRef.current = { value: targetSec, until: performance.now() + 700 }
     setState((prev) => ({ ...prev, currentTime: targetSec }))
     window.api.playerSync.sendCommand({ type: 'seek', time: targetSec })
   }

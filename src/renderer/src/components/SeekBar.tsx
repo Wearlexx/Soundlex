@@ -172,7 +172,10 @@ export function SeekBar({
       // Ignore release errors
     }
     delete e.currentTarget.dataset.scrubbing
-    const finalTime = scrubTimeRef.current ?? timeFromClientX(e.clientX)
+    const finalTime =
+      e.type === 'pointerup'
+        ? timeFromClientX(e.clientX)
+        : (scrubTimeRef.current ?? timeFromClientX(e.clientX))
     isScrubbingRef.current = false
     scrubTimeRef.current = null
     committedTargetRef.current = { value: finalTime, until: performance.now() + 700 }
@@ -222,7 +225,7 @@ export function SeekBar({
         onPointerUp={finishPointer}
         onPointerCancel={finishPointer}
         onKeyDown={handleKeyDown}
-        className={`group relative flex h-5 flex-1 touch-none items-center outline-none ${
+        className={`group relative flex h-5 min-w-0 flex-1 touch-none items-center outline-none ${
           disabled ? 'cursor-default opacity-50' : 'cursor-pointer'
         }`}
       >

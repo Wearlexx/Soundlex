@@ -69,7 +69,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
         queue_manager.shutdown()
 
 
-app = FastAPI(title="Soundlex Backend", version="0.3.0", lifespan=lifespan)
+app = FastAPI(title="Soundlex Backend", version="0.3.1", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

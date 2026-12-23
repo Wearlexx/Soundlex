@@ -72,20 +72,30 @@ export function WaveformSeekBar({
       const canvas = canvasRef.current
       if (!canvas || !peaks || peaks.length === 0) return
 
-      const width = sizeRef.current.width
-      const height = sizeRef.current.height
+      const rect = canvas.getBoundingClientRect()
+      const width = rect.width > 0 ? rect.width : sizeRef.current.width
+      const height = rect.height > 0 ? rect.height : sizeRef.current.height
       if (width <= 0 || height <= 0) return
+
+      const dpr = window.devicePixelRatio || 1
+      const targetW = Math.max(1, Math.round(width * dpr))
+      const targetH = Math.max(1, Math.round(height * dpr))
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW
+        canvas.height = targetH
+      }
+      sizeRef.current = { width, height }
 
       const ctx = canvas.getContext('2d')
       if (!ctx) return
 
-      const dpr = window.devicePixelRatio || 1
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0)
       ctx.clearRect(0, 0, width, height)
 
       const safeDur = Number.isFinite(duration) && duration > 0 ? duration : 0
       const clamped = safeDur > 0 ? Math.max(0, Math.min(safeDur, time)) : 0
       const progressRatio = safeDur > 0 ? clamped / safeDur : 0
+      const progressX = progressRatio * width
 
       const barCount = peaks.length
       const slotWidth = width / barCount
@@ -93,6 +103,21 @@ export function WaveformSeekBar({
       const barWidth = Math.max(1, slotWidth - gap)
       const radius = barWidth / 2
       const maxBarHeight = Math.max(6, height - 4)
+
+      const traceAllBars = (): void => {
+        ctx.beginPath()
+        for (let i = 0; i < barCount; i++) {
+          const peak = peaks[i]
+          const barH = Math.max(3, peak * maxBarHeight)
+          const x = i * slotWidth + gap * 0.5
+          const y = (height - barH) * 0.5
+          if (typeof ctx.roundRect === 'function') {
+            ctx.roundRect(x, y, barWidth, barH, radius)
+          } else {
+            ctx.rect(x, y, barWidth, barH)
+          }
+        }
+      }
 
       const { r, g, b } = ambientColor
       const playedGrad = ctx.createLinearGradient(0, 0, 0, height)
@@ -103,39 +128,48 @@ export function WaveformSeekBar({
       playedGrad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0.84)`)
 
       const hasHover = hoverRatio !== null && !disabled && safeDur > 0
+      const hoverX = hasHover ? Math.max(0, Math.min(width, hoverRatio * width)) : 0
 
-      for (let i = 0; i < barCount; i++) {
-        const peak = peaks[i]
-        const barH = Math.max(3, peak * maxBarHeight)
-        const x = i * slotWidth + gap * 0.5
-        const y = (height - barH) * 0.5
-        const centerRatio = (i + 0.5) / barCount
+      // Base unplayed bars
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.2)'
+      traceAllBars()
+      ctx.fill()
 
-        let fill: string | CanvasGradient = 'rgba(255, 255, 255, 0.2)'
-        if (centerRatio <= progressRatio) {
-          if (hasHover && hoverRatio < progressRatio && centerRatio > hoverRatio) {
-            fill = `rgba(${r}, ${g}, ${b}, 0.58)`
-          } else {
-            fill = playedGrad
-          }
-        } else if (hasHover && hoverRatio > progressRatio && centerRatio <= hoverRatio) {
-          fill = `rgba(${r}, ${g}, ${b}, 0.5)`
-        } else if (hasHover && Math.abs(centerRatio - hoverRatio) < 0.012) {
-          fill = 'rgba(255, 255, 255, 0.5)'
-        }
-
-        ctx.fillStyle = fill
+      // Pixel-accurate played region clipped exactly at progressX
+      if (progressX > 0) {
+        ctx.save()
         ctx.beginPath()
-        if (typeof ctx.roundRect === 'function') {
-          ctx.roundRect(x, y, barWidth, barH, radius)
-        } else {
-          ctx.rect(x, y, barWidth, barH)
-        }
+        ctx.rect(0, 0, progressX, height)
+        ctx.clip()
+        ctx.fillStyle = playedGrad
+        traceAllBars()
         ctx.fill()
+        ctx.restore()
       }
 
+      // Hover preview band between progressX and hoverX
       if (hasHover) {
-        const cursorX = Math.max(1, Math.min(width - 1, hoverRatio * width))
+        if (hoverX < progressX) {
+          ctx.save()
+          ctx.beginPath()
+          ctx.rect(hoverX, 0, progressX - hoverX, height)
+          ctx.clip()
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.35)'
+          traceAllBars()
+          ctx.fill()
+          ctx.restore()
+        } else if (hoverX > progressX) {
+          ctx.save()
+          ctx.beginPath()
+          ctx.rect(progressX, 0, hoverX - progressX, height)
+          ctx.clip()
+          ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.5)`
+          traceAllBars()
+          ctx.fill()
+          ctx.restore()
+        }
+
+        const cursorX = Math.max(1, Math.min(width - 1, hoverX))
         ctx.fillStyle = 'rgba(255, 255, 255, 0.88)'
         ctx.fillRect(cursorX - 0.75, 0, 1.5, height)
       }
@@ -188,7 +222,7 @@ export function WaveformSeekBar({
   )
 
   const ratioFromClientX = useCallback((clientX: number): number => {
-    const el = sliderRef.current
+    const el = canvasRef.current ?? sliderRef.current
     if (!el) return 0
     const rect = el.getBoundingClientRect()
     if (rect.width <= 0) return 0
@@ -205,29 +239,44 @@ export function WaveformSeekBar({
     return true
   }, [])
 
-  // Resize canvas sharply according to DPR whenever container resizes
+  // Resize canvas sharply according to DPR whenever container resizes or canvas remounts
   useEffect(() => {
-    if (!peaks) return
+    if (!peaks) {
+      sizeRef.current = { width: 0, height: 0 }
+      return
+    }
     const container = sliderRef.current
     const canvas = canvasRef.current
     if (!container || !canvas) return
 
     const syncSize = (): void => {
-      const rect = container.getBoundingClientRect()
-      const w = Math.max(0, Math.floor(rect.width))
-      const h = Math.max(0, Math.floor(rect.height))
-      if (w === sizeRef.current.width && h === sizeRef.current.height) return
-      sizeRef.current = { width: w, height: h }
+      const rect = canvas.getBoundingClientRect()
+      const w = Math.max(0, rect.width)
+      const h = Math.max(0, rect.height)
       const dpr = window.devicePixelRatio || 1
-      canvas.width = Math.max(1, Math.round(w * dpr))
-      canvas.height = Math.max(1, Math.round(h * dpr))
+      const targetW = Math.max(1, Math.round(w * dpr))
+      const targetH = Math.max(1, Math.round(h * dpr))
+      if (
+        Math.abs(w - sizeRef.current.width) < 0.01 &&
+        Math.abs(h - sizeRef.current.height) < 0.01 &&
+        canvas.width === targetW &&
+        canvas.height === targetH
+      ) {
+        return
+      }
+      sizeRef.current = { width: w, height: h }
+      canvas.width = targetW
+      canvas.height = targetH
       drawWaveform(latestTimeRef.current, hoverRatioRef.current)
     }
 
     syncSize()
     const observer = new ResizeObserver(syncSize)
     observer.observe(container)
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      sizeRef.current = { width: 0, height: 0 }
+    }
   }, [peaks, drawWaveform])
 
   // Reset scrub & commit lock on track change
@@ -340,7 +389,10 @@ export function WaveformSeekBar({
       // Ignore release errors
     }
     const ratio = ratioFromClientX(e.clientX)
-    const finalTime = scrubTimeRef.current ?? ratio * duration
+    const finalTime =
+      e.type === 'pointerup'
+        ? ratio * duration
+        : (scrubTimeRef.current ?? ratio * duration)
     isScrubbingRef.current = false
     scrubTimeRef.current = null
     committedTargetRef.current = { value: finalTime, until: performance.now() + 700 }
@@ -391,11 +443,11 @@ export function WaveformSeekBar({
         onPointerUp={finishPointer}
         onPointerCancel={finishPointer}
         onKeyDown={handleKeyDown}
-        className={`relative flex h-8 flex-1 touch-none items-center outline-none ${
+        className={`relative flex h-8 min-w-0 flex-1 touch-none items-center outline-none ${
           disabled ? 'cursor-default opacity-50' : 'cursor-pointer'
         }`}
       >
-        <canvas ref={canvasRef} className="block h-full w-full" />
+        <canvas ref={canvasRef} className="absolute inset-0 block h-full w-full" />
         <div
           ref={tooltipRef}
           aria-hidden="true"

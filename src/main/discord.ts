@@ -11,6 +11,8 @@ import {
 
 export const DISCORD_CLIENT_ID = '1584914664813502548'
 
+const APP_ICON_URL = 'https://raw.githubusercontent.com/Wearlexx/Soundlex/master/build/icon.png'
+
 const COVER_CACHE_VERSION = 2
 
 const DEFAULT_CONFIG: DiscordConfig = {
@@ -353,7 +355,7 @@ export function resolveLargeImageKey(track: Track): string {
     if (cached && cached.startsWith('https://') && cached.length <= 256) {
       return cached
     }
-    return 'app_logo'
+    return APP_ICON_URL
   }
 
   const fromDb = readDbPublicCoverSafe(track.id)
@@ -362,7 +364,7 @@ export function resolveLargeImageKey(track: Track): string {
     return fromDb
   }
 
-  return 'app_logo'
+  return APP_ICON_URL
 }
 
 function ensureTrackPublicCoverAsync(track: Track): void {
@@ -419,6 +421,7 @@ export function buildDiscordActivity(
     state: stateLine,
     largeImageKey: resolveLargeImageKey(state.track),
     largeImageText: `${liveAppName} • ${modeLabel}`,
+    smallImageKey: APP_ICON_URL,
     smallImageText: state.isPlaying ? 'Воспроизведение' : 'Пауза',
     instance: false
   }
@@ -501,7 +504,7 @@ function pushActivity(state: PlayerSyncState | null, force = false): void {
   const activity = buildDiscordActivity(state)
   if (!activity) return
 
-  if (activity.largeImageKey === 'app_logo') {
+  if (activity.largeImageKey === APP_ICON_URL) {
     ensureTrackPublicCoverAsync(state.track)
   }
 
