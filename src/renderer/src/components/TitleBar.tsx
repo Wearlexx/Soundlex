@@ -1,14 +1,28 @@
 import { Copy, Minus, Palette, Search, Square, X } from 'lucide-react'
 import { useAppStore } from '@renderer/store/useAppStore'
+import { useDiscoverStore } from '@renderer/store/useDiscoverStore'
 import { useThemeStore } from '@renderer/store/useThemeStore'
 
 export function TitleBar({ onOpenCommandPalette }: { onOpenCommandPalette?: () => void }): React.JSX.Element {
+  const activeView = useAppStore((s) => s.activeView)
   const searchQuery = useAppStore((s) => s.searchQuery)
   const setSearchQuery = useAppStore((s) => s.setSearchQuery)
+  const discoverQuery = useDiscoverStore((s) => s.query)
+  const setDiscoverQuery = useDiscoverStore((s) => s.setQuery)
   const isMaximized = useAppStore((s) => s.isMaximized)
   const setIsMaximized = useAppStore((s) => s.setIsMaximized)
   const toggleStudio = useThemeStore((s) => s.toggleStudio)
   const studioOpen = useThemeStore((s) => s.studioOpen)
+
+  const isDiscoverView = activeView === 'discover'
+  const inputValue = isDiscoverView ? discoverQuery : searchQuery
+  const handleInputChange = (val: string): void => {
+    if (isDiscoverView) {
+      setDiscoverQuery(val)
+    } else {
+      void setSearchQuery(val)
+    }
+  }
 
   const handleToggleMaximize = async (): Promise<void> => {
     const maximized = await window.api.window.toggleMaximize()
@@ -54,19 +68,19 @@ export function TitleBar({ onOpenCommandPalette }: { onOpenCommandPalette?: () =
           <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500 transition-colors group-focus-within:text-[#1DB954]" />
           <input
             type="text"
-            value={searchQuery}
-            onChange={(e) => {
-              void setSearchQuery(e.target.value)
-            }}
-            placeholder="Поиск треков, исполнителей, альбомов..."
+            value={inputValue}
+            onChange={(e) => handleInputChange(e.target.value)}
+            placeholder={
+              isDiscoverView
+                ? 'Онлайн-поиск треков и плейлистов…'
+                : 'Поиск треков, исполнителей, альбомов...'
+            }
             className="h-7 w-full rounded-full border border-white/[0.07] bg-white/[0.05] pr-16 pl-8 text-xs text-zinc-200 placeholder-zinc-500 outline-none transition-all focus:border-white/25 focus:bg-white/[0.08]"
           />
-          {searchQuery ? (
+          {inputValue ? (
             <button
               type="button"
-              onClick={() => {
-                void setSearchQuery('')
-              }}
+              onClick={() => handleInputChange('')}
               aria-label="Очистить поиск"
               className="absolute top-1/2 right-2 -translate-y-1/2 rounded-full p-0.5 text-zinc-400 hover:bg-white/10 hover:text-white"
             >

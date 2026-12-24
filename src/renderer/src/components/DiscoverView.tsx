@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react'
 import {
+  ArrowLeft,
+  BookmarkPlus,
   Check,
   Compass,
   Disc3,
   Download,
   Flame,
+  ListMusic,
   Loader2,
   Pause,
   Play,
@@ -13,17 +16,135 @@ import {
   Sparkles,
   X
 } from 'lucide-react'
-import type { DiscoverSource, DiscoverTrack } from '@shared/types'
+import type { DiscoverPlaylist, DiscoverSource, DiscoverTrack } from '@shared/types'
 import { DISCOVER_MOODS, useDiscoverStore } from '@renderer/store/useDiscoverStore'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
 import { formatDuration } from '@renderer/utils/format'
 
-const SOURCES: Array<{ id: DiscoverSource; label: string }> = [
-  { id: 'yandex', label: 'Яндекс Музыка' },
-  { id: 'soundcloud', label: 'SoundCloud' },
-  { id: 'youtube', label: 'YouTube' },
-  { id: 'itunes', label: 'iTunes' }
+const SOURCES: Array<{ id: DiscoverSource; label: string; fast?: boolean; vpnHint?: boolean }> = [
+  { id: 'yandex', label: 'Яндекс Музыка', fast: true },
+  { id: 'deezer', label: 'Deezer', fast: true },
+  { id: 'itunes', label: 'iTunes', fast: true },
+  { id: 'soundcloud', label: 'SoundCloud', vpnHint: true },
+  { id: 'youtube', label: 'YouTube', vpnHint: true }
 ]
+
+function formatTotalDuration(seconds: number): string {
+  const mins = Math.max(0, Math.round(seconds / 60))
+  if (mins >= 60) {
+    const h = Math.floor(mins / 60)
+    const m = mins % 60
+    return m > 0 ? `${h} ч ${m} мин` : `${h} ч`
+  }
+  return mins > 0 ? `${mins} мин` : ''
+}
+
+function PlaylistMosaicCover({
+  covers,
+  sizeClass = 'aspect-square w-full',
+  roundedClass = 'rounded-2xl',
+  showPlayButton = false,
+  onPlay
+}: {
+  covers: string[]
+  sizeClass?: string
+  roundedClass?: string
+  showPlayButton?: boolean
+  onPlay?: () => void
+}): React.JSX.Element {
+  const valid = covers.filter((c) => typeof c === 'string' && c.length > 0).slice(0, 4)
+
+  return (
+    <div className={`relative overflow-hidden bg-zinc-900 ${sizeClass} ${roundedClass}`}>
+      {valid.length >= 4 ? (
+        <div className="grid h-full w-full grid-cols-2 grid-rows-2 gap-[1px] bg-black/50">
+          {valid.map((src, i) => (
+            <img key={`${src}-${i}`} src={src} alt="" className="h-full w-full object-cover" loading="lazy" />
+          ))}
+        </div>
+      ) : valid.length > 0 ? (
+        <img src={valid[0]} alt="" className="h-full w-full object-cover" loading="lazy" />
+      ) : (
+        <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-violet-600/40 via-fuchsia-500/20 to-emerald-500/25">
+          <ListMusic className="h-10 w-10 text-zinc-200/80" />
+        </div>
+      )}
+
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/25 opacity-80" />
+
+      {showPlayButton && onPlay && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation()
+            onPlay()
+          }}
+          title="Слушать весь микс"
+          className="absolute right-2.5 bottom-2.5 flex h-9 w-9 translate-y-1 items-center justify-center rounded-full bg-white text-black opacity-0 shadow-xl transition-all duration-200 group-hover:translate-y-0 group-hover:opacity-100 hover:scale-105"
+        >
+          <Play className="ml-0.5 h-4 w-4 fill-current" />
+        </button>
+      )}
+    </div>
+  )
+}
+
+function DiscoverPlaylistCard({
+  playlist,
+  onOpen,
+  onPlay
+}: {
+  playlist: DiscoverPlaylist
+  onOpen: (pl: DiscoverPlaylist) => void
+  onPlay: (pl: DiscoverPlaylist) => void
+}): React.JSX.Element {
+  const durLabel = formatTotalDuration(playlist.total_duration)
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={() => onOpen(playlist)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onOpen(playlist)
+        }
+      }}
+      className="group flex cursor-pointer flex-col gap-2.5 rounded-2xl border border-white/[0.06] bg-white/[0.03] p-2.5 transition-all hover:border-white/[0.16] hover:bg-white/[0.07]"
+    >
+      <div className="relative">
+        <PlaylistMosaicCover
+          covers={playlist.covers}
+          roundedClass="rounded-xl"
+          showPlayButton
+          onPlay={() => onPlay(playlist)}
+        />
+        {playlist.tag && (
+          <span className="pointer-events-none absolute top-2 left-2 rounded-full border border-white/15 bg-black/60 px-2 py-0.5 text-[9px] font-semibold tracking-wide text-zinc-100 backdrop-blur-md">
+            {playlist.tag}
+          </span>
+        )}
+      </div>
+
+      <div className="min-w-0 px-0.5 pb-0.5">
+        <div className="truncate text-xs font-bold text-white">{playlist.title}</div>
+        <div className="mt-0.5 line-clamp-2 min-h-[28px] text-[10px] leading-snug text-zinc-400">
+          {playlist.subtitle}
+        </div>
+        <div className="mt-1.5 flex items-center gap-1.5 font-mono text-[10px] text-zinc-500">
+          <span>{playlist.track_count} тр.</span>
+          {durLabel && (
+            <>
+              <span>•</span>
+              <span>{durLabel}</span>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
 
 function DiscoverTrackRow({
   item,
@@ -50,11 +171,16 @@ function DiscoverTrackRow({
     currentTrack !== null &&
     currentTrack.title.toLowerCase() === item.title.toLowerCase() &&
     currentTrack.artist.toLowerCase() === item.artist.toLowerCase()
-  const isResolving = resolvingKey === item.key && isCurrent && currentTrack?.source_url?.startsWith('discover://')
+  const isResolving =
+    resolvingKey === item.key && isCurrent && currentTrack?.source_url?.startsWith('discover://')
   const isDownloading = Boolean(downloadingKeys[item.key])
 
   useEffect(() => {
-    if (resolvingKey === item.key && isCurrent && !currentTrack?.source_url?.startsWith('discover://')) {
+    if (
+      resolvingKey === item.key &&
+      isCurrent &&
+      !currentTrack?.source_url?.startsWith('discover://')
+    ) {
       setResolvingKey(null)
     }
   }, [resolvingKey, item.key, isCurrent, currentTrack?.source_url, setResolvingKey])
@@ -168,6 +294,9 @@ export function DiscoverView(): React.JSX.Element {
   const searching = useDiscoverStore((s) => s.searching)
   const searchError = useDiscoverStore((s) => s.searchError)
 
+  const playlistSearchResults = useDiscoverStore((s) => s.playlistSearchResults)
+  const playlistSearching = useDiscoverStore((s) => s.playlistSearching)
+
   const chartRegion = useDiscoverStore((s) => s.chartRegion)
   const charts = useDiscoverStore((s) => s.charts)
   const chartsLoading = useDiscoverStore((s) => s.chartsLoading)
@@ -177,18 +306,33 @@ export function DiscoverView(): React.JSX.Element {
   const waveBasedOn = useDiscoverStore((s) => s.waveBasedOn)
   const waveLoading = useDiscoverStore((s) => s.waveLoading)
 
+  const mixes = useDiscoverStore((s) => s.mixes)
+  const mixesLoading = useDiscoverStore((s) => s.mixesLoading)
+
+  const selectedPlaylist = useDiscoverStore((s) => s.selectedPlaylist)
+  const selectedPlaylistLoading = useDiscoverStore((s) => s.selectedPlaylistLoading)
+  const savingPlaylistIds = useDiscoverStore((s) => s.savingPlaylistIds)
+
   const setQuery = useDiscoverStore((s) => s.setQuery)
   const setSource = useDiscoverStore((s) => s.setSource)
   const search = useDiscoverStore((s) => s.search)
+  const searchPlaylists = useDiscoverStore((s) => s.searchPlaylists)
   const loadCharts = useDiscoverStore((s) => s.loadCharts)
   const loadWave = useDiscoverStore((s) => s.loadWave)
+  const loadMixes = useDiscoverStore((s) => s.loadMixes)
+  const openPlaylist = useDiscoverStore((s) => s.openPlaylist)
+  const closePlaylist = useDiscoverStore((s) => s.closePlaylist)
+  const playPlaylist = useDiscoverStore((s) => s.playPlaylist)
+  const savePlaylistToLibrary = useDiscoverStore((s) => s.savePlaylistToLibrary)
   const playDiscoverTrack = useDiscoverStore((s) => s.playDiscoverTrack)
 
   const [sectionTab, setSectionTab] = useState<'wave' | 'charts'>('wave')
+  const [searchTab, setSearchTab] = useState<'tracks' | 'playlists'>('tracks')
 
   useEffect(() => {
     if (charts.length === 0) void loadCharts('ru')
     if (waveTracks.length === 0) void loadWave('personal')
+    if (mixes.length === 0) void loadMixes()
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -196,11 +340,119 @@ export function DiscoverView(): React.JSX.Element {
     if (q.length < 2) return
     const timer = setTimeout(() => {
       void search(q, source)
-    }, 360)
+      void searchPlaylists(q)
+    }, 320)
     return () => clearTimeout(timer)
-  }, [query, source, search])
+  }, [query, source, search, searchPlaylists])
 
   const hasQuery = query.trim().length >= 2
+
+  // Inline Playlist Detail View
+  if (selectedPlaylist) {
+    const tracks = selectedPlaylist.tracks ?? []
+    const isSaving = Boolean(savingPlaylistIds[selectedPlaylist.id])
+    const durLabel = formatTotalDuration(selectedPlaylist.total_duration)
+
+    return (
+      <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 pb-6">
+        <button
+          type="button"
+          onClick={closePlaylist}
+          className="inline-flex w-fit items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-xs font-semibold text-zinc-200 transition-colors hover:bg-white/[0.1]"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          <span>Назад к обзору</span>
+        </button>
+
+        <div
+          className="glass-card relative overflow-hidden rounded-3xl p-6"
+          style={{
+            backgroundImage:
+              'radial-gradient(ellipse 75% 110% at 10% 10%, rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.28), transparent 60%), radial-gradient(ellipse 55% 90% at 95% 90%, rgba(124,92,255,0.2), transparent 65%)'
+          }}
+        >
+          <div className="flex flex-col gap-5 sm:flex-row sm:items-end">
+            <PlaylistMosaicCover
+              covers={selectedPlaylist.covers}
+              sizeClass="h-36 w-36 shrink-0 shadow-2xl"
+              roundedClass="rounded-2xl"
+            />
+            <div className="min-w-0 flex-1 space-y-2">
+              {selectedPlaylist.tag && (
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-violet-400/30 bg-violet-500/15 px-2.5 py-0.5 text-[10px] font-semibold tracking-wide text-violet-200 uppercase">
+                  <ListMusic className="h-3 w-3" />
+                  {selectedPlaylist.tag}
+                </div>
+              )}
+              <h1 className="truncate text-2xl font-bold tracking-tight text-white">
+                {selectedPlaylist.title}
+              </h1>
+              <p className="text-xs text-zinc-300/85">{selectedPlaylist.subtitle}</p>
+              <div className="font-mono text-[11px] text-zinc-400">
+                {selectedPlaylist.track_count} треков
+                {durLabel ? ` • ${durLabel}` : ''}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={selectedPlaylistLoading || tracks.length === 0}
+                  onClick={() => void playPlaylist(selectedPlaylist)}
+                  className="ambient-transition flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-bold text-black shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98] disabled:opacity-50"
+                  style={{
+                    backgroundColor: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
+                  }}
+                >
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                  <span>Слушать весь микс</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isSaving || selectedPlaylistLoading || tracks.length === 0}
+                  onClick={() => void savePlaylistToLibrary(selectedPlaylist)}
+                  className="flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.08] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-white/[0.16] disabled:opacity-50"
+                >
+                  {isSaving ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <BookmarkPlus className="h-3.5 w-3.5" />
+                  )}
+                  <span>{isSaving ? 'Сохраняем…' : 'Сохранить плейлист'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="glass-card rounded-3xl p-4">
+          {selectedPlaylistLoading && tracks.length === 0 ? (
+            <div className="flex items-center justify-center gap-2 py-12 text-xs text-zinc-400">
+              <Loader2 className="h-4 w-4 animate-spin text-violet-300" />
+              <span>Загружаем треки плейлиста…</span>
+            </div>
+          ) : tracks.length === 0 ? (
+            <div className="py-10 text-center text-xs text-zinc-500">
+              В этом плейлисте пока нет доступных треков.
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              {tracks.map((item, idx) => (
+                <DiscoverTrackRow
+                  key={item.key}
+                  item={item}
+                  index={idx}
+                  showRank
+                  contextList={tracks}
+                  contextLabel={selectedPlaylist.title}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 pb-6">
@@ -213,7 +465,7 @@ export function DiscoverView(): React.JSX.Element {
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-white">Обзор и поиск</h1>
           <p className="mt-0.5 text-xs text-zinc-400">
-            Ищите и слушайте треки сразу онлайн (работают Slowed + Reverb, EQ и текст песни) или сохраняйте в медиатеку в 1 клик.
+            Ищите треки и плейлисты онлайн (работают Slowed + Reverb, EQ и текст песни) или сохраняйте в медиатеку в 1 клик.
           </p>
         </div>
 
@@ -221,6 +473,7 @@ export function DiscoverView(): React.JSX.Element {
           onSubmit={(e) => {
             e.preventDefault()
             void search(query, source)
+            void searchPlaylists(query)
           }}
           className="glass-card flex items-center gap-3 rounded-2xl px-4 py-3"
         >
@@ -229,10 +482,12 @@ export function DiscoverView(): React.JSX.Element {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Поиск трека, исполнителя или ремикса…"
+            placeholder="Поиск трека, исполнителя или плейлиста…"
             className="w-full bg-transparent text-sm text-white placeholder-zinc-500 outline-none"
           />
-          {searching && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-violet-300" />}
+          {hasQuery && (searching || playlistSearching) && (
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-violet-300" />
+          )}
           {query && (
             <button
               type="button"
@@ -250,13 +505,19 @@ export function DiscoverView(): React.JSX.Element {
               key={src.id}
               type="button"
               onClick={() => setSource(src.id)}
-              className={`rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors ${
                 source === src.id
                   ? 'border-white/25 bg-white/[0.14] text-white'
                   : 'border-white/[0.07] bg-white/[0.03] text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-200'
               }`}
             >
-              {src.label}
+              {src.fast && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />}
+              <span>{src.label}</span>
+              {src.vpnHint && (
+                <span className="rounded bg-white/10 px-1 py-[1px] font-mono text-[8px] font-bold text-amber-300/90 uppercase">
+                  VPN
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -265,41 +526,89 @@ export function DiscoverView(): React.JSX.Element {
       {/* SEARCH RESULTS */}
       {hasQuery ? (
         <div className="glass-card rounded-3xl p-5">
-          <div className="mb-3 flex items-center justify-between">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-white">
               Результаты по запросу «{query.trim()}»
-              {searchResults.length > 0 && (
-                <span className="ml-2 font-mono text-xs font-normal text-zinc-400">
-                  {searchResults.length}
-                </span>
-              )}
             </h2>
+            <div className="flex items-center gap-1 rounded-full border border-white/10 bg-black/30 p-0.5">
+              <button
+                type="button"
+                onClick={() => setSearchTab('tracks')}
+                className={`rounded-full px-3 py-1 text-[11px] font-semibold transition-colors ${
+                  searchTab === 'tracks' ? 'bg-white/[0.14] text-white' : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Треки{searchResults.length > 0 ? ` (${searchResults.length})` : ''}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSearchTab('playlists')}
+                className={`rounded-full px-3 py-1 text-[11px] font-semibold transition-colors ${
+                  searchTab === 'playlists' ? 'bg-white/[0.14] text-white' : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Плейлисты{playlistSearchResults.length > 0 ? ` (${playlistSearchResults.length})` : ''}
+              </button>
+            </div>
           </div>
 
-          {searchError && (
-            <div className="mb-3 rounded-xl border border-red-500/30 bg-red-500/12 px-3 py-2 text-xs text-red-200">
-              {searchError}
-            </div>
-          )}
+          {searchTab === 'tracks' ? (
+            <>
+              {searchError && (
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/12 px-3 py-2 text-xs text-amber-100">
+                  <span>{searchError}</span>
+                  {(source === 'soundcloud' || source === 'youtube') && (
+                    <button
+                      type="button"
+                      onClick={() => setSource('yandex')}
+                      className="shrink-0 rounded-lg bg-white/15 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/25"
+                    >
+                      Искать в Яндекс Музыке
+                    </button>
+                  )}
+                </div>
+              )}
 
-          {searching && searchResults.length === 0 ? (
+              {searching && searchResults.length === 0 ? (
+                <div className="flex items-center justify-center gap-2 py-12 text-xs text-zinc-400">
+                  <Loader2 className="h-4 w-4 animate-spin text-violet-300" />
+                  <span>Ищем треки…</span>
+                </div>
+              ) : searchResults.length === 0 ? (
+                <div className="py-10 text-center text-xs text-zinc-500">
+                  Ничего не найдено — попробуйте другой запрос или источник.
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {searchResults.map((item, idx) => (
+                    <DiscoverTrackRow
+                      key={item.key}
+                      item={item}
+                      index={idx}
+                      contextList={searchResults}
+                      contextLabel={`Поиск: ${query.trim()}`}
+                    />
+                  ))}
+                </div>
+              )}
+            </>
+          ) : playlistSearching && playlistSearchResults.length === 0 ? (
             <div className="flex items-center justify-center gap-2 py-12 text-xs text-zinc-400">
               <Loader2 className="h-4 w-4 animate-spin text-violet-300" />
-              <span>Ищем треки…</span>
+              <span>Ищем плейлисты…</span>
             </div>
-          ) : searchResults.length === 0 ? (
+          ) : playlistSearchResults.length === 0 ? (
             <div className="py-10 text-center text-xs text-zinc-500">
-              Ничего не найдено — попробуйте другой запрос или источник.
+              Плейлисты по запросу не найдены — попробуйте другое название.
             </div>
           ) : (
-            <div className="space-y-1.5">
-              {searchResults.map((item, idx) => (
-                <DiscoverTrackRow
-                  key={item.key}
-                  item={item}
-                  index={idx}
-                  contextList={searchResults}
-                  contextLabel={`Поиск: ${query.trim()}`}
+            <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4">
+              {playlistSearchResults.map((pl) => (
+                <DiscoverPlaylistCard
+                  key={pl.id}
+                  playlist={pl}
+                  onOpen={(p) => void openPlaylist(p)}
+                  onPlay={(p) => void playPlaylist(p)}
                 />
               ))}
             </div>
@@ -323,16 +632,18 @@ export function DiscoverView(): React.JSX.Element {
                 </div>
                 <h2 className="text-2xl font-bold text-white">Моя волна</h2>
                 <p className="mt-1 max-w-lg text-xs text-zinc-300/85">
-                  {waveBasedOn.length > 0
-                    ? `На основе: ${waveBasedOn.join(' • ')}`
-                    : 'Подбираем треки по вашей истории и избранному'}
+                  {waveLoading && waveBasedOn.length === 0
+                    ? 'Подбираем свежую волну…'
+                    : waveBasedOn.length > 0
+                      ? `На основе: ${waveBasedOn.join(' • ')}`
+                      : 'Подбираем треки по вашей истории и избранному'}
                 </p>
               </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   disabled={waveLoading}
-                  onClick={() => void loadWave(waveMood)}
+                  onClick={() => void loadWave(waveMood, true)}
                   title="Обновить подборку"
                   className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/30 text-zinc-200 hover:bg-black/50 disabled:opacity-50"
                 >
@@ -374,6 +685,56 @@ export function DiscoverView(): React.JSX.Element {
                 </button>
               ))}
             </div>
+          </div>
+
+          {/* SoundCloud-style Recommended Playlists & Mixes */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-3 px-1">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <ListMusic className="h-4 w-4 text-violet-300" />
+                  <h2 className="text-base font-bold text-white">Плейлисты и миксы для вас</h2>
+                </div>
+                <p className="mt-0.5 text-[11px] text-zinc-400">
+                  Подборки в стиле SoundCloud по вашей библиотеке и настроению
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={mixesLoading}
+                onClick={() => void loadMixes(true)}
+                title="Обновить миксы"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-zinc-300 transition-colors hover:bg-white/[0.1] disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${mixesLoading ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+
+            {mixesLoading && mixes.length === 0 ? (
+              <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <div
+                    key={i}
+                    className="animate-pulse rounded-2xl border border-white/[0.05] bg-white/[0.03] p-2.5"
+                  >
+                    <div className="aspect-square w-full rounded-xl bg-white/[0.06]" />
+                    <div className="mt-2.5 h-3 w-3/4 rounded bg-white/[0.08]" />
+                    <div className="mt-1.5 h-2.5 w-full rounded bg-white/[0.05]" />
+                  </div>
+                ))}
+              </div>
+            ) : mixes.length > 0 ? (
+              <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4">
+                {mixes.map((pl) => (
+                  <DiscoverPlaylistCard
+                    key={pl.id}
+                    playlist={pl}
+                    onOpen={(p) => void openPlaylist(p)}
+                    onPlay={(p) => void playPlaylist(p)}
+                  />
+                ))}
+              </div>
+            ) : null}
           </div>
 
           {/* Section Switcher: Wave vs Charts */}

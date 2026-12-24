@@ -92,7 +92,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
         tunnel_service.stop_tunnel()
 
 
-app = FastAPI(title="Soundlex Backend", version="0.6.0", lifespan=lifespan)
+app = FastAPI(title="Soundlex Backend", version="0.7.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -1547,16 +1547,27 @@ async def save_remote_track(payload: SaveRemoteTrackRequest) -> dict:
 # --- Discover, Charts, My Wave & Streaming Proxy (local only) ---
 from services.discover_service import (
     get_charts as discover_get_charts,
+    get_discover_playlist_tracks as discover_get_playlist_tracks,
     get_recommendations as discover_get_recommendations,
+    get_recommended_playlists as discover_get_mixes,
     get_stream_entry as discover_get_stream_entry,
     resolve_stream as discover_resolve_stream,
     search_discover as discover_search_tracks,
+    search_discover_playlists as discover_search_playlists,
 )
 
 
 class DiscoverRecommendRequest(BaseModel):
     mood: str | None = None
     limit: int = 24
+    force_refresh: bool = False
+
+
+class SaveDiscoverPlaylistRequest(BaseModel):
+    name: str
+    cover_url: str | None = None
+    source_url: str | None = None
+    tracks: list[dict]
 
 
 class DiscoverStreamRequest(BaseModel):
@@ -1612,10 +1623,77 @@ async def api_discover_recommendations(payload: DiscoverRecommendRequest) -> dic
             limit=payload.limit,
             proxy=settings.get("proxy") or None,
             yandex_token=settings.get("yandex_token") or None,
+            force_refresh=payload.force_refresh,
         )
         return data
     except Exception as exc:
         raise HTTPException(status_code=502, detail=format_user_error(exc)) from exc
+
+
+@app.get("/api/discover/mixes")
+async def api_discover_mixes(force: int = 0) -> dict:
+    settings = load_settings()
+    try:
+        playlists = await asyncio.to_thread(
+            discover_get_mixes,
+            proxy=settings.get("proxy") or None,
+            yandex_token=settings.get("yandex_token") or None,
+            force_refresh=bool(force),
+        )
+        return {"playlists": playlists}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=format_user_error(exc)) from exc
+
+
+@app.get("/api/discover/search-playlists")
+async def api_discover_search_playlists(q: str = "", limit: int = 12) -> dict:
+    if not q.strip():
+        return {"playlists": []}
+    settings = load_settings()
+    try:
+        playlists = await asyncio.to_thread(
+            discover_search_playlists,
+            q,
+            limit=limit,
+            proxy=settings.get("proxy") or None,
+            yandex_token=settings.get("yandex_token") or None,
+        )
+        return {"playlists": playlists}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=format_user_error(exc)) from exc
+
+
+@app.get("/api/discover/playlist-tracks")
+async def api_discover_playlist_tracks(owner: str = "", kind: str = "") -> dict:
+    if not owner.strip() or not kind.strip():
+        raise HTTPException(status_code=400, detail="Не указаны owner/kind плейлиста")
+    settings = load_settings()
+    try:
+        return await asyncio.to_thread(
+            discover_get_playlist_tracks,
+            owner,
+            kind,
+            proxy=settings.get("proxy") or None,
+            yandex_token=settings.get("yandex_token") or None,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=format_user_error(exc)) from exc
+
+
+@app.post("/api/discover/save-playlist")
+async def api_discover_save_playlist(payload: SaveDiscoverPlaylistRequest) -> dict:
+    try:
+        return await asyncio.to_thread(
+            queue_manager.submit_discover_playlist,
+            name=payload.name,
+            tracks=payload.tracks,
+            cover_url=payload.cover_url,
+            source_url=payload.source_url,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=format_user_error(exc)) from exc
 
 
 @app.post("/api/discover/resolve-stream")

@@ -8,6 +8,7 @@ import sqlite3
 import threading
 import time
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote_plus
@@ -55,6 +56,7 @@ def _ym_direct_url(client: httpx.Client, track_id: str) -> str | None:
     sign = hashlib.md5(f"{YM_SIGN_SALT}{path_val[1:]}{s_val}".encode("utf-8")).hexdigest()
     return f"https://{host}/get-mp3/{sign}/{ts}{path_val}"
 
+
 MOOD_QUERIES: dict[str, tuple[str, str]] = {
     "phonk": ("Phonk", "phonk drift"),
     "slowed": ("Slowed + Reverb", "slowed reverb"),
@@ -68,11 +70,36 @@ MOOD_QUERIES: dict[str, tuple[str, str]] = {
 
 _CACHE_LOCK = threading.Lock()
 _CHART_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_SEARCH_CACHE: dict[tuple[str, str, int], tuple[float, list[dict[str, Any]]]] = {}
+_WAVE_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_MIXES_CACHE: tuple[float, list[dict[str, Any]]] | None = None
+_PL_SEARCH_CACHE: dict[tuple[str, int], tuple[float, list[dict[str, Any]]]] = {}
+_PL_TRACKS_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _STREAM_CACHE: dict[str, dict[str, Any]] = {}
 _STREAM_BY_ID: dict[str, dict[str, Any]] = {}
+_HOST_COOLDOWN: dict[tuple[str, str], float] = {}
 
 _CHART_TTL_SEC = 600.0
+_SEARCH_TTL_SEC = 300.0
+_WAVE_TTL_SEC = 600.0
+_MIXES_TTL_SEC = 600.0
+_PL_SEARCH_TTL_SEC = 300.0
+_PL_TRACKS_TTL_SEC = 600.0
 _STREAM_TTL_SEC = 1200.0
+_HOST_COOLDOWN_SEC = 300.0
+
+
+def _is_host_in_cooldown(host: str, proxy: str | None) -> bool:
+    key = (host, (proxy or "").strip())
+    with _CACHE_LOCK:
+        until = _HOST_COOLDOWN.get(key, 0.0)
+        return until > time.time()
+
+
+def _mark_host_cooldown(host: str, proxy: str | None, sec: float = _HOST_COOLDOWN_SEC) -> None:
+    key = (host, (proxy or "").strip())
+    with _CACHE_LOCK:
+        _HOST_COOLDOWN[key] = time.time() + sec
 
 
 def _norm_key(artist: str, title: str) -> str:
@@ -103,10 +130,10 @@ def _get_library_keys() -> set[str]:
     return keys
 
 
-def _mark_in_library(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    lib = _get_library_keys()
+def _mark_in_library(items: list[dict[str, Any]], lib: set[str] | None = None) -> list[dict[str, Any]]:
+    lib_keys = lib if lib is not None else _get_library_keys()
     for it in items:
-        it["in_library"] = _norm_key(it.get("artist", ""), it.get("title", "")) in lib
+        it["in_library"] = _norm_key(it.get("artist", ""), it.get("title", "")) in lib_keys
     return items
 
 
@@ -155,20 +182,20 @@ def _normalize_ym_track(obj: dict[str, Any], default_album: str = "Яндекс 
     }
 
 
-def _make_client(proxy: str | None = None, yandex_token: str | None = None, timeout: float = 10.0) -> httpx.Client:
+def _make_client(proxy: str | None = None, yandex_token: str | None = None, timeout: float = 6.5) -> httpx.Client:
     headers = dict(YM_HEADERS)
     if yandex_token and yandex_token.strip():
         headers["Authorization"] = f"OAuth {yandex_token.strip()}"
     return httpx.Client(
         headers=headers,
         follow_redirects=True,
-        timeout=httpx.Timeout(timeout, connect=6.0),
+        timeout=httpx.Timeout(timeout, connect=3.5),
         proxy=(proxy or "").strip() or None,
     )
 
 
 def _search_yandex(query: str, limit: int = 20, proxy: str | None = None, yandex_token: str | None = None) -> list[dict[str, Any]]:
-    with _make_client(proxy=proxy, yandex_token=yandex_token, timeout=8.0) as client:
+    with _make_client(proxy=proxy, yandex_token=yandex_token, timeout=6.5) as client:
         r = client.get(f"{YM_API_BASE}/search", params={"type": "track", "text": query, "page": 0})
         r.raise_for_status()
         payload = r.json()
@@ -183,10 +210,49 @@ def _search_yandex(query: str, limit: int = 20, proxy: str | None = None, yandex
     return out
 
 
+def _search_deezer(query: str, limit: int = 20, proxy: str | None = None) -> list[dict[str, Any]]:
+    with httpx.Client(
+        follow_redirects=True,
+        timeout=httpx.Timeout(6.0, connect=3.5),
+        proxy=(proxy or "").strip() or None,
+    ) as client:
+        r = client.get(
+            "https://api.deezer.com/search",
+            params={"q": query, "limit": limit},
+        )
+        r.raise_for_status()
+        payload = r.json()
+    out: list[dict[str, Any]] = []
+    for row in payload.get("data") or []:
+        title = str(row.get("title") or "").strip()
+        artist = str((row.get("artist") or {}).get("name") or "").strip()
+        if not title or not artist:
+            continue
+        album_obj = row.get("album") or {}
+        cover = album_obj.get("cover_xl") or album_obj.get("cover_big") or album_obj.get("cover_medium")
+        tid = str(row.get("id") or "")
+        out.append({
+            "key": _make_track_key("deezer", artist, title, tid or None),
+            "title": title,
+            "artist": artist,
+            "album": str(album_obj.get("title") or "Single").strip(),
+            "duration": float(row.get("duration") or 0.0),
+            "cover_url": cover if isinstance(cover, str) and cover.startswith("http") else None,
+            "source": "deezer",
+            "ym_id": None,
+            "download_url": f"https://music.yandex.ru/search?text={quote_plus(artist + ' ' + title)}",
+            "stream_query": f"{artist} - {title}",
+            "in_library": False,
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
 def _search_itunes(query: str, limit: int = 20, proxy: str | None = None) -> list[dict[str, Any]]:
     with httpx.Client(
         follow_redirects=True,
-        timeout=httpx.Timeout(8.0, connect=6.0),
+        timeout=httpx.Timeout(6.5, connect=3.5),
         proxy=(proxy or "").strip() or None,
     ) as client:
         r = client.get(
@@ -234,14 +300,15 @@ def _detect_js_runtimes() -> dict[str, dict[str, str]]:
 
 
 def _base_ydl_opts(proxy: str | None = None) -> dict[str, Any]:
+    has_proxy = bool(proxy and proxy.strip())
     opts: dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
         "noprogress": True,
         "noplaylist": True,
-        "socket_timeout": 10,
-        "retries": 1,
-        "extractor_retries": 1,
+        "socket_timeout": 8 if has_proxy else 5,
+        "retries": 1 if has_proxy else 0,
+        "extractor_retries": 1 if has_proxy else 0,
         "geo_bypass": True,
     }
     js = _detect_js_runtimes()
@@ -250,12 +317,12 @@ def _base_ydl_opts(proxy: str | None = None) -> dict[str, Any]:
     ffmpeg = find_ffmpeg()
     if ffmpeg:
         opts["ffmpeg_location"] = ffmpeg
-    if proxy and proxy.strip():
-        opts["proxy"] = proxy.strip()
+    if has_proxy:
+        opts["proxy"] = proxy.strip()  # type: ignore[union-attr]
     return opts
 
 
-def _search_ytdlp(prefix: str, source_name: str, query: str, limit: int = 16, proxy: str | None = None) -> list[dict[str, Any]]:
+def _search_ytdlp(prefix: str, source_name: str, query: str, limit: int = 12, proxy: str | None = None) -> list[dict[str, Any]]:
     opts = _base_ydl_opts(proxy=proxy)
     opts["extract_flat"] = True
     out: list[dict[str, Any]] = []
@@ -311,21 +378,54 @@ def search_discover(
         return []
     src = (source or "yandex").strip().lower()
     safe_limit = max(1, min(40, int(limit or 20)))
+    cache_key = (src, q.lower(), safe_limit)
+    now = time.time()
+
+    with _CACHE_LOCK:
+        cached = _SEARCH_CACHE.get(cache_key)
+        if cached and (now - cached[0]) < _SEARCH_TTL_SEC:
+            return _mark_in_library([dict(x) for x in cached[1]])
 
     items: list[dict[str, Any]] = []
     if src == "yandex":
         try:
             items = _search_yandex(q, limit=safe_limit, proxy=proxy, yandex_token=yandex_token)
         except Exception:
-            items = _search_itunes(q, limit=safe_limit, proxy=proxy)
+            items = _search_deezer(q, limit=safe_limit, proxy=proxy)
+    elif src == "deezer":
+        items = _search_deezer(q, limit=safe_limit, proxy=proxy)
     elif src == "itunes":
         items = _search_itunes(q, limit=safe_limit, proxy=proxy)
-    elif src == "soundcloud":
-        items = _search_ytdlp("scsearch", "soundcloud", q, limit=min(safe_limit, 18), proxy=proxy)
-    elif src == "youtube":
-        items = _search_ytdlp("ytsearch", "youtube", q, limit=min(safe_limit, 18), proxy=proxy)
+    elif src in ("soundcloud", "youtube"):
+        prefix = "scsearch" if src == "soundcloud" else "ytsearch"
+        clean_proxy = (proxy or "").strip() or None
+        if not clean_proxy and _is_host_in_cooldown(src, clean_proxy):
+            raise RuntimeError(
+                "SoundCloud/YouTube недоступны с текущего IP без VPN/прокси. "
+                "Переключитесь на Яндекс Музыку или Deezer — они работают мгновенно."
+            )
+        try:
+            items = _search_ytdlp(prefix, src, q, limit=min(safe_limit, 12), proxy=clean_proxy)
+        except Exception:
+            if not clean_proxy:
+                _mark_host_cooldown(src, clean_proxy)
+                raise RuntimeError(
+                    "SoundCloud/YouTube недоступны с текущего IP без VPN/прокси. "
+                    "Переключитесь на Яндекс Музыку или Deezer — они работают мгновенно."
+                )
+            raise
+        if not items and not clean_proxy:
+            _mark_host_cooldown(src, clean_proxy)
+            raise RuntimeError(
+                "SoundCloud/YouTube недоступны с текущего IP без VPN/прокси. "
+                "Переключитесь на Яндекс Музыку или Deezer — они работают мгновенно."
+            )
     else:
         items = _search_yandex(q, limit=safe_limit, proxy=proxy, yandex_token=yandex_token)
+
+    if items:
+        with _CACHE_LOCK:
+            _SEARCH_CACHE[cache_key] = (now, [dict(x) for x in items])
 
     return _mark_in_library(items)
 
@@ -343,7 +443,7 @@ def get_charts(region: str = "ru", limit: int = 30, proxy: str | None = None) ->
     items: list[dict[str, Any]] = []
     if reg == "ru":
         try:
-            with _make_client(proxy=proxy, timeout=10.0) as client:
+            with _make_client(proxy=proxy, timeout=6.5) as client:
                 r = client.get(f"{YM_API_BASE}/landing3/chart")
                 r.raise_for_status()
                 raw_tracks = r.json().get("result", {}).get("chart", {}).get("tracks") or []
@@ -360,7 +460,7 @@ def get_charts(region: str = "ru", limit: int = 30, proxy: str | None = None) ->
         try:
             with httpx.Client(
                 follow_redirects=True,
-                timeout=httpx.Timeout(10.0, connect=6.0),
+                timeout=httpx.Timeout(6.5, connect=3.5),
                 proxy=(proxy or "").strip() or None,
             ) as client:
                 r = client.get("https://api.deezer.com/chart/0/tracks", params={"limit": 50})
@@ -381,7 +481,7 @@ def get_charts(region: str = "ru", limit: int = 30, proxy: str | None = None) ->
                     "album": str(album_obj.get("title") or "Топ чарт Мир").strip(),
                     "duration": float(row.get("duration") or 0.0),
                     "cover_url": cover if isinstance(cover, str) and cover.startswith("http") else None,
-                    "source": "itunes",
+                    "source": "deezer",
                     "ym_id": None,
                     "download_url": f"https://music.yandex.ru/search?text={quote_plus(artist + ' ' + title)}",
                     "stream_query": f"{artist} - {title}",
@@ -397,7 +497,7 @@ def get_charts(region: str = "ru", limit: int = 30, proxy: str | None = None) ->
     return _mark_in_library([dict(x) for x in items[:safe_limit]])
 
 
-def _get_user_seed_tracks(limit: int = 4) -> list[tuple[str, str]]:
+def _get_user_seed_tracks(limit: int = 3) -> list[tuple[str, str]]:
     seeds: list[tuple[str, str]] = []
     try:
         if not Path(DB_PATH).exists():
@@ -431,58 +531,134 @@ def _get_user_seed_tracks(limit: int = 4) -> list[tuple[str, str]]:
     return seeds
 
 
+def _get_user_top_artists(limit: int = 3) -> list[tuple[str, str]]:
+    artists: list[tuple[str, str]] = []
+    try:
+        if not Path(DB_PATH).exists():
+            return artists
+        conn = sqlite3.connect(str(DB_PATH), timeout=2.0)
+        try:
+            cur = conn.execute(
+                """
+                SELECT
+                    t.artist,
+                    MAX(t.title) AS sample_title,
+                    COALESCE(SUM(ph.seconds_listened), 0) AS total_sec,
+                    MAX(t.is_favorite) AS fav,
+                    COUNT(DISTINCT t.id) AS cnt
+                FROM tracks t
+                LEFT JOIN play_history ph ON ph.track_id = t.id
+                WHERE t.artist IS NOT NULL
+                  AND trim(t.artist) != ''
+                  AND lower(trim(t.artist)) != 'unknown artist'
+                GROUP BY lower(trim(t.artist))
+                ORDER BY total_sec DESC, fav DESC, cnt DESC
+                LIMIT ?
+                """,
+                (max(1, int(limit)),),
+            )
+            for artist, sample_title, *_ in cur.fetchall():
+                a = str(artist or "").strip()
+                t = str(sample_title or "").strip()
+                if a:
+                    artists.append((a, t))
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    return artists
+
+
+def _fetch_seed_similar(
+    artist: str,
+    title: str,
+    proxy: str | None = None,
+    yandex_token: str | None = None,
+) -> tuple[str | None, list[dict[str, Any]]]:
+    try:
+        with _make_client(proxy=proxy, yandex_token=yandex_token, timeout=6.0) as client:
+            sr = client.get(
+                f"{YM_API_BASE}/search",
+                params={"type": "track", "text": f"{artist} {title}", "page": 0},
+            )
+            if sr.status_code != 200:
+                return None, []
+            found = sr.json().get("result", {}).get("tracks", {}).get("results") or []
+            if not found:
+                return None, []
+            seed_id = str(found[0].get("id") or "").split(":", 1)[0]
+            if not seed_id:
+                return None, []
+            sim_r = client.get(f"{YM_API_BASE}/tracks/{seed_id}/similar")
+            if sim_r.status_code != 200:
+                return f"{artist} — {title}", []
+            sim_tracks = sim_r.json().get("result", {}).get("similarTracks") or []
+            out: list[dict[str, Any]] = []
+            for st in sim_tracks:
+                norm = _normalize_ym_track(st, default_album="Моя волна")
+                if norm:
+                    out.append(norm)
+            return f"{artist} — {title}", out
+    except Exception:
+        return None, []
+
+
 def get_recommendations(
     mood: str | None = None,
     limit: int = 24,
     proxy: str | None = None,
     yandex_token: str | None = None,
+    force_refresh: bool = False,
 ) -> dict[str, Any]:
     safe_limit = max(6, min(40, int(limit or 24)))
     mood_key = (mood or "personal").strip().lower()
+    now = time.time()
+
+    if not force_refresh:
+        with _CACHE_LOCK:
+            cached = _WAVE_CACHE.get(mood_key)
+            if cached and (now - cached[0]) < _WAVE_TTL_SEC:
+                payload = cached[1]
+                tracks_copy = _mark_in_library([dict(x) for x in payload["tracks"][:safe_limit]])
+                return {
+                    "tracks": tracks_copy,
+                    "based_on": list(payload["based_on"]),
+                    "mood": mood_key,
+                }
 
     if mood_key in MOOD_QUERIES:
         label, query = MOOD_QUERIES[mood_key]
         tracks = search_discover(query, source="yandex", limit=safe_limit, proxy=proxy, yandex_token=yandex_token)
         random.shuffle(tracks)
-        return {"tracks": tracks[:safe_limit], "based_on": [label], "mood": mood_key}
+        result = {"tracks": tracks[:safe_limit], "based_on": [label], "mood": mood_key}
+        if tracks:
+            with _CACHE_LOCK:
+                _WAVE_CACHE[mood_key] = (now, {"tracks": [dict(x) for x in tracks], "based_on": [label]})
+        return result
 
-    # Personalized «Моя волна» based on play history & favorites
+    # Personalized «Моя волна» — parallelize seed lookups
     seeds = _get_user_seed_tracks(limit=3)
     collected: list[dict[str, Any]] = []
     seen_keys: set[str] = set()
     based_on: list[str] = []
 
     if seeds:
-        try:
-            with _make_client(proxy=proxy, yandex_token=yandex_token, timeout=8.0) as client:
-                for artist, title in seeds:
-                    try:
-                        sr = client.get(
-                            f"{YM_API_BASE}/search",
-                            params={"type": "track", "text": f"{artist} {title}", "page": 0},
-                        )
-                        if sr.status_code != 200:
-                            continue
-                        found = sr.json().get("result", {}).get("tracks", {}).get("results") or []
-                        if not found:
-                            continue
-                        seed_id = str(found[0].get("id") or "").split(":", 1)[0]
-                        if not seed_id:
-                            continue
-                        based_on.append(f"{artist} — {title}")
-                        sim_r = client.get(f"{YM_API_BASE}/tracks/{seed_id}/similar")
-                        if sim_r.status_code != 200:
-                            continue
-                        sim_tracks = sim_r.json().get("result", {}).get("similarTracks") or []
-                        for st in sim_tracks:
-                            norm = _normalize_ym_track(st, default_album="Моя волна")
-                            if norm and norm["key"] not in seen_keys:
-                                seen_keys.add(norm["key"])
-                                collected.append(norm)
-                    except Exception:
-                        continue
-        except Exception:
-            pass
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            futures = [
+                pool.submit(_fetch_seed_similar, artist, title, proxy, yandex_token)
+                for artist, title in seeds
+            ]
+            for fut in as_completed(futures):
+                try:
+                    label, sim_list = fut.result()
+                except Exception:
+                    continue
+                if label:
+                    based_on.append(label)
+                for norm in sim_list:
+                    if norm["key"] not in seen_keys:
+                        seen_keys.add(norm["key"])
+                        collected.append(norm)
 
     if len(collected) < safe_limit:
         chart = get_charts(region="ru", limit=30, proxy=proxy)
@@ -496,10 +672,439 @@ def get_recommendations(
             based_on = ["Топ чарт РФ"]
 
     random.shuffle(collected)
+    marked = _mark_in_library(collected)
+    if marked:
+        with _CACHE_LOCK:
+            _WAVE_CACHE[mood_key] = (now, {"tracks": [dict(x) for x in marked], "based_on": based_on[:3]})
     return {
-        "tracks": _mark_in_library(collected[:safe_limit]),
+        "tracks": marked[:safe_limit],
         "based_on": based_on[:3],
         "mood": "personal",
+    }
+
+
+def _collect_covers_and_meta(tracks: list[dict[str, Any]]) -> tuple[list[str], float, str]:
+    covers: list[str] = []
+    seen_cov: set[str] = set()
+    total_dur = 0.0
+    artists: list[str] = []
+    seen_art: set[str] = set()
+    for t in tracks:
+        cov = t.get("cover_url")
+        if isinstance(cov, str) and cov.startswith("http") and cov not in seen_cov:
+            seen_cov.add(cov)
+            if len(covers) < 4:
+                covers.append(cov)
+        total_dur += float(t.get("duration") or 0.0)
+        art = str(t.get("artist") or "").split(",")[0].strip()
+        if art and art.lower() not in seen_art and art.lower() != "unknown artist":
+            seen_art.add(art.lower())
+            if len(artists) < 3:
+                artists.append(art)
+    subtitle = ", ".join(artists) + (" и др." if len(tracks) > len(artists) and artists else "")
+    return covers, round(total_dur, 1), subtitle
+
+
+def _build_playlist_obj(
+    *,
+    pid: str,
+    title: str,
+    tag: str,
+    kind: str,
+    tracks: list[dict[str, Any]],
+    subtitle_override: str | None = None,
+    source_url: str | None = None,
+    owner_uid: str | None = None,
+    playlist_kind: str | None = None,
+) -> dict[str, Any]:
+    covers, total_dur, auto_sub = _collect_covers_and_meta(tracks)
+    return {
+        "id": pid,
+        "title": title,
+        "subtitle": subtitle_override or auto_sub or f"{len(tracks)} треков",
+        "tag": tag,
+        "kind": kind,
+        "covers": covers,
+        "track_count": len(tracks),
+        "total_duration": total_dur,
+        "source_url": source_url,
+        "owner_uid": owner_uid,
+        "playlist_kind": playlist_kind,
+        "tracks": tracks,
+    }
+
+
+def _build_artist_mix(
+    artist: str,
+    sample_title: str,
+    idx: int,
+    proxy: str | None = None,
+    yandex_token: str | None = None,
+) -> dict[str, Any] | None:
+    try:
+        artist_tracks: list[dict[str, Any]] = []
+        similar_tracks: list[dict[str, Any]] = []
+        with _make_client(proxy=proxy, yandex_token=yandex_token, timeout=6.0) as client:
+            # 1) Artist top tracks
+            ar = client.get(f"{YM_API_BASE}/search", params={"type": "artist", "text": artist, "page": 0})
+            if ar.status_code == 200:
+                a_results = ar.json().get("result", {}).get("artists", {}).get("results") or []
+                if a_results:
+                    aid = str(a_results[0].get("id") or "")
+                    if aid:
+                        tr_r = client.get(f"{YM_API_BASE}/artists/{aid}/tracks", params={"page-size": 10})
+                        if tr_r.status_code == 200:
+                            for raw in tr_r.json().get("result", {}).get("tracks") or []:
+                                norm = _normalize_ym_track(raw, default_album=f"Микс • {artist}")
+                                if norm:
+                                    artist_tracks.append(norm)
+
+            # 2) Similar tracks from sample title (or first artist track)
+            query_text = f"{artist} {sample_title}".strip()
+            sr = client.get(f"{YM_API_BASE}/search", params={"type": "track", "text": query_text, "page": 0})
+            if sr.status_code == 200:
+                t_results = sr.json().get("result", {}).get("tracks", {}).get("results") or []
+                if t_results:
+                    tid = str(t_results[0].get("id") or "").split(":", 1)[0]
+                    if tid:
+                        sim_r = client.get(f"{YM_API_BASE}/tracks/{tid}/similar")
+                        if sim_r.status_code == 200:
+                            for raw in sim_r.json().get("result", {}).get("similarTracks") or []:
+                                norm = _normalize_ym_track(raw, default_album=f"Микс • {artist}")
+                                if norm:
+                                    similar_tracks.append(norm)
+
+        # Interleave & deduplicate up to 20 tracks
+        combined: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        max_len = max(len(artist_tracks), len(similar_tracks))
+        for i in range(max_len):
+            for bucket in (artist_tracks, similar_tracks):
+                if i < len(bucket):
+                    t = bucket[i]
+                    if t["key"] not in seen:
+                        seen.add(t["key"])
+                        combined.append(t)
+                        if len(combined) >= 20:
+                            break
+            if len(combined) >= 20:
+                break
+
+        if len(combined) < 4:
+            return None
+        return _build_playlist_obj(
+            pid=f"mix-artist-{idx}",
+            title=f"Микс дня #{idx} • {artist}",
+            tag="Персональный микс",
+            kind="mix",
+            tracks=combined,
+        )
+    except Exception:
+        return None
+
+
+def _build_mood_mix(
+    mix_id: str,
+    title: str,
+    subtitle: str,
+    tag: str,
+    query: str,
+    proxy: str | None = None,
+    yandex_token: str | None = None,
+) -> dict[str, Any] | None:
+    try:
+        tracks = _search_yandex(query, limit=20, proxy=proxy, yandex_token=yandex_token)
+        if len(tracks) < 4:
+            return None
+        return _build_playlist_obj(
+            pid=mix_id,
+            title=title,
+            subtitle_override=subtitle,
+            tag=tag,
+            kind="mood",
+            tracks=tracks,
+        )
+    except Exception:
+        return None
+
+
+def get_recommended_playlists(
+    proxy: str | None = None,
+    yandex_token: str | None = None,
+    force_refresh: bool = False,
+) -> list[dict[str, Any]]:
+    global _MIXES_CACHE
+    now = time.time()
+    lib_keys = _get_library_keys()
+
+    if not force_refresh:
+        with _CACHE_LOCK:
+            if _MIXES_CACHE and (now - _MIXES_CACHE[0]) < _MIXES_TTL_SEC:
+                out: list[dict[str, Any]] = []
+                for pl in _MIXES_CACHE[1]:
+                    tracks_copy = _mark_in_library([dict(t) for t in (pl.get("tracks") or [])], lib_keys)
+                    out.append({**pl, "tracks": tracks_copy})
+                return out
+
+    top_artists = _get_user_top_artists(limit=3)
+    results_map: dict[str, dict[str, Any]] = {}
+
+    def _task_discovery() -> dict[str, Any] | None:
+        wave = get_recommendations(mood="personal", limit=30, proxy=proxy, yandex_token=yandex_token)
+        fresh = [t for t in (wave.get("tracks") or []) if not t.get("in_library")]
+        if len(fresh) < 8:
+            seen = {t["key"] for t in fresh}
+            for c in get_charts(region="ru", limit=30, proxy=proxy):
+                if not c.get("in_library") and c["key"] not in seen:
+                    seen.add(c["key"])
+                    fresh.append(c)
+                if len(fresh) >= 20:
+                    break
+        if len(fresh) < 4:
+            return None
+        return _build_playlist_obj(
+            pid="mix-discovery",
+            title="Открытия для тебя",
+            subtitle_override="Похожие треки, которых ещё нет в медиатеке",
+            tag="Открытия",
+            kind="mix",
+            tracks=fresh[:20],
+        )
+
+    def _task_chart(region: str, pid: str, title: str, subtitle: str) -> dict[str, Any] | None:
+        tr = get_charts(region=region, limit=30, proxy=proxy)
+        if len(tr) < 4:
+            return None
+        return _build_playlist_obj(
+            pid=pid,
+            title=title,
+            subtitle_override=subtitle,
+            tag="Чарт",
+            kind="chart",
+            tracks=tr,
+        )
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futs: dict[Any, str] = {}
+        for idx, (artist, sample_title) in enumerate(top_artists, start=1):
+            key = f"01_artist_{idx}"
+            futs[pool.submit(_build_artist_mix, artist, sample_title, idx, proxy, yandex_token)] = key
+        futs[pool.submit(_task_discovery)] = "02_discovery"
+        futs[
+            pool.submit(
+                _build_mood_mix,
+                "mix-slowed-lofi",
+                "Ночной Slowed & Lo-Fi",
+                "Атмосферные замедленные треки и chill-биты",
+                "Вайб",
+                "lofi slowed chill",
+                proxy,
+                yandex_token,
+            )
+        ] = "03_slowed"
+        futs[
+            pool.submit(
+                _build_mood_mix,
+                "mix-phonk-energy",
+                "Phonk & Энергия",
+                "Мощный драйв для игр, зала и ночи",
+                "Вайб",
+                "phonk drift",
+                proxy,
+                yandex_token,
+            )
+        ] = "04_phonk"
+        futs[pool.submit(_task_chart, "ru", "mix-chart-ru", "Топ-30 РФ", "Главные хиты чарта России прямо сейчас")] = "05_chart_ru"
+        futs[pool.submit(_task_chart, "global", "mix-chart-global", "Global Trending", "Самые популярные треки мира (Deezer)")] = "06_chart_global"
+
+        for fut in as_completed(futs):
+            slot = futs[fut]
+            try:
+                pl = fut.result()
+                if pl and len(pl.get("tracks") or []) >= 4:
+                    results_map[slot] = pl
+            except Exception:
+                continue
+
+    ordered = [results_map[k] for k in sorted(results_map.keys())]
+    for pl in ordered:
+        pl["tracks"] = _mark_in_library(pl.get("tracks") or [], lib_keys)
+
+    if ordered:
+        with _CACHE_LOCK:
+            _MIXES_CACHE = (now, ordered)
+    return ordered
+
+
+def _extract_ym_playlist_covers(cover_obj: Any) -> list[str]:
+    covers: list[str] = []
+    if not isinstance(cover_obj, dict):
+        return covers
+    items_uri = cover_obj.get("itemsUri")
+    if isinstance(items_uri, list):
+        for u in items_uri:
+            formatted = _ym_cover_uri(u, "600x600")
+            if formatted and formatted not in covers:
+                covers.append(formatted)
+            if len(covers) >= 4:
+                break
+    if not covers:
+        single = cover_obj.get("uri") or cover_obj.get("custom")
+        if isinstance(single, str):
+            formatted = _ym_cover_uri(single, "600x600")
+            if formatted:
+                covers.append(formatted)
+    return covers
+
+
+def search_discover_playlists(
+    query: str,
+    limit: int = 12,
+    proxy: str | None = None,
+    yandex_token: str | None = None,
+) -> list[dict[str, Any]]:
+    q = (query or "").strip()
+    if not q:
+        return []
+    safe_limit = max(1, min(24, int(limit or 12)))
+    cache_key = (q.lower(), safe_limit)
+    now = time.time()
+
+    with _CACHE_LOCK:
+        cached = _PL_SEARCH_CACHE.get(cache_key)
+        if cached and (now - cached[0]) < _PL_SEARCH_TTL_SEC:
+            return [dict(x) for x in cached[1]]
+
+    out: list[dict[str, Any]] = []
+    try:
+        with _make_client(proxy=proxy, yandex_token=yandex_token, timeout=6.5) as client:
+            r = client.get(f"{YM_API_BASE}/search", params={"type": "playlist", "text": q, "page": 0})
+            r.raise_for_status()
+            raw_playlists = r.json().get("result", {}).get("playlists", {}).get("results") or []
+    except Exception:
+        return []
+
+    for p in raw_playlists:
+        if not isinstance(p, dict):
+            continue
+        uid = p.get("uid")
+        kind = p.get("kind")
+        title = str(p.get("title") or "").strip()
+        if not uid or not kind or not title:
+            continue
+        owner = p.get("owner") if isinstance(p.get("owner"), dict) else {}
+        owner_login = str(owner.get("login") or "").strip()
+        owner_name = str(owner.get("name") or owner_login or "Яндекс Музыка").strip()
+        track_count = int(p.get("trackCount") or 0)
+        duration_sec = round(float(p.get("durationMs") or 0) / 1000.0, 1)
+        covers = _extract_ym_playlist_covers(p.get("cover"))
+        if not covers and p.get("ogImage"):
+            og = _ym_cover_uri(p.get("ogImage"), "600x600")
+            if og:
+                covers = [og]
+        source_url = (
+            f"https://music.yandex.ru/users/{owner_login}/playlists/{kind}"
+            if owner_login
+            else None
+        )
+        out.append({
+            "id": f"ym-pl-{uid}-{kind}",
+            "title": title,
+            "subtitle": owner_name,
+            "tag": "Плейлист",
+            "kind": "yandex_playlist",
+            "covers": covers,
+            "track_count": track_count,
+            "total_duration": duration_sec,
+            "source_url": source_url,
+            "owner_uid": str(uid),
+            "playlist_kind": str(kind),
+            "tracks": [],
+        })
+        if len(out) >= safe_limit:
+            break
+
+    if out:
+        with _CACHE_LOCK:
+            _PL_SEARCH_CACHE[cache_key] = (now, [dict(x) for x in out])
+    return out
+
+
+def get_discover_playlist_tracks(
+    owner_uid: str,
+    playlist_kind: str,
+    proxy: str | None = None,
+    yandex_token: str | None = None,
+) -> dict[str, Any]:
+    uid = str(owner_uid or "").strip()
+    kind = str(playlist_kind or "").strip()
+    if not uid or not kind:
+        raise ValueError("Не указаны параметры плейлиста")
+
+    cache_key = f"{uid}:{kind}"
+    now = time.time()
+    lib_keys = _get_library_keys()
+
+    with _CACHE_LOCK:
+        cached = _PL_TRACKS_CACHE.get(cache_key)
+        if cached and (now - cached[0]) < _PL_TRACKS_TTL_SEC:
+            pl = cached[1]
+            return {
+                **pl,
+                "tracks": _mark_in_library([dict(t) for t in (pl.get("tracks") or [])], lib_keys),
+            }
+
+    with _make_client(proxy=proxy, yandex_token=yandex_token, timeout=8.0) as client:
+        r = client.get(f"{YM_API_BASE}/users/{uid}/playlists/{kind}")
+        r.raise_for_status()
+        res = r.json().get("result") or {}
+
+    title = str(res.get("title") or "Плейлист").strip()
+    owner = res.get("owner") if isinstance(res.get("owner"), dict) else {}
+    owner_login = str(owner.get("login") or "").strip()
+    owner_name = str(owner.get("name") or owner_login or "Яндекс Музыка").strip()
+    tracks: list[dict[str, Any]] = []
+    for raw in (res.get("tracks") or [])[:60]:
+        norm = _normalize_ym_track(raw, default_album=title)
+        if norm:
+            tracks.append(norm)
+
+    covers = _extract_ym_playlist_covers(res.get("cover"))
+    if len(covers) < 4:
+        tr_covers, _, _ = _collect_covers_and_meta(tracks)
+        for c in tr_covers:
+            if c not in covers:
+                covers.append(c)
+            if len(covers) >= 4:
+                break
+
+    total_dur = round(sum(float(t.get("duration") or 0.0) for t in tracks), 1)
+    source_url = (
+        f"https://music.yandex.ru/users/{owner_login}/playlists/{kind}"
+        if owner_login
+        else None
+    )
+    payload = {
+        "id": f"ym-pl-{uid}-{kind}",
+        "title": title,
+        "subtitle": owner_name,
+        "tag": "Плейлист",
+        "kind": "yandex_playlist",
+        "covers": covers,
+        "track_count": len(tracks),
+        "total_duration": total_dur,
+        "source_url": source_url,
+        "owner_uid": uid,
+        "playlist_kind": kind,
+        "tracks": tracks,
+    }
+    if tracks:
+        with _CACHE_LOCK:
+            _PL_TRACKS_CACHE[cache_key] = (now, payload)
+
+    return {
+        **payload,
+        "tracks": _mark_in_library([dict(t) for t in tracks], lib_keys),
     }
 
 
@@ -538,14 +1143,45 @@ def _extract_direct_with_ytdlp(target: str, proxy: str | None = None) -> dict[st
         "headers": {str(k): str(v) for k, v in http_headers.items()},
         "content_type": ctype,
         "duration": float(entry.get("duration") or 0.0),
+        "is_preview": False,
     }
+
+
+def _resolve_deezer_preview(query: str, proxy: str | None = None) -> dict[str, Any] | None:
+    try:
+        with httpx.Client(
+            follow_redirects=True,
+            timeout=httpx.Timeout(4.0, connect=2.5),
+            proxy=(proxy or "").strip() or None,
+        ) as client:
+            r = client.get(
+                "https://api.deezer.com/search",
+                params={"q": query, "limit": 1},
+            )
+            if r.status_code != 200:
+                return None
+            data = r.json().get("data") or []
+            if not data:
+                return None
+            preview = data[0].get("preview")
+            if not isinstance(preview, str) or not preview.startswith("http"):
+                return None
+            return {
+                "url": preview,
+                "headers": {},
+                "content_type": "audio/mpeg",
+                "duration": 30.0,
+                "is_preview": True,
+            }
+    except Exception:
+        return None
 
 
 def _resolve_itunes_preview(query: str, proxy: str | None = None) -> dict[str, Any] | None:
     try:
         with httpx.Client(
             follow_redirects=True,
-            timeout=httpx.Timeout(6.0, connect=4.0),
+            timeout=httpx.Timeout(4.5, connect=2.8),
             proxy=(proxy or "").strip() or None,
         ) as client:
             r = client.get(
@@ -565,6 +1201,7 @@ def _resolve_itunes_preview(query: str, proxy: str | None = None) -> dict[str, A
                 "headers": {},
                 "content_type": "audio/mp4",
                 "duration": 30.0,
+                "is_preview": True,
             }
     except Exception:
         return None
@@ -574,7 +1211,7 @@ def _is_url_reachable(url: str, headers: dict[str, str], proxy: str | None = Non
     try:
         with httpx.Client(
             follow_redirects=True,
-            timeout=httpx.Timeout(3.5, connect=2.5),
+            timeout=httpx.Timeout(2.2, connect=1.8),
             proxy=(proxy or "").strip() or None,
         ) as client:
             r = client.get(url, headers={**headers, "Range": "bytes=0-1023"})
@@ -605,6 +1242,7 @@ def resolve_stream(
                 "title": title,
                 "artist": artist,
                 "cached": True,
+                "is_preview": bool(cached.get("is_preview", False)),
             }
 
     resolved: dict[str, Any] | None = None
@@ -613,7 +1251,7 @@ def resolve_stream(
     # 1. Fast path: Yandex Music direct MP3 when user has Yandex token
     if ym_id and yandex_token and yandex_token.strip():
         try:
-            with _make_client(proxy=clean_proxy, yandex_token=yandex_token, timeout=8.0) as client:
+            with _make_client(proxy=clean_proxy, yandex_token=yandex_token, timeout=6.5) as client:
                 direct_mp3 = _ym_direct_url(client, str(ym_id).strip())
                 if direct_mp3:
                     resolved = {
@@ -621,35 +1259,45 @@ def resolve_stream(
                         "headers": dict(YM_HEADERS),
                         "content_type": "audio/mpeg",
                         "duration": 0.0,
+                        "is_preview": False,
                     }
         except Exception:
             resolved = None
 
-    # 2. Direct YouTube/SoundCloud URL if provided
+    # 2. Direct YouTube/SoundCloud URL if provided (with ISP circuit breaker)
     src = (source_url or "").strip()
     if not resolved and src and src.startswith(("http://", "https://")):
         low = src.lower()
-        if any(dom in low for dom in ("youtube.com", "youtu.be", "soundcloud.com")):
+        host = "soundcloud" if "soundcloud.com" in low else ("youtube" if ("youtube.com" in low or "youtu.be" in low) else "")
+        if host and not _is_host_in_cooldown(host, clean_proxy):
             try:
                 cand = _extract_direct_with_ytdlp(src, proxy=clean_proxy)
                 if cand and _is_url_reachable(cand["url"], cand["headers"], proxy=clean_proxy):
                     resolved = cand
+                elif not clean_proxy:
+                    _mark_host_cooldown(host, clean_proxy)
             except Exception:
+                if not clean_proxy:
+                    _mark_host_cooldown(host, clean_proxy)
                 resolved = None
 
-    # 3. Search YouTube (best direct HTTP stream when proxy/VPN works)
+    # 3. Search YouTube (skipped immediately if YouTube is in ISP cooldown without proxy)
     query = f"{artist} - {title}".strip(" -")
-    if not resolved and query:
+    if not resolved and query and not _is_host_in_cooldown("youtube", clean_proxy):
         try:
             cand = _extract_direct_with_ytdlp(f"ytsearch1:{query} audio", proxy=clean_proxy)
             if cand and _is_url_reachable(cand["url"], cand["headers"], proxy=clean_proxy):
                 resolved = cand
+            elif not clean_proxy:
+                _mark_host_cooldown("youtube", clean_proxy)
         except Exception:
+            if not clean_proxy:
+                _mark_host_cooldown("youtube", clean_proxy)
             resolved = None
 
-    # 4. Fallback: instant iTunes 30s preview (works reliably worldwide without VPN)
+    # 4. Instant preview fallback (Deezer -> iTunes; both <0.9s without VPN)
     if not resolved and query:
-        resolved = _resolve_itunes_preview(query, proxy=clean_proxy)
+        resolved = _resolve_deezer_preview(query, proxy=clean_proxy) or _resolve_itunes_preview(query, proxy=clean_proxy)
 
     if not resolved:
         raise RuntimeError(
@@ -664,6 +1312,7 @@ def resolve_stream(
         "headers": resolved["headers"],
         "content_type": resolved["content_type"],
         "duration": resolved.get("duration", 0.0),
+        "is_preview": bool(resolved.get("is_preview", False)),
         "expires_at": now + _STREAM_TTL_SEC,
         "proxy": clean_proxy,
     }
@@ -678,6 +1327,7 @@ def resolve_stream(
         "title": title,
         "artist": artist,
         "cached": False,
+        "is_preview": entry["is_preview"],
     }
 
 

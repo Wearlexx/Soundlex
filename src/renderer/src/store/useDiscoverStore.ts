@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { DiscoverSource, DiscoverTrack, Track } from '@shared/types'
+import type { DiscoverPlaylist, DiscoverSource, DiscoverTrack, Track } from '@shared/types'
 import { useAppStore } from '@renderer/store/useAppStore'
 import { useImportStore } from '@renderer/store/useImportStore'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
@@ -58,12 +58,31 @@ async function getBackendUrl(): Promise<string> {
   return 'http://127.0.0.1:18473'
 }
 
+function isAbortError(err: unknown): boolean {
+  return (
+    (err instanceof DOMException && err.name === 'AbortError') ||
+    (err instanceof Error && err.name === 'AbortError')
+  )
+}
+
+let searchAbort: AbortController | null = null
+let searchReqId = 0
+let plSearchAbort: AbortController | null = null
+let plSearchReqId = 0
+let waveAbort: AbortController | null = null
+let waveReqId = 0
+let mixesReqId = 0
+let plOpenReqId = 0
+
 interface DiscoverState {
   query: string
   source: DiscoverSource
   searchResults: DiscoverTrack[]
   searching: boolean
   searchError: string | null
+
+  playlistSearchResults: DiscoverPlaylist[]
+  playlistSearching: boolean
 
   chartRegion: 'ru' | 'global'
   charts: DiscoverTrack[]
@@ -74,14 +93,27 @@ interface DiscoverState {
   waveBasedOn: string[]
   waveLoading: boolean
 
+  mixes: DiscoverPlaylist[]
+  mixesLoading: boolean
+
+  selectedPlaylist: DiscoverPlaylist | null
+  selectedPlaylistLoading: boolean
+  savingPlaylistIds: Record<string, boolean>
+
   resolvingKey: string | null
   downloadingKeys: Record<string, boolean>
 
   setQuery: (q: string) => void
   setSource: (source: DiscoverSource) => void
   search: (q?: string, source?: DiscoverSource) => Promise<void>
+  searchPlaylists: (q?: string) => Promise<void>
   loadCharts: (region?: 'ru' | 'global') => Promise<void>
-  loadWave: (mood?: string) => Promise<void>
+  loadWave: (mood?: string, forceRefresh?: boolean) => Promise<void>
+  loadMixes: (forceRefresh?: boolean) => Promise<void>
+  openPlaylist: (pl: DiscoverPlaylist) => Promise<void>
+  closePlaylist: () => void
+  playPlaylist: (pl: DiscoverPlaylist) => Promise<void>
+  savePlaylistToLibrary: (pl: DiscoverPlaylist) => Promise<void>
   playDiscoverTrack: (
     item: DiscoverTrack,
     contextList?: DiscoverTrack[],
@@ -91,12 +123,27 @@ interface DiscoverState {
   setResolvingKey: (key: string | null) => void
 }
 
+async function fetchPlaylistFullTracks(pl: DiscoverPlaylist): Promise<DiscoverTrack[]> {
+  if (pl.tracks && pl.tracks.length > 0) return pl.tracks
+  if (!pl.owner_uid || !pl.playlist_kind) return []
+  const base = await getBackendUrl()
+  const res = await fetch(
+    `${base}/api/discover/playlist-tracks?owner=${encodeURIComponent(pl.owner_uid)}&kind=${encodeURIComponent(pl.playlist_kind)}`
+  )
+  if (!res.ok) throw new Error('Не удалось загрузить треки плейлиста')
+  const data = (await res.json()) as { tracks?: DiscoverTrack[] }
+  return data.tracks ?? []
+}
+
 export const useDiscoverStore = create<DiscoverState>((set, get) => ({
   query: '',
   source: 'yandex',
   searchResults: [],
   searching: false,
   searchError: null,
+
+  playlistSearchResults: [],
+  playlistSearching: false,
 
   chartRegion: 'ru',
   charts: [],
@@ -107,14 +154,50 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
   waveBasedOn: [],
   waveLoading: false,
 
+  mixes: [],
+  mixesLoading: false,
+
+  selectedPlaylist: null,
+  selectedPlaylistLoading: false,
+  savingPlaylistIds: {},
+
   resolvingKey: null,
   downloadingKeys: {},
 
-  setQuery: (q) => set({ query: q }),
+  setQuery: (q) => {
+    if (q.trim().length < 2) {
+      if (searchAbort) {
+        searchAbort.abort()
+        searchAbort = null
+      }
+      if (plSearchAbort) {
+        plSearchAbort.abort()
+        plSearchAbort = null
+      }
+      searchReqId++
+      plSearchReqId++
+      set({
+        query: q,
+        searchResults: [],
+        playlistSearchResults: [],
+        searching: false,
+        playlistSearching: false,
+        searchError: null
+      })
+      return
+    }
+    set({ query: q })
+  },
+
   setResolvingKey: (key) => set({ resolvingKey: key }),
 
   setSource: (source) => {
-    set({ source })
+    if (searchAbort) {
+      searchAbort.abort()
+      searchAbort = null
+    }
+    searchReqId++
+    set({ source, searching: false, searchError: null })
     const q = get().query.trim()
     if (q.length >= 2) {
       void get().search(q, source)
@@ -126,28 +209,86 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
     const source = sourceOverride ?? get().source
     if (qOverride !== undefined) set({ query: qOverride })
     if (q.length < 2) {
+      if (searchAbort) {
+        searchAbort.abort()
+        searchAbort = null
+      }
+      searchReqId++
       set({ searchResults: [], searching: false, searchError: null })
       return
     }
+
+    if (searchAbort) searchAbort.abort()
+    const ctrl = new AbortController()
+    searchAbort = ctrl
+    const myReqId = ++searchReqId
+
     set({ searching: true, searchError: null })
     try {
       const base = await getBackendUrl()
       const res = await fetch(
-        `${base}/api/discover/search?q=${encodeURIComponent(q)}&source=${encodeURIComponent(source)}&limit=24`
+        `${base}/api/discover/search?q=${encodeURIComponent(q)}&source=${encodeURIComponent(source)}&limit=24`,
+        { signal: ctrl.signal }
       )
+      if (myReqId !== searchReqId) return
       if (!res.ok) {
         const err = (await res.json().catch(() => ({}))) as { detail?: string }
         throw new Error(err.detail || 'Ошибка онлайн-поиска')
       }
       const data = (await res.json()) as { tracks?: DiscoverTrack[] }
-      // Ignore stale search if query changed while loading
-      if (get().query.trim() === q && get().source === source) {
-        set({ searchResults: data.tracks ?? [] })
-      }
+      if (myReqId !== searchReqId) return
+      set({ searchResults: data.tracks ?? [] })
     } catch (err) {
-      set({ searchError: err instanceof Error ? err.message : 'Нет связи с бэкендом' })
+      if (isAbortError(err) || myReqId !== searchReqId) return
+      set({
+        searchResults: [],
+        searchError: err instanceof Error ? err.message : 'Нет связи с бэкендом'
+      })
     } finally {
-      set({ searching: false })
+      if (myReqId === searchReqId) {
+        set({ searching: false })
+        if (searchAbort === ctrl) searchAbort = null
+      }
+    }
+  },
+
+  searchPlaylists: async (qOverride) => {
+    const q = (qOverride ?? get().query).trim()
+    if (q.length < 2) {
+      if (plSearchAbort) {
+        plSearchAbort.abort()
+        plSearchAbort = null
+      }
+      plSearchReqId++
+      set({ playlistSearchResults: [], playlistSearching: false })
+      return
+    }
+
+    if (plSearchAbort) plSearchAbort.abort()
+    const ctrl = new AbortController()
+    plSearchAbort = ctrl
+    const myReqId = ++plSearchReqId
+
+    set({ playlistSearching: true })
+    try {
+      const base = await getBackendUrl()
+      const res = await fetch(
+        `${base}/api/discover/search-playlists?q=${encodeURIComponent(q)}&limit=12`,
+        { signal: ctrl.signal }
+      )
+      if (myReqId !== plSearchReqId) return
+      if (!res.ok) throw new Error('Ошибка поиска плейлистов')
+      const data = (await res.json()) as { playlists?: DiscoverPlaylist[] }
+      if (myReqId !== plSearchReqId) return
+      set({ playlistSearchResults: data.playlists ?? [] })
+    } catch (err) {
+      if (isAbortError(err) || myReqId !== plSearchReqId) return
+      set({ playlistSearchResults: [] })
+    } finally {
+      if (myReqId === plSearchReqId) {
+        set({ playlistSearching: false })
+        if (plSearchAbort === ctrl) plSearchAbort = null
+      }
     }
   },
 
@@ -159,7 +300,9 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
       const res = await fetch(`${base}/api/discover/charts?region=${region}&limit=30`)
       if (!res.ok) throw new Error('Не удалось загрузить чарт')
       const data = (await res.json()) as { tracks?: DiscoverTrack[] }
-      set({ charts: data.tracks ?? [] })
+      if (get().chartRegion === region) {
+        set({ charts: data.tracks ?? [] })
+      }
     } catch {
       // Keep previous list on transient failure
     } finally {
@@ -167,23 +310,160 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
     }
   },
 
-  loadWave: async (moodOverride) => {
+  loadWave: async (moodOverride, forceRefresh = false) => {
     const mood = moodOverride ?? get().waveMood
-    set({ waveMood: mood, waveLoading: true })
+    const prevMood = get().waveMood
+
+    if (waveAbort) waveAbort.abort()
+    const ctrl = new AbortController()
+    waveAbort = ctrl
+    const myReqId = ++waveReqId
+
+    set({
+      waveMood: mood,
+      waveLoading: true,
+      waveBasedOn: mood !== prevMood ? [] : get().waveBasedOn
+    })
     try {
       const base = await getBackendUrl()
       const res = await fetch(`${base}/api/discover/recommendations`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mood, limit: 24 })
+        body: JSON.stringify({ mood, limit: 24, force_refresh: forceRefresh }),
+        signal: ctrl.signal
       })
+      if (myReqId !== waveReqId) return
       if (!res.ok) throw new Error('Не удалось загрузить рекомендации')
       const data = (await res.json()) as { tracks?: DiscoverTrack[]; based_on?: string[] }
+      if (myReqId !== waveReqId) return
       set({ waveTracks: data.tracks ?? [], waveBasedOn: data.based_on ?? [] })
-    } catch {
-      // Keep previous list
+    } catch (err) {
+      if (isAbortError(err) || myReqId !== waveReqId) return
     } finally {
-      set({ waveLoading: false })
+      if (myReqId === waveReqId) {
+        set({ waveLoading: false })
+        if (waveAbort === ctrl) waveAbort = null
+      }
+    }
+  },
+
+  loadMixes: async (forceRefresh = false) => {
+    const myReqId = ++mixesReqId
+    set({ mixesLoading: true })
+    try {
+      const base = await getBackendUrl()
+      const res = await fetch(`${base}/api/discover/mixes?force=${forceRefresh ? 1 : 0}`)
+      if (myReqId !== mixesReqId) return
+      if (!res.ok) throw new Error('Не удалось загрузить миксы')
+      const data = (await res.json()) as { playlists?: DiscoverPlaylist[] }
+      if (myReqId !== mixesReqId) return
+      set({ mixes: data.playlists ?? [] })
+    } catch {
+      // Keep previous list on transient failure
+    } finally {
+      if (myReqId === mixesReqId) {
+        set({ mixesLoading: false })
+      }
+    }
+  },
+
+  openPlaylist: async (pl) => {
+    const myReqId = ++plOpenReqId
+    set({ selectedPlaylist: pl, selectedPlaylistLoading: false })
+    if (pl.tracks && pl.tracks.length > 0) return
+    if (!pl.owner_uid || !pl.playlist_kind) return
+
+    set({ selectedPlaylistLoading: true })
+    try {
+      const tracks = await fetchPlaylistFullTracks(pl)
+      if (myReqId !== plOpenReqId) return
+      const totalDur = tracks.reduce((acc, t) => acc + (t.duration || 0), 0)
+      set((s) => {
+        if (!s.selectedPlaylist || s.selectedPlaylist.id !== pl.id) return {}
+        return {
+          selectedPlaylist: {
+            ...s.selectedPlaylist,
+            tracks,
+            track_count: tracks.length || s.selectedPlaylist.track_count,
+            total_duration: totalDur || s.selectedPlaylist.total_duration
+          }
+        }
+      })
+    } catch {
+      if (myReqId === plOpenReqId) {
+        useAppStore.getState().showToast('Не удалось загрузить треки плейлиста', 'error')
+      }
+    } finally {
+      if (myReqId === plOpenReqId) {
+        set({ selectedPlaylistLoading: false })
+      }
+    }
+  },
+
+  closePlaylist: () => {
+    plOpenReqId++
+    set({ selectedPlaylist: null, selectedPlaylistLoading: false })
+  },
+
+  playPlaylist: async (pl) => {
+    try {
+      const tracks = await fetchPlaylistFullTracks(pl)
+      if (tracks.length === 0) {
+        useAppStore.getState().showToast('В этом плейлисте нет доступных треков', 'info')
+        return
+      }
+      get().playDiscoverTrack(tracks[0], tracks, pl.title)
+    } catch {
+      useAppStore.getState().showToast('Не удалось запустить плейлист', 'error')
+    }
+  },
+
+  savePlaylistToLibrary: async (pl) => {
+    if (get().savingPlaylistIds[pl.id]) return
+    set((s) => ({ savingPlaylistIds: { ...s.savingPlaylistIds, [pl.id]: true } }))
+    try {
+      const tracks = await fetchPlaylistFullTracks(pl)
+      if (tracks.length === 0) {
+        useAppStore.getState().showToast('В плейлисте нет треков для сохранения', 'info')
+        return
+      }
+      const base = await getBackendUrl()
+      const res = await fetch(`${base}/api/discover/save-playlist`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: pl.title,
+          cover_url: pl.covers[0] ?? null,
+          source_url: pl.source_url ?? null,
+          tracks
+        })
+      })
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { detail?: string }
+        throw new Error(err.detail || 'Не удалось сохранить плейлист')
+      }
+      const data = (await res.json()) as {
+        queued_count?: number
+        existing_count?: number
+        total?: number
+      }
+      await useAppStore.getState().refreshPlaylists()
+      const queued = data.queued_count ?? 0
+      const existing = data.existing_count ?? 0
+      const extra = existing > 0 ? ` (${existing} уже было в библиотеке)` : ''
+      useAppStore
+        .getState()
+        .showToast(`Плейлист «${pl.title}» создан: скачивается ${queued} треков${extra}`, 'success')
+    } catch (err) {
+      useAppStore
+        .getState()
+        .showToast(err instanceof Error ? err.message : 'Ошибка сохранения плейлиста', 'error')
+    } finally {
+      set((s) => {
+        const next = { ...s.savingPlaylistIds }
+        delete next[pl.id]
+        return { savingPlaylistIds: next }
+      })
     }
   },
 

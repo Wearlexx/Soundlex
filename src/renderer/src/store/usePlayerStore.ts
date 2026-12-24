@@ -264,6 +264,7 @@ interface PlayerState {
 let engineInitialized = false
 let lastPositionSyncAt = 0
 let lastNonZeroVolume = readStoredVolume() > 0 ? readStoredVolume() : 0.75
+let previewNoticeShown = false
 
 // --- Real-time Listening Analytics Tracker (main window only) ---
 interface ListeningSession {
@@ -563,8 +564,23 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
             const err = (await res.json().catch(() => ({}))) as { detail?: string }
             throw new Error(err.detail || 'Поток недоступен')
           }
-          const data = (await res.json()) as { stream_url: string; duration?: number }
+          const data = (await res.json()) as {
+            stream_url: string
+            duration?: number
+            is_preview?: boolean
+          }
           if (get().currentTrack?.id !== track.id) return
+          if (data.is_preview && !previewNoticeShown) {
+            previewNoticeShown = true
+            void import('@renderer/store/useAppStore').then(({ useAppStore }) => {
+              useAppStore
+                .getState()
+                .showToast(
+                  'Играет 30с превью (YouTube ограничен по IP). Для полных треков добавьте Яндекс Токен или прокси в Настройках.',
+                  'info'
+                )
+            })
+          }
           const resolvedUrl = `${base}${data.stream_url}`
           const resolvedDuration = track.duration > 0 ? track.duration : data.duration || 0
           set((s) => ({

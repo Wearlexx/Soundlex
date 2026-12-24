@@ -453,7 +453,7 @@ export interface LinkedIdentity {
   native?: boolean
 }
 
-export type DiscoverSource = 'yandex' | 'soundcloud' | 'youtube' | 'itunes'
+export type DiscoverSource = 'yandex' | 'deezer' | 'itunes' | 'soundcloud' | 'youtube'
 
 export interface DiscoverTrack {
   key: string
@@ -467,6 +467,21 @@ export interface DiscoverTrack {
   download_url: string
   stream_query: string
   in_library?: boolean
+}
+
+export interface DiscoverPlaylist {
+  id: string
+  title: string
+  subtitle: string
+  tag: string
+  kind: 'mix' | 'mood' | 'chart' | 'yandex_playlist'
+  covers: string[]
+  track_count: number
+  total_duration: number
+  source_url?: string | null
+  owner_uid?: string | null
+  playlist_kind?: string | null
+  tracks?: DiscoverTrack[]
 }
 
 export type DirectMessageKind = 'text' | 'track' | 'room_invite' | 'reaction'
