@@ -1,4 +1,4 @@
-import { app, BrowserWindow, globalShortcut, protocol, type Tray } from 'electron'
+import { app, BrowserWindow, globalShortcut, protocol, screen, type Tray } from 'electron'
 import fs from 'fs'
 import path from 'path'
 import { closeDatabase, getDbPath, getTableNames, initDatabase } from './db'
@@ -256,17 +256,56 @@ function resolveWindowIcon(): string | undefined {
   return candidates.find((p) => fs.existsSync(p))
 }
 
+function getUiZoomFile(): string {
+  return path.join(app.getPath('userData'), 'ui-zoom.json')
+}
+
+function readUiZoomOverride(): number | null {
+  try {
+    const raw = fs.readFileSync(getUiZoomFile(), 'utf-8')
+    const parsed = JSON.parse(raw) as { zoom?: unknown }
+    if (typeof parsed.zoom === 'number' && Number.isFinite(parsed.zoom)) {
+      return Math.max(0.6, Math.min(1.4, Math.round(parsed.zoom * 100) / 100))
+    }
+  } catch {
+    // No saved override
+  }
+  return null
+}
+
+function writeUiZoomOverride(zoom: number | null): void {
+  try {
+    fs.writeFileSync(getUiZoomFile(), JSON.stringify({ zoom }), 'utf-8')
+  } catch {
+    // Ignore write failures
+  }
+}
+
+function computeAutoZoom(workArea: { width: number; height: number }): number {
+  const ratio = Math.min(workArea.width / 1366, workArea.height / 760)
+  return Math.max(0.8, Math.min(1, Math.round(ratio * 100) / 100))
+}
+
 function createMainWindow(): BrowserWindow {
   const iconPath = resolveWindowIcon()
+  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+  const wa = display.workAreaSize
+  const width = Math.min(1280, Math.round(wa.width * 0.92))
+  const height = Math.min(820, Math.round(wa.height * 0.92))
+  const minWidth = Math.min(720, wa.width)
+  const minHeight = Math.min(500, wa.height)
+
   const win = new BrowserWindow({
     title: 'Soundlex',
-    width: 1280,
-    height: 820,
-    minWidth: 960,
-    minHeight: 620,
+    width,
+    height,
+    minWidth,
+    minHeight,
+    center: true,
     frame: false,
-    transparent: true,
-    backgroundColor: '#00000000',
+    transparent: false,
+    backgroundColor: '#07080d',
+    roundedCorners: true,
     hasShadow: true,
     show: false,
     ...(iconPath ? { icon: iconPath } : {}),
@@ -277,6 +316,54 @@ function createMainWindow(): BrowserWindow {
       sandbox: true
     }
   })
+
+  const applyZoomForWindow = (): void => {
+    if (win.isDestroyed()) return
+    const override = readUiZoomOverride()
+    const currentWa = screen.getDisplayMatching(win.getBounds()).workAreaSize
+    win.webContents.setZoomFactor(override ?? computeAutoZoom(currentWa))
+  }
+
+  win.webContents.on('did-finish-load', () => {
+    applyZoomForWindow()
+  })
+
+  if (!isSmokeTest) {
+    win.webContents.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown' || !(input.control || input.meta) || input.alt) return
+      const key = input.key
+      if (key === '=' || key === '+' || key === 'Add') {
+        const current = win.webContents.getZoomFactor()
+        const next = Math.max(0.6, Math.min(1.4, Math.round((current + 0.1) * 100) / 100))
+        win.webContents.setZoomFactor(next)
+        writeUiZoomOverride(next)
+        event.preventDefault()
+      } else if (key === '-' || key === '_' || key === 'Subtract') {
+        const current = win.webContents.getZoomFactor()
+        const next = Math.max(0.6, Math.min(1.4, Math.round((current - 0.1) * 100) / 100))
+        win.webContents.setZoomFactor(next)
+        writeUiZoomOverride(next)
+        event.preventDefault()
+      } else if (key === '0') {
+        writeUiZoomOverride(null)
+        const currentWa = screen.getDisplayMatching(win.getBounds()).workAreaSize
+        win.webContents.setZoomFactor(computeAutoZoom(currentWa))
+        event.preventDefault()
+      }
+    })
+
+    const onDisplayMetricsChanged = (): void => {
+      if (win.isDestroyed()) return
+      if (readUiZoomOverride() === null) {
+        const currentWa = screen.getDisplayMatching(win.getBounds()).workAreaSize
+        win.webContents.setZoomFactor(computeAutoZoom(currentWa))
+      }
+    }
+    screen.on('display-metrics-changed', onDisplayMetricsChanged)
+    win.once('closed', () => {
+      screen.removeListener('display-metrics-changed', onDisplayMetricsChanged)
+    })
+  }
 
   win.once('ready-to-show', () => {
     if (!isSmokeTest && !startHidden) {

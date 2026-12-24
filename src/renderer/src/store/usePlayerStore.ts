@@ -265,6 +265,8 @@ let engineInitialized = false
 let lastPositionSyncAt = 0
 let lastNonZeroVolume = readStoredVolume() > 0 ? readStoredVolume() : 0.75
 let previewNoticeShown = false
+const discoverOrigin = new Map<number, string>()
+const discoverRetried = new Set<number>()
 
 // --- Real-time Listening Analytics Tracker (main window only) ---
 interface ListeningSession {
@@ -500,6 +502,86 @@ function ensureUnloadFlushAttached(): void {
 }
 
 export const usePlayerStore = create<PlayerState>((set, get) => {
+  const resolveDiscover = async (
+    track: Track,
+    discoverUrl: string,
+    autoPlay: boolean,
+    fadeDurationSec: number,
+    force = false
+  ): Promise<void> => {
+    try {
+      const rawJson = decodeURIComponent(discoverUrl.slice('discover://'.length))
+      const meta = JSON.parse(rawJson) as {
+        title?: string
+        artist?: string
+        source_url?: string | null
+        ym_id?: string | null
+      }
+      const base =
+        typeof window !== 'undefined' && window.api?.backend?.getUrl
+          ? await window.api.backend.getUrl()
+          : 'http://127.0.0.1:18473'
+      const res = await fetch(`${base}/api/discover/resolve-stream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: meta.title || track.title,
+          artist: meta.artist || track.artist,
+          source_url: meta.source_url ?? null,
+          ym_id: meta.ym_id ?? null,
+          force_refresh: force
+        })
+      })
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { detail?: string }
+        throw new Error(err.detail || 'Поток недоступен')
+      }
+      const data = (await res.json()) as {
+        stream_url: string
+        duration?: number
+        is_preview?: boolean
+      }
+      if (get().currentTrack?.id !== track.id) return
+      if (data.is_preview && !previewNoticeShown) {
+        previewNoticeShown = true
+        void import('@renderer/store/useAppStore').then(({ useAppStore }) => {
+          useAppStore
+            .getState()
+            .showToast(
+              'Играет 30с превью (YouTube ограничен по IP). Для полных треков добавьте Яндекс Токен или прокси в Настройках.',
+              'info'
+            )
+        })
+      }
+      const resolvedUrl = `${base}${data.stream_url}`
+      const resolvedDuration = track.duration > 0 ? track.duration : data.duration || 0
+      set((s) => ({
+        currentTrack: s.currentTrack
+          ? { ...s.currentTrack, source_url: resolvedUrl, duration: resolvedDuration }
+          : null,
+        duration: resolvedDuration,
+        queue: s.queue.map((q) =>
+          q.id === track.id ? { ...q, source_url: resolvedUrl, duration: resolvedDuration } : q
+        )
+      }))
+      void audioEngine.transitionTo(resolvedUrl, {
+        autoPlay,
+        fadeDurationSec: autoPlay ? fadeDurationSec : 0,
+        lufs: track.lufs ?? null
+      })
+    } catch (err) {
+      if (get().currentTrack?.id === track.id) {
+        set({
+          isPlaying: false,
+          lastError:
+            err instanceof Error
+              ? err.message
+              : 'Не удалось воспроизвести трек — попробуйте другой источник или включите прокси/VPN'
+        })
+      }
+    }
+  }
+
   const activateTrack = (
     track: Track,
     autoPlay: boolean,
@@ -537,75 +619,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
 
     const audioUrl = getTrackAudioUrl(track)
     if (audioUrl && audioUrl.startsWith('discover://')) {
-      void (async () => {
-        try {
-          const rawJson = decodeURIComponent(audioUrl.slice('discover://'.length))
-          const meta = JSON.parse(rawJson) as {
-            title?: string
-            artist?: string
-            source_url?: string | null
-            ym_id?: string | null
-          }
-          const base =
-            typeof window !== 'undefined' && window.api?.backend?.getUrl
-              ? await window.api.backend.getUrl()
-              : 'http://127.0.0.1:18473'
-          const res = await fetch(`${base}/api/discover/resolve-stream`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              title: meta.title || track.title,
-              artist: meta.artist || track.artist,
-              source_url: meta.source_url ?? null,
-              ym_id: meta.ym_id ?? null
-            })
-          })
-          if (!res.ok) {
-            const err = (await res.json().catch(() => ({}))) as { detail?: string }
-            throw new Error(err.detail || 'Поток недоступен')
-          }
-          const data = (await res.json()) as {
-            stream_url: string
-            duration?: number
-            is_preview?: boolean
-          }
-          if (get().currentTrack?.id !== track.id) return
-          if (data.is_preview && !previewNoticeShown) {
-            previewNoticeShown = true
-            void import('@renderer/store/useAppStore').then(({ useAppStore }) => {
-              useAppStore
-                .getState()
-                .showToast(
-                  'Играет 30с превью (YouTube ограничен по IP). Для полных треков добавьте Яндекс Токен или прокси в Настройках.',
-                  'info'
-                )
-            })
-          }
-          const resolvedUrl = `${base}${data.stream_url}`
-          const resolvedDuration = track.duration > 0 ? track.duration : data.duration || 0
-          set((s) => ({
-            currentTrack: s.currentTrack
-              ? { ...s.currentTrack, source_url: resolvedUrl, duration: resolvedDuration }
-              : null,
-            duration: resolvedDuration,
-            queue: s.queue.map((q) =>
-              q.id === track.id ? { ...q, source_url: resolvedUrl, duration: resolvedDuration } : q
-            )
-          }))
-          void audioEngine.transitionTo(resolvedUrl, {
-            autoPlay,
-            fadeDurationSec: autoPlay ? fadeDurationSec : 0,
-            lufs: track.lufs ?? null
-          })
-        } catch (err) {
-          if (get().currentTrack?.id === track.id) {
-            set({
-              isPlaying: false,
-              lastError: err instanceof Error ? err.message : 'Не удалось загрузить поток'
-            })
-          }
-        }
-      })()
+      discoverOrigin.set(track.id, audioUrl)
+      discoverRetried.delete(track.id)
+      void resolveDiscover(track, audioUrl, autoPlay, fadeDurationSec, false)
     } else {
       void audioEngine.transitionTo(audioUrl, {
         autoPlay,
@@ -775,8 +791,20 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       onEnded: () => {
         get().nextTrack(true)
       },
-      onError: (message) => {
-        set({ isPlaying: false, lastError: message })
+      onError: (_message) => {
+        const current = get().currentTrack
+        if (current) {
+          const origin = discoverOrigin.get(current.id)
+          if (origin && !discoverRetried.has(current.id)) {
+            discoverRetried.add(current.id)
+            void resolveDiscover(current, origin, true, 0, true)
+            return
+          }
+        }
+        set({
+          isPlaying: false,
+          lastError: 'Не удалось воспроизвести трек — попробуйте другой источник или включите прокси/VPN'
+        })
         updateMediaSessionPlaybackState('paused')
         if (activeSession) {
           bankSessionElapsed(activeSession)

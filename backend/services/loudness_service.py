@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import threading
@@ -44,12 +45,17 @@ def measure_integrated_lufs(file_path: str | None) -> float | None:
         "null",
         "-",
     ]
+    creation_flags = 0
+    if os.name == "nt":
+        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
+            subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0
+        )
     try:
         res = subprocess.run(
             cmd,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            creationflags=creation_flags,
             timeout=120,
         )
     except Exception:

@@ -194,19 +194,88 @@ def _make_client(proxy: str | None = None, yandex_token: str | None = None, time
     )
 
 
+def _norm_text(s: str) -> str:
+    return " ".join((s or "").lower().replace("ё", "е").strip().split())
+
+
+def _ym_find_track_id(client: httpx.Client, artist: str, title: str) -> str | None:
+    q = f"{artist} {title}".strip()
+    if not q:
+        return None
+    try:
+        r = client.get(f"{YM_API_BASE}/search", params={"type": "track", "text": q, "page": 0})
+        if r.status_code != 200:
+            return None
+        results = r.json().get("result", {}).get("tracks", {}).get("results") or []
+        if not results:
+            return None
+        raw_id = results[0].get("id")
+        tid = str(raw_id).split(":", 1)[0].strip() if raw_id is not None else ""
+        return tid or None
+    except Exception:
+        return None
+
+
 def _search_yandex(query: str, limit: int = 20, proxy: str | None = None, yandex_token: str | None = None) -> list[dict[str, Any]]:
-    with _make_client(proxy=proxy, yandex_token=yandex_token, timeout=6.5) as client:
-        r = client.get(f"{YM_API_BASE}/search", params={"type": "track", "text": query, "page": 0})
-        r.raise_for_status()
-        payload = r.json()
-    results = payload.get("result", {}).get("tracks", {}).get("results") or []
+    norm_q = _norm_text(query)
     out: list[dict[str, Any]] = []
-    for item in results:
+    seen_keys: set[str] = set()
+
+    def _add(item: dict[str, Any]) -> None:
         norm = _normalize_ym_track(item)
-        if norm:
+        if norm and norm["key"] not in seen_keys and len(out) < limit:
+            seen_keys.add(norm["key"])
             out.append(norm)
-        if len(out) >= limit:
-            break
+
+    with _make_client(proxy=proxy, yandex_token=yandex_token, timeout=6.5) as client:
+        payload: dict[str, Any] | None = None
+        try:
+            r = client.get(f"{YM_API_BASE}/search", params={"type": "all", "text": query, "page": 0})
+            if r.status_code == 200:
+                payload = r.json()
+        except Exception:
+            payload = None
+
+        if payload:
+            result = payload.get("result") or {}
+            best = result.get("best") if isinstance(result.get("best"), dict) else {}
+            artists_results = (result.get("artists") or {}).get("results") or []
+            tracks_results = (result.get("tracks") or {}).get("results") or []
+
+            matched_artist_id: str | None = None
+            if best.get("type") == "artist" and isinstance(best.get("result"), dict):
+                raw_aid = best["result"].get("id")
+                if raw_aid is not None:
+                    matched_artist_id = str(raw_aid).strip() or None
+            elif artists_results and isinstance(artists_results[0], dict) and norm_q:
+                top_name = _norm_text(str(artists_results[0].get("name") or ""))
+                if top_name and (top_name == norm_q or norm_q in top_name or top_name in norm_q):
+                    raw_aid = artists_results[0].get("id")
+                    if raw_aid is not None:
+                        matched_artist_id = str(raw_aid).strip() or None
+
+            if matched_artist_id:
+                try:
+                    ar = client.get(
+                        f"{YM_API_BASE}/artists/{matched_artist_id}/tracks",
+                        params={"page-size": 20},
+                    )
+                    if ar.status_code == 200:
+                        for tr in (ar.json().get("result") or {}).get("tracks") or []:
+                            _add(tr)
+                except Exception:
+                    pass
+
+            for item in tracks_results:
+                _add(item)
+
+        if not out:
+            r = client.get(f"{YM_API_BASE}/search", params={"type": "track", "text": query, "page": 0})
+            r.raise_for_status()
+            results = r.json().get("result", {}).get("tracks", {}).get("results") or []
+            for item in results:
+                _add(item)
+
     return out
 
 
@@ -1147,7 +1216,27 @@ def _extract_direct_with_ytdlp(target: str, proxy: str | None = None) -> dict[st
     }
 
 
-def _resolve_deezer_preview(query: str, proxy: str | None = None) -> dict[str, Any] | None:
+def _candidate_matches(req_artist: str, req_title: str, cand_artist: str, cand_title: str) -> bool:
+    na = _norm_text(req_artist)
+    nt = _norm_text(req_title)
+    ca = _norm_text(cand_artist)
+    ct = _norm_text(cand_title)
+    if na and ca:
+        req_tokens = {t for t in na.replace(",", " ").replace("&", " ").split() if len(t) >= 2}
+        cand_tokens = {t for t in ca.replace(",", " ").replace("&", " ").split() if len(t) >= 2}
+        if req_tokens and cand_tokens and (req_tokens & cand_tokens):
+            return True
+    if nt and ct and (nt in ct or ct in nt):
+        return True
+    return False
+
+
+def _resolve_deezer_preview(
+    query: str,
+    proxy: str | None = None,
+    req_artist: str = "",
+    req_title: str = "",
+) -> dict[str, Any] | None:
     try:
         with httpx.Client(
             follow_redirects=True,
@@ -1156,18 +1245,30 @@ def _resolve_deezer_preview(query: str, proxy: str | None = None) -> dict[str, A
         ) as client:
             r = client.get(
                 "https://api.deezer.com/search",
-                params={"q": query, "limit": 1},
+                params={"q": query, "limit": 5},
             )
             if r.status_code != 200:
                 return None
             data = r.json().get("data") or []
             if not data:
                 return None
-            preview = data[0].get("preview")
-            if not isinstance(preview, str) or not preview.startswith("http"):
+            chosen = None
+            for row in data:
+                preview = row.get("preview")
+                if not isinstance(preview, str) or not preview.startswith("http"):
+                    continue
+                cand_artist = str((row.get("artist") or {}).get("name") or "")
+                cand_title = str(row.get("title") or "")
+                if not req_artist and not req_title:
+                    chosen = row
+                    break
+                if _candidate_matches(req_artist, req_title, cand_artist, cand_title):
+                    chosen = row
+                    break
+            if not chosen:
                 return None
             return {
-                "url": preview,
+                "url": chosen["preview"],
                 "headers": {},
                 "content_type": "audio/mpeg",
                 "duration": 30.0,
@@ -1177,7 +1278,12 @@ def _resolve_deezer_preview(query: str, proxy: str | None = None) -> dict[str, A
         return None
 
 
-def _resolve_itunes_preview(query: str, proxy: str | None = None) -> dict[str, Any] | None:
+def _resolve_itunes_preview(
+    query: str,
+    proxy: str | None = None,
+    req_artist: str = "",
+    req_title: str = "",
+) -> dict[str, Any] | None:
     try:
         with httpx.Client(
             follow_redirects=True,
@@ -1186,18 +1292,30 @@ def _resolve_itunes_preview(query: str, proxy: str | None = None) -> dict[str, A
         ) as client:
             r = client.get(
                 "https://itunes.apple.com/search",
-                params={"term": query, "entity": "song", "country": "ru", "limit": 1},
+                params={"term": query, "entity": "song", "country": "ru", "limit": 5},
             )
             if r.status_code != 200:
                 return None
             results = r.json().get("results") or []
             if not results:
                 return None
-            preview = results[0].get("previewUrl")
-            if not isinstance(preview, str) or not preview.startswith("http"):
+            chosen = None
+            for row in results:
+                preview = row.get("previewUrl")
+                if not isinstance(preview, str) or not preview.startswith("http"):
+                    continue
+                cand_artist = str(row.get("artistName") or "")
+                cand_title = str(row.get("trackName") or "")
+                if not req_artist and not req_title:
+                    chosen = row
+                    break
+                if _candidate_matches(req_artist, req_title, cand_artist, cand_title):
+                    chosen = row
+                    break
+            if not chosen:
                 return None
             return {
-                "url": preview,
+                "url": chosen["previewUrl"],
                 "headers": {},
                 "content_type": "audio/mp4",
                 "duration": 30.0,
@@ -1227,23 +1345,29 @@ def resolve_stream(
     ym_id: str | None = None,
     proxy: str | None = None,
     yandex_token: str | None = None,
+    force_refresh: bool = False,
 ) -> dict[str, Any]:
     now = time.time()
     cache_key = (ym_id or "").strip() or (source_url or "").strip() or _norm_key(artist, title)
 
     with _CACHE_LOCK:
         _cleanup_expired_streams(now)
-        cached = _STREAM_CACHE.get(cache_key)
-        if cached and cached.get("expires_at", 0) > now:
-            return {
-                "stream_id": cached["stream_id"],
-                "stream_url": f"/api/discover/stream/{cached['stream_id']}",
-                "duration": cached.get("duration", 0.0),
-                "title": title,
-                "artist": artist,
-                "cached": True,
-                "is_preview": bool(cached.get("is_preview", False)),
-            }
+        if force_refresh:
+            old = _STREAM_CACHE.pop(cache_key, None)
+            if old and old.get("stream_id"):
+                _STREAM_BY_ID.pop(str(old["stream_id"]), None)
+        else:
+            cached = _STREAM_CACHE.get(cache_key)
+            if cached and cached.get("expires_at", 0) > now:
+                return {
+                    "stream_id": cached["stream_id"],
+                    "stream_url": f"/api/discover/stream/{cached['stream_id']}",
+                    "duration": cached.get("duration", 0.0),
+                    "title": title,
+                    "artist": artist,
+                    "cached": True,
+                    "is_preview": bool(cached.get("is_preview", False)),
+                }
 
     resolved: dict[str, Any] | None = None
     clean_proxy = (proxy or "").strip() or None
@@ -1295,9 +1419,35 @@ def resolve_stream(
                 _mark_host_cooldown("youtube", clean_proxy)
             resolved = None
 
-    # 4. Instant preview fallback (Deezer -> iTunes; both <0.9s without VPN)
+    # 4. Exact Yandex Music preview without token (~50-350ms without VPN)
+    if not resolved and (ym_id or (artist and title) or title):
+        try:
+            with _make_client(proxy=clean_proxy, yandex_token=None, timeout=5.0) as client:
+                target_ym_id = (ym_id or "").strip() or _ym_find_track_id(client, artist, title)
+                if target_ym_id:
+                    ym_preview = _ym_direct_url(client, target_ym_id)
+                    if ym_preview:
+                        resolved = {
+                            "url": ym_preview,
+                            "headers": dict(YM_HEADERS),
+                            "content_type": "audio/mpeg",
+                            "duration": 30.0,
+                            "is_preview": True,
+                        }
+        except Exception:
+            resolved = None
+
+    # 5. Deezer preview (with artist/title sanity check)
     if not resolved and query:
-        resolved = _resolve_deezer_preview(query, proxy=clean_proxy) or _resolve_itunes_preview(query, proxy=clean_proxy)
+        resolved = _resolve_deezer_preview(
+            query, proxy=clean_proxy, req_artist=artist, req_title=title
+        )
+
+    # 6. iTunes preview (with artist/title sanity check)
+    if not resolved and query:
+        resolved = _resolve_itunes_preview(
+            query, proxy=clean_proxy, req_artist=artist, req_title=title
+        )
 
     if not resolved:
         raise RuntimeError(
@@ -1329,6 +1479,13 @@ def resolve_stream(
         "cached": False,
         "is_preview": entry["is_preview"],
     }
+
+
+def invalidate_stream(stream_id: str) -> None:
+    with _CACHE_LOCK:
+        _STREAM_BY_ID.pop(stream_id, None)
+        for k in [k for k, v in _STREAM_CACHE.items() if v.get("stream_id") == stream_id]:
+            _STREAM_CACHE.pop(k, None)
 
 
 def get_stream_entry(stream_id: str) -> dict[str, Any] | None:

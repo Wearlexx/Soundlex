@@ -3,6 +3,7 @@ from __future__ import annotations
 import array
 import json
 import math
+import os
 import subprocess
 import sys
 import threading
@@ -47,12 +48,17 @@ def extract_waveform_peaks(
         "s16le",
         "pipe:1",
     ]
+    creation_flags = 0
+    if os.name == "nt":
+        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
+            subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0
+        )
     try:
         res = subprocess.run(
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            creationflags=creation_flags,
             timeout=timeout,
         )
     except Exception:

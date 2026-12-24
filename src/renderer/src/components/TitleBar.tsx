@@ -35,7 +35,7 @@ export function TitleBar({ onOpenCommandPalette }: { onOpenCommandPalette?: () =
       onDoubleClick={handleToggleMaximize}
     >
       {/* Brand */}
-      <div className="flex min-w-[160px] items-center gap-2.5 pl-1">
+      <div className="flex min-w-0 items-center gap-2.5 pl-1 lg:min-w-[160px]">
         <div className="relative flex h-6 w-6 items-center justify-center rounded-lg border border-white/15 bg-gradient-to-br from-[#0e1426] to-[#070a13] shadow-[0_0_14px_rgba(139,92,246,0.45)]">
           <svg
             viewBox="0 0 24 24"
@@ -57,7 +57,7 @@ export function TitleBar({ onOpenCommandPalette }: { onOpenCommandPalette?: () =
             <rect x="18.6" y="10.5" width="2.4" height="7" rx="1.2" fill="url(#slLogoGrad)" />
           </svg>
         </div>
-        <span className="text-[13px] font-semibold tracking-tight text-zinc-100">
+        <span className="hidden text-[13px] font-semibold tracking-tight text-zinc-100 md:inline">
           Sound<span className="text-[#1DB954]">lex</span>
         </span>
       </div>
@@ -102,7 +102,7 @@ export function TitleBar({ onOpenCommandPalette }: { onOpenCommandPalette?: () =
       </div>
 
       {/* Window controls */}
-      <div className="app-no-drag flex min-w-[160px] items-center justify-end gap-0.5">
+      <div className="app-no-drag flex min-w-0 items-center justify-end gap-0.5 lg:min-w-[160px]">
         <button
           type="button"
           onClick={toggleStudio}

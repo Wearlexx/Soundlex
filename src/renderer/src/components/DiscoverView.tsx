@@ -639,7 +639,7 @@ export function DiscoverView(): React.JSX.Element {
                       : 'Подбираем треки по вашей истории и избранному'}
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   disabled={waveLoading}
@@ -691,7 +691,7 @@ export function DiscoverView(): React.JSX.Element {
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-3 px-1">
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <ListMusic className="h-4 w-4 text-violet-300" />
                   <h2 className="text-base font-bold text-white">Плейлисты и миксы для вас</h2>
                 </div>

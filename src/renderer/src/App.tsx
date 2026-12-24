@@ -26,7 +26,6 @@ export function App(): React.JSX.Element {
   const initialize = useAppStore((s) => s.initialize)
   const activeView = useAppStore((s) => s.activeView)
   const setActiveView = useAppStore((s) => s.setActiveView)
-  const isMaximized = useAppStore((s) => s.isMaximized)
   const setIsMaximized = useAppStore((s) => s.setIsMaximized)
   const importDroppedPaths = useAppStore((s) => s.importDroppedPaths)
   const toasts = useAppStore((s) => s.toasts)
@@ -400,9 +399,7 @@ export function App(): React.JSX.Element {
 
   return (
     <div
-      className={`relative flex h-screen w-screen flex-col overflow-hidden text-zinc-100 shadow-2xl backdrop-blur-2xl transition-[border-radius] duration-150 ${
-        isMaximized ? 'rounded-none border-0' : 'rounded-2xl border border-white/[0.08]'
-      }`}
+      className="relative flex h-screen w-screen flex-col overflow-hidden rounded-none border-0 bg-[#07080d] text-zinc-100"
       style={{
         background: wallpaperUrl ? '#07080d' : themePreset.gradient
       }}

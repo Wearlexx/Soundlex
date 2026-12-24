@@ -195,7 +195,7 @@ export async function startPythonBackend(): Promise<string> {
 }
 
 export async function ensurePythonBackend(
-  waitMs = 15000
+  waitMs = 45000
 ): Promise<{ url: string; online: boolean }> {
   if (await probeBackendHealth(backendUrl, 1500)) {
     return { url: backendUrl, online: true }

@@ -248,18 +248,17 @@ export function getAllTracks(): Track[] {
 }
 
 export function searchTracks(query: string): Track[] {
-  const trimmed = query.trim()
+  const norm = (s: string): string => s.toLocaleLowerCase('ru').replace(/ё/g, 'е')
+  const trimmed = norm(query.trim())
   if (!trimmed) return getAllTracks()
 
-  const pattern = `%${trimmed}%`
-  return ensureDb()
-    .prepare(
-      `SELECT id, title, artist, album, duration, file_path, cover_path, public_cover_url, source_url, lufs, waveform_json, is_favorite, music_video_id, music_video_title, created_at
-       FROM tracks
-       WHERE title LIKE ? OR artist LIKE ? OR album LIKE ?
-       ORDER BY created_at DESC, id DESC`
-    )
-    .all(pattern, pattern, pattern) as Track[]
+  const tokens = trimmed.split(/\s+/).filter(Boolean)
+  if (tokens.length === 0) return getAllTracks()
+
+  return getAllTracks().filter((t) => {
+    const haystack = `${norm(t.title ?? '')} ${norm(t.artist ?? '')} ${norm(t.album ?? '')}`
+    return tokens.every((tok) => haystack.includes(tok))
+  })
 }
 
 export function upsertTrack(input: CreateTrackInput): Track {

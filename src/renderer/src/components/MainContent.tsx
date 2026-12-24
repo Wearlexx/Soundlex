@@ -743,7 +743,7 @@ function ImportUrlView(): React.JSX.Element {
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-amber-500/15 px-3 py-1 text-[11px] font-medium text-amber-300 transition-colors hover:bg-amber-500/25"
           >
             <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-400" />
-            Ожидание бэкенда...
+            Запускаем аудио-движок… (первый запуск может занять до минуты)
           </button>
         )}
       </div>

@@ -69,7 +69,7 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
   return (
     <div className="relative z-20 shrink-0 px-3 pb-2.5 pt-1">
       <footer
-        className="ambient-transition relative flex h-[86px] items-center justify-between gap-4 overflow-visible rounded-2xl border px-4 backdrop-blur-2xl"
+        className="ambient-transition relative flex h-[86px] items-center justify-between gap-2 overflow-visible rounded-2xl border px-3 backdrop-blur-2xl lg:gap-4 lg:px-4"
         style={{
           borderColor: 'rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.22)',
           background:
@@ -89,7 +89,7 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
         />
 
         {/* LEFT: Now playing info with ambient cover halo */}
-        <div className="flex w-[224px] min-w-0 shrink-0 items-center gap-3 xl:w-[258px]">
+        <div className="flex w-[150px] min-w-0 shrink-0 items-center gap-2.5 lg:w-[210px] lg:gap-3 xl:w-[258px]">
           <button
             type="button"
             onClick={() => void window.api.screensaver.open()}
@@ -164,7 +164,7 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
         </div>
 
         {/* CENTER: Transport controls + A-B Looper + SoundCloud Waveform */}
-        <div className="flex min-w-[260px] max-w-[560px] flex-1 flex-col items-center gap-1.5">
+        <div className="flex min-w-0 max-w-[560px] flex-1 flex-col items-center gap-1.5 sm:min-w-[180px] lg:min-w-[240px]">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -299,11 +299,12 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
         </div>
 
         {/* RIGHT: Effects + Sleep + Volume Pill + Unified Stage & Queue Pill */}
-        <div className="flex shrink-0 items-center justify-end gap-2">
+        <div className="flex shrink-0 items-center justify-end gap-1.5 lg:gap-2">
           <AudioEffectsControl />
-          <SleepTimerControl />
-
-          <div className="h-5 w-px bg-white/[0.08]" />
+          <div className="hidden items-center gap-2 xl:flex">
+            <SleepTimerControl />
+            <div className="h-5 w-px bg-white/[0.08]" />
+          </div>
 
           {/* Volume Pill */}
           <div className="flex items-center gap-1.5 rounded-xl border border-white/[0.07] bg-white/[0.04] px-2.5 py-1.5">
@@ -321,7 +322,7 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
               )}
             </button>
 
-            <div className="relative flex h-4 w-16 items-center xl:w-20">
+            <div className="relative flex h-4 w-14 items-center lg:w-20 xl:w-24">
               <div className="h-1 w-full overflow-hidden rounded-full bg-white/15">
                 <div
                   className="ambient-transition h-full rounded-full"
@@ -369,7 +370,7 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
               disabled={!currentTrack}
               title="Клип на YouTube в полном экране"
               aria-label="Клип на YouTube"
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-sky-500/20 hover:text-sky-200 disabled:opacity-40"
+              className="hidden h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-sky-500/20 hover:text-sky-200 disabled:opacity-40 lg:flex"
             >
               <Film className="h-3.5 w-3.5" />
             </button>
@@ -380,7 +381,7 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
               disabled={!currentTrack}
               title="Текст песни — синхронно в такт"
               aria-label="Текст песни"
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-violet-500/20 hover:text-violet-200 disabled:opacity-40"
+              className="hidden h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-violet-500/20 hover:text-violet-200 disabled:opacity-40 lg:flex"
             >
               <Mic2 className="h-3.5 w-3.5" />
             </button>

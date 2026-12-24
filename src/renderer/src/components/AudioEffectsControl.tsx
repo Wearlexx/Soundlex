@@ -135,7 +135,7 @@ export function AudioEffectsControl(): React.JSX.Element {
   return (
     <div ref={containerRef} className="relative flex shrink-0 items-center gap-1.5">
       {/* Compact mode segmented control */}
-      <div className="flex items-center gap-0.5 rounded-lg border border-white/[0.08] bg-white/[0.04] p-0.5">
+      <div className="hidden items-center gap-0.5 rounded-lg border border-white/[0.08] bg-white/[0.04] p-0.5 xl:flex">
         {PRESETS.map((p) => {
           const isActive = audioEffect.preset === p.id
           return (

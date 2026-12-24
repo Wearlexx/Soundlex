@@ -1203,7 +1203,7 @@ export function ProfileFriendsView(): React.JSX.Element {
 
       {/* FRIENDS DM CHAT */}
       {tab === 'chat' && (
-        <div className="glass-card grid h-[520px] grid-cols-1 overflow-hidden rounded-3xl md:grid-cols-[260px_1fr]">
+        <div className="glass-card grid h-[min(520px,calc(100vh-220px))] min-h-[340px] grid-cols-1 overflow-hidden rounded-3xl md:grid-cols-[260px_1fr]">
           {/* Left: Friend conversations */}
           <div className="flex min-h-0 flex-col border-b border-white/[0.08] bg-black/20 p-3 md:border-r md:border-b-0">
             <div className="mb-2 px-2 text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">

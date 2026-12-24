@@ -4,6 +4,7 @@ import asyncio
 import json
 import mimetypes
 import re
+import threading
 import time
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
@@ -78,12 +79,25 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
     loop = asyncio.get_running_loop()
     broadcaster.attach_loop(loop)
     room_manager.attach_loop(loop)
-    loudness_analyzer.schedule_missing_scan()
-    waveform_analyzer.schedule_missing_scan()
+
+    def _delayed_scans() -> None:
+        try:
+            loudness_analyzer.schedule_missing_scan()
+        except Exception:
+            pass
+        try:
+            waveform_analyzer.schedule_missing_scan()
+        except Exception:
+            pass
+
+    delayed_scan_handle = loop.call_later(
+        45, lambda: threading.Thread(target=_delayed_scans, daemon=True).start()
+    )
     playlist_sync_manager.start_scheduler()
     try:
         yield
     finally:
+        delayed_scan_handle.cancel()
         playlist_sync_manager.stop_scheduler()
         loudness_analyzer.shutdown()
         waveform_analyzer.shutdown()
@@ -92,7 +106,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
         tunnel_service.stop_tunnel()
 
 
-app = FastAPI(title="Soundlex Backend", version="0.7.0", lifespan=lifespan)
+app = FastAPI(title="Soundlex Backend", version="0.7.1", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -1551,6 +1565,7 @@ from services.discover_service import (
     get_recommendations as discover_get_recommendations,
     get_recommended_playlists as discover_get_mixes,
     get_stream_entry as discover_get_stream_entry,
+    invalidate_stream as discover_invalidate_stream,
     resolve_stream as discover_resolve_stream,
     search_discover as discover_search_tracks,
     search_discover_playlists as discover_search_playlists,
@@ -1575,6 +1590,7 @@ class DiscoverStreamRequest(BaseModel):
     artist: str = ""
     source_url: str | None = None
     ym_id: str | None = None
+    force_refresh: bool = False
 
 
 @app.get("/api/discover/search")
@@ -1708,6 +1724,7 @@ async def api_discover_resolve_stream(payload: DiscoverStreamRequest) -> dict:
             ym_id=payload.ym_id,
             proxy=settings.get("proxy") or None,
             yandex_token=settings.get("yandex_token") or None,
+            force_refresh=payload.force_refresh,
         )
         return data
     except Exception as exc:
@@ -1761,7 +1778,14 @@ async def api_discover_stream_proxy(stream_id: str, request: Request) -> Streami
         upstream_resp = await client.send(req, stream=True)
     except Exception as exc:
         await client.aclose()
+        discover_invalidate_stream(stream_id)
         raise HTTPException(status_code=502, detail=f"Ошибка прокси потока: {exc}") from exc
+
+    if upstream_resp.status_code >= 400:
+        await upstream_resp.aclose()
+        await client.aclose()
+        discover_invalidate_stream(stream_id)
+        raise HTTPException(status_code=502, detail="Поток недоступен")
 
     resp_headers: dict[str, str] = {
         "Accept-Ranges": "bytes",

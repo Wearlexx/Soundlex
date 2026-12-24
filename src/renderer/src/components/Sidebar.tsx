@@ -92,7 +92,7 @@ export function Sidebar(): React.JSX.Element {
   ]
 
   return (
-    <aside className="flex w-64 shrink-0 flex-col border-r border-white/[0.06] bg-[var(--bg-sidebar)] p-3 backdrop-blur-xl">
+    <aside className="flex min-h-0 w-[72px] shrink-0 flex-col overflow-x-hidden overflow-y-auto border-r border-white/[0.06] bg-[var(--bg-sidebar)] p-2 backdrop-blur-xl transition-[width] duration-150 lg:w-60 lg:p-3 xl:w-64">
       {/* Main Navigation */}
       <nav className="flex flex-col gap-1">
         {navItems.map((item) => {
@@ -102,8 +102,9 @@ export function Sidebar(): React.JSX.Element {
             <button
               key={item.id}
               type="button"
+              title={item.label}
               onClick={() => setActiveView(item.id)}
-              className={`relative flex items-center justify-between rounded-xl px-3 py-2.5 text-[13px] font-medium transition-colors ${
+              className={`relative flex items-center justify-center rounded-xl px-2 py-2.5 text-[13px] font-medium transition-colors lg:justify-between lg:px-3 ${
                 isActive ? 'text-white' : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100'
               }`}
             >
@@ -122,17 +123,17 @@ export function Sidebar(): React.JSX.Element {
               )}
               <span className="relative z-10 flex items-center gap-3">
                 <Icon
-                  className="ambient-transition h-4 w-4"
+                  className="ambient-transition h-4 w-4 shrink-0"
                   style={
                     isActive
                       ? { color: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))' }
                       : undefined
                   }
                 />
-                <span>{item.label}</span>
+                <span className="hidden lg:inline">{item.label}</span>
               </span>
               {typeof item.badge === 'number' && item.badge > 0 && (
-                <span className="relative z-10 flex items-center gap-1 rounded-full bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+                <span className="relative z-10 hidden items-center gap-1 rounded-full bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300 lg:flex">
                   {'live' in item && item.live && (
                     <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
                   )}
@@ -145,12 +146,14 @@ export function Sidebar(): React.JSX.Element {
       </nav>
 
       {/* Import actions */}
-      <div className="mt-4 flex items-center gap-1.5">
+      <div className="mt-4 flex flex-col items-center gap-1.5 lg:flex-row">
         <button
           type="button"
           onClick={() => void importFiles()}
           disabled={isImporting}
-          className="ambient-transition flex flex-1 items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs font-semibold text-white shadow-lg transition-transform hover:brightness-110 active:scale-[0.98] disabled:opacity-60"
+          title="Импортировать файлы"
+          aria-label="Импортировать файлы"
+          className="ambient-transition flex h-[36px] w-full flex-1 items-center justify-center gap-2 rounded-xl px-2 py-2.5 text-xs font-semibold text-white shadow-lg transition-transform hover:brightness-110 active:scale-[0.98] disabled:opacity-60 lg:px-3"
           style={{
             background:
               'linear-gradient(135deg, rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.92), rgba(255, 85, 0, 0.85))',
@@ -160,9 +163,9 @@ export function Sidebar(): React.JSX.Element {
           {isImporting ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
           ) : (
-            <FolderPlus className="h-3.5 w-3.5" />
+            <FolderPlus className="h-3.5 w-3.5 shrink-0" />
           )}
-          <span>{isImporting ? 'Импорт...' : 'Файлы'}</span>
+          <span className="hidden lg:inline">{isImporting ? 'Импорт...' : 'Файлы'}</span>
         </button>
 
         <button
@@ -171,19 +174,19 @@ export function Sidebar(): React.JSX.Element {
           disabled={isImporting}
           title="Импортировать папку"
           aria-label="Импортировать папку"
-          className="flex h-[36px] w-[38px] shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.05] text-zinc-300 transition-colors hover:bg-white/[0.1] hover:text-white disabled:opacity-60"
+          className="flex h-[36px] w-full shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.05] text-zinc-300 transition-colors hover:bg-white/[0.1] hover:text-white disabled:opacity-60 lg:w-[38px]"
         >
           <FolderOpen className="h-4 w-4" />
         </button>
       </div>
 
       {/* Smart Playlists */}
-      <div className="mt-5 px-2">
+      <div className="mt-5 hidden px-2 lg:block">
         <span className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
           Умные подборки
         </span>
       </div>
-      <div className="mt-1.5 flex flex-col gap-0.5">
+      <div className="mt-1.5 hidden flex-col gap-0.5 lg:flex">
         {smartItems.map((item) => {
           const isActive = activeView === 'smart-playlist' && selectedSmartPlaylist === item.id
           const Icon = item.icon
@@ -223,7 +226,7 @@ export function Sidebar(): React.JSX.Element {
       </div>
 
       {/* Playlists header */}
-      <div className="mt-5 flex items-center justify-between px-2">
+      <div className="mt-5 hidden items-center justify-between px-2 lg:flex">
         <span className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
           Плейлисты
         </span>
@@ -239,6 +242,7 @@ export function Sidebar(): React.JSX.Element {
       </div>
 
       {/* Inline create playlist form */}
+      <div className="hidden lg:block">
       <AnimatePresence>
         {isCreating && (
           <motion.form
@@ -266,9 +270,10 @@ export function Sidebar(): React.JSX.Element {
           </motion.form>
         )}
       </AnimatePresence>
+      </div>
 
       {/* Playlist list */}
-      <div className="mt-2 flex-1 space-y-1 overflow-y-auto pr-1">
+      <div className="mt-2 hidden min-h-[120px] flex-1 space-y-1 overflow-y-auto pr-1 lg:block">
         {playlists.length === 0 ? (
           <div className="rounded-xl border border-dashed border-white/[0.08] bg-white/[0.015] px-3 py-4 text-center text-xs text-zinc-500">
             Нет плейлистов. Нажмите + чтобы создать первый.
@@ -341,7 +346,8 @@ export function Sidebar(): React.JSX.Element {
       <button
         type="button"
         onClick={() => setActiveView('friends')}
-        className="mt-2 flex shrink-0 items-center gap-2.5 rounded-xl border bg-white/[0.03] px-2.5 py-2 text-left transition-all hover:bg-white/[0.08]"
+        title={socialProfile ? `${socialProfile.display_name} (@${socialProfile.username})` : 'Профиль и друзья'}
+        className="mt-auto flex shrink-0 items-center justify-center gap-2.5 rounded-xl border bg-white/[0.03] px-2 py-2 text-left transition-all hover:bg-white/[0.08] lg:mt-2 lg:justify-start lg:px-2.5"
         style={{
           borderColor: socialProfile
             ? `${socialProfile.accent_color || '#7c5cff'}38`
@@ -369,7 +375,7 @@ export function Sidebar(): React.JSX.Element {
             <span className="absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full border-2 border-[#0d0f17] bg-emerald-400 shadow-[0_0_6px_#34d399]" />
           )}
         </div>
-        <div className="min-w-0 flex-1">
+        <div className="hidden min-w-0 flex-1 lg:block">
           <div className="truncate text-xs font-semibold text-white">
             {socialProfile ? socialProfile.display_name : 'Войти в аккаунт'}
           </div>
@@ -378,14 +384,14 @@ export function Sidebar(): React.JSX.Element {
           </div>
         </div>
         {socialProfile && onlineFriendsCount > 0 && (
-          <span className="shrink-0 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-emerald-300">
+          <span className="hidden shrink-0 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-emerald-300 lg:inline">
             {onlineFriendsCount}
           </span>
         )}
       </button>
 
       {/* Subtle shortcut hint footer */}
-      <div className="mt-2 flex shrink-0 items-center justify-between border-t border-white/[0.06] px-2 pt-2.5 text-[10px] text-zinc-500">
+      <div className="mt-2 hidden shrink-0 items-center justify-between border-t border-white/[0.06] px-2 pt-2.5 text-[10px] text-zinc-500 lg:flex">
         <span>Поиск</span>
         <kbd className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[9px] text-zinc-400">
           Ctrl + K
