@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import {
   BarChart3,
   Clock,
+  Compass,
   Flame,
   FolderOpen,
   FolderPlus,
@@ -69,6 +70,7 @@ export function Sidebar(): React.JSX.Element {
 
   const navItems = [
     { id: 'home' as const, label: 'Главная', icon: Home },
+    { id: 'discover' as const, label: 'Обзор и поиск', icon: Compass },
     { id: 'favorites' as const, label: 'Избранное', icon: Heart, badge: favoritesCount },
     { id: 'tracks' as const, label: 'Все треки', icon: Music2, badge: tracksCount },
     { id: 'import-url' as const, label: 'Импорт по ссылке', icon: Link2 },

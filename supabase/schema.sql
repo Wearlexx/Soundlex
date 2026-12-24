@@ -317,3 +317,59 @@ CREATE TABLE IF NOT EXISTS public.social_auth_sessions (
 
 ALTER TABLE public.social_auth_sessions ENABLE ROW LEVEL SECURITY;
 -- Intentionally no grants/policies for anon or authenticated; strictly accessed via service_role.
+
+-- 10. Direct Messages & Live Room Invites between Friends
+CREATE TABLE IF NOT EXISTS public.direct_messages (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  sender_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  recipient_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL DEFAULT 'text' CHECK (kind IN ('text', 'track', 'room_invite', 'reaction')),
+  body TEXT NOT NULL DEFAULT '',
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  is_read BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_direct_messages_pair
+  ON public.direct_messages (sender_id, recipient_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_direct_messages_recipient_unread
+  ON public.direct_messages (recipient_id, is_read, created_at DESC);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.direct_messages TO authenticated;
+ALTER TABLE public.direct_messages ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "dm_select_participant" ON public.direct_messages;
+CREATE POLICY "dm_select_participant"
+  ON public.direct_messages FOR SELECT
+  TO authenticated
+  USING (auth.uid() = sender_id OR auth.uid() = recipient_id);
+
+DROP POLICY IF EXISTS "dm_insert_sender" ON public.direct_messages;
+CREATE POLICY "dm_insert_sender"
+  ON public.direct_messages FOR INSERT
+  TO authenticated
+  WITH CHECK (auth.uid() = sender_id);
+
+DROP POLICY IF EXISTS "dm_update_recipient" ON public.direct_messages;
+CREATE POLICY "dm_update_recipient"
+  ON public.direct_messages FOR UPDATE
+  TO authenticated
+  USING (auth.uid() = recipient_id)
+  WITH CHECK (auth.uid() = recipient_id);
+
+DROP POLICY IF EXISTS "dm_delete_participant" ON public.direct_messages;
+CREATE POLICY "dm_delete_participant"
+  ON public.direct_messages FOR DELETE
+  TO authenticated
+  USING (auth.uid() = sender_id OR auth.uid() = recipient_id);
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_publication_tables
+    WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'direct_messages'
+  ) THEN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.direct_messages;
+  END IF;
+END $$;

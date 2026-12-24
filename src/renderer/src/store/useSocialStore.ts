@@ -1,9 +1,12 @@
 import { create } from 'zustand'
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import type {
+  DirectMessage,
+  DirectMessageKind,
   FriendEntry,
   FriendshipRecord,
   LinkedIdentity,
+  PendingRoomInvite,
   SharedInboxItem,
   SocialAuthProvider,
   Track,
@@ -140,6 +143,12 @@ interface SocialState {
   telegramPending: { botUrl: string; mode: 'login' | 'link' } | null
   linkedIdentities: LinkedIdentity[]
   hasPasswordLogin: boolean
+  messagesByFriend: Record<string, DirectMessage[]>
+  lastMessageByFriend: Record<string, DirectMessage>
+  unreadDmByFriend: Record<string, number>
+  activeChatFriendId: string | null
+  pendingRoomInvite: PendingRoomInvite | null
+  chatLoading: boolean
 
   init: () => Promise<void>
   clearAuthError: () => void
@@ -174,6 +183,19 @@ interface SocialState {
   ) => Promise<boolean>
   markInboxRead: (id: string) => Promise<void>
   deleteInboxItem: (id: string) => Promise<void>
+  openFriendChat: (friendId: string) => Promise<void>
+  closeFriendChat: () => void
+  loadConversation: (friendId: string) => Promise<void>
+  refreshDmSummary: () => Promise<void>
+  sendDirectMessage: (
+    friendId: string,
+    body: string,
+    kind?: DirectMessageKind,
+    metadata?: Record<string, unknown>
+  ) => Promise<boolean>
+  sendRoomInviteToFriend: (friendId: string) => Promise<boolean>
+  sendTrackCardInChat: (friendId: string, track: Track) => Promise<boolean>
+  dismissRoomInvite: () => void
 }
 
 let realtimeChannel: RealtimeChannel | null = null
@@ -217,9 +239,15 @@ function teardownListeners(): void {
 }
 
 export const useSocialStore = create<SocialState>((set, get) => {
-  const recalcUnread = (incoming: FriendEntry[], inbox: SharedInboxItem[]): number => {
+  const recalcUnread = (
+    incoming: FriendEntry[],
+    inbox: SharedInboxItem[],
+    unreadDmByFriend?: Record<string, number>
+  ): number => {
     const unreadInbox = inbox.filter((i) => !i.is_read).length
-    return incoming.length + unreadInbox
+    const dmMap = unreadDmByFriend ?? get().unreadDmByFriend
+    const dmSum = Object.values(dmMap).reduce((acc, n) => acc + (n || 0), 0)
+    return incoming.length + unreadInbox + dmSum
   }
 
   const ensureOwnProfile = async (
@@ -300,6 +328,96 @@ export const useSocialStore = create<SocialState>((set, get) => {
           }))
         }
       )
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'direct_messages',
+          filter: `recipient_id=eq.${uid}`
+        },
+        (payload) => {
+          const msg = payload.new as DirectMessage | undefined
+          if (!msg?.id) return
+          const friendId = msg.sender_id
+          const isOpen = get().activeChatFriendId === friendId
+          const senderProfile =
+            get().friends.find((f) => f.profile.id === friendId)?.profile ?? null
+
+          set((s) => {
+            const existing = s.messagesByFriend[friendId] ?? []
+            if (existing.some((m) => m.id === msg.id)) return s
+            const nextMsgs = [...existing, msg]
+            const nextLast = { ...s.lastMessageByFriend, [friendId]: msg }
+            const nextUnreadDm = isOpen
+              ? s.unreadDmByFriend
+              : {
+                  ...s.unreadDmByFriend,
+                  [friendId]: (s.unreadDmByFriend[friendId] ?? 0) + 1
+                }
+            const nextInvite =
+              msg.kind === 'room_invite'
+                ? {
+                    id: msg.id,
+                    sender: senderProfile,
+                    roomCode: String(msg.metadata?.room_code || ''),
+                    roomName: String(msg.metadata?.room_name || 'Комната Soundlex'),
+                    roomUrl: String(msg.metadata?.room_url || ''),
+                    trackTitle: (msg.metadata?.track_title as string | null) ?? null,
+                    trackArtist: (msg.metadata?.track_artist as string | null) ?? null,
+                    createdAt: msg.created_at
+                  }
+                : s.pendingRoomInvite
+            return {
+              messagesByFriend: { ...s.messagesByFriend, [friendId]: nextMsgs },
+              lastMessageByFriend: nextLast,
+              unreadDmByFriend: nextUnreadDm,
+              unreadCount: recalcUnread(s.incomingRequests, s.inbox, nextUnreadDm),
+              pendingRoomInvite: nextInvite
+            }
+          })
+
+          if (isOpen) {
+            void supabase.from('direct_messages').update({ is_read: true }).eq('id', msg.id)
+          } else if (msg.kind === 'room_invite') {
+            const who = senderProfile?.display_name || 'Друг'
+            useAppStore
+              .getState()
+              .showToast(`${who} приглашает вас в комнату «${String(msg.metadata?.room_name || '')}»!`, 'info')
+          } else {
+            const who = senderProfile?.display_name || 'Друг'
+            const preview =
+              msg.kind === 'track'
+                ? `отправил трек «${String(msg.metadata?.title || '')}»`
+                : msg.body.slice(0, 60)
+            useAppStore.getState().showToast(`${who}: ${preview}`, 'info')
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'direct_messages',
+          filter: `sender_id=eq.${uid}`
+        },
+        (payload) => {
+          const msg = payload.new as DirectMessage | undefined
+          if (!msg?.id) return
+          const friendId = msg.recipient_id
+          set((s) => {
+            const existing = s.messagesByFriend[friendId]
+            if (!existing) return s
+            return {
+              messagesByFriend: {
+                ...s.messagesByFriend,
+                [friendId]: existing.map((m) => (m.id === msg.id ? msg : m))
+              }
+            }
+          })
+        }
+      )
       .subscribe()
 
     // Initial presence push + 45s heartbeat
@@ -338,6 +456,7 @@ export const useSocialStore = create<SocialState>((set, get) => {
     }
     await get().refreshSocialData()
     await get().refreshLinkedIdentities()
+    await get().refreshDmSummary()
     bindRealtimeAndPresence(uid)
   }
 
@@ -691,6 +810,12 @@ export const useSocialStore = create<SocialState>((set, get) => {
     telegramPending: null,
     linkedIdentities: buildEmptyLinkedIdentities(),
     hasPasswordLogin: false,
+    messagesByFriend: {},
+    lastMessageByFriend: {},
+    unreadDmByFriend: {},
+    activeChatFriendId: null,
+    pendingRoomInvite: null,
+    chatLoading: false,
 
     clearAuthError: () => set({ authError: null }),
 
@@ -972,7 +1097,13 @@ export const useSocialStore = create<SocialState>((set, get) => {
         oauthLoadingProvider: null,
         telegramPending: null,
         linkedIdentities: buildEmptyLinkedIdentities(),
-        hasPasswordLogin: false
+        hasPasswordLogin: false,
+        messagesByFriend: {},
+        lastMessageByFriend: {},
+        unreadDmByFriend: {},
+        activeChatFriendId: null,
+        pendingRoomInvite: null,
+        chatLoading: false
       })
       useAppStore.getState().showToast('Вы вышли из аккаунта', 'info')
     },
@@ -1304,6 +1435,174 @@ export const useSocialStore = create<SocialState>((set, get) => {
         const nextInbox = s.inbox.filter((i) => i.id !== id)
         return { inbox: nextInbox, unreadCount: recalcUnread(s.incomingRequests, nextInbox) }
       })
+    },
+
+    dismissRoomInvite: () => set({ pendingRoomInvite: null }),
+
+    refreshDmSummary: async () => {
+      const uid = get().userId
+      if (!uid) return
+      try {
+        const { data } = await supabase
+          .from('direct_messages')
+          .select('*')
+          .or(`sender_id.eq.${uid},recipient_id.eq.${uid}`)
+          .order('created_at', { ascending: false })
+          .limit(200)
+        const rows = (data ?? []) as DirectMessage[]
+        const lastMap: Record<string, DirectMessage> = {}
+        const unreadMap: Record<string, number> = {}
+        for (const m of rows) {
+          const otherId = m.sender_id === uid ? m.recipient_id : m.sender_id
+          if (!lastMap[otherId]) lastMap[otherId] = m
+          if (m.recipient_id === uid && !m.is_read) {
+            unreadMap[otherId] = (unreadMap[otherId] ?? 0) + 1
+          }
+        }
+        set((s) => ({
+          lastMessageByFriend: lastMap,
+          unreadDmByFriend: unreadMap,
+          unreadCount: recalcUnread(s.incomingRequests, s.inbox, unreadMap)
+        }))
+      } catch {
+        // Table may not exist yet before schema.sql is applied
+      }
+    },
+
+    loadConversation: async (friendId) => {
+      const uid = get().userId
+      if (!uid || !friendId) return
+      set({ chatLoading: true })
+      try {
+        const { data } = await supabase
+          .from('direct_messages')
+          .select('*')
+          .or(
+            `and(sender_id.eq.${uid},recipient_id.eq.${friendId}),and(sender_id.eq.${friendId},recipient_id.eq.${uid})`
+          )
+          .order('created_at', { ascending: true })
+          .limit(120)
+        const list = (data ?? []) as DirectMessage[]
+        const last = list[list.length - 1]
+        set((s) => ({
+          messagesByFriend: { ...s.messagesByFriend, [friendId]: list },
+          ...(last ? { lastMessageByFriend: { ...s.lastMessageByFriend, [friendId]: last } } : {})
+        }))
+
+        const unreadIds = list.filter((m) => m.recipient_id === uid && !m.is_read).map((m) => m.id)
+        if (unreadIds.length > 0) {
+          await supabase.from('direct_messages').update({ is_read: true }).in('id', unreadIds)
+          set((s) => {
+            const nextUnread = { ...s.unreadDmByFriend }
+            delete nextUnread[friendId]
+            return {
+              unreadDmByFriend: nextUnread,
+              unreadCount: recalcUnread(s.incomingRequests, s.inbox, nextUnread)
+            }
+          })
+        }
+      } finally {
+        set({ chatLoading: false })
+      }
+    },
+
+    openFriendChat: async (friendId) => {
+      set({ activeChatFriendId: friendId })
+      await get().loadConversation(friendId)
+    },
+
+    closeFriendChat: () => set({ activeChatFriendId: null }),
+
+    sendDirectMessage: async (friendId, body, kind = 'text', metadata = {}) => {
+      const uid = get().userId
+      if (!uid || !friendId) return false
+      const trimmed = body.trim().slice(0, 1000)
+      if (kind === 'text' && !trimmed) return false
+
+      const { data, error } = await supabase
+        .from('direct_messages')
+        .insert({
+          sender_id: uid,
+          recipient_id: friendId,
+          kind,
+          body: trimmed,
+          metadata
+        })
+        .select('*')
+        .single()
+      if (error || !data) {
+        const msg = (error?.message || '').toLowerCase()
+        if (msg.includes('relation') && msg.includes('does not exist')) {
+          useAppStore
+            .getState()
+            .showToast('Таблица чата ещё не создана в Supabase (обновите schema.sql)', 'error')
+        } else {
+          useAppStore.getState().showToast('Не удалось отправить сообщение', 'error')
+        }
+        return false
+      }
+      const inserted = data as DirectMessage
+      set((s) => {
+        const existing = s.messagesByFriend[friendId] ?? []
+        const nextList = existing.some((m) => m.id === inserted.id)
+          ? existing
+          : [...existing, inserted]
+        return {
+          messagesByFriend: { ...s.messagesByFriend, [friendId]: nextList },
+          lastMessageByFriend: { ...s.lastMessageByFriend, [friendId]: inserted }
+        }
+      })
+      return true
+    },
+
+    sendRoomInviteToFriend: async (friendId) => {
+      const room = useRoomStore.getState()
+      if (room.mode === 'idle' || !room.inviteUrl || !room.roomCode) {
+        useAppStore.getState().showToast('Сначала создайте комнату или подключитесь к ней', 'info')
+        return false
+      }
+      const player = usePlayerStore.getState()
+      const roomName = room.roomState?.name || 'Комната Soundlex'
+      const ok = await get().sendDirectMessage(
+        friendId,
+        `Приглашение в комнату «${roomName}»`,
+        'room_invite',
+        {
+          room_code: room.roomCode,
+          room_name: roomName,
+          room_url: room.inviteUrl,
+          track_title: player.currentTrack?.title ?? null,
+          track_artist: player.currentTrack?.artist ?? null
+        }
+      )
+      if (ok) {
+        useAppStore.getState().showToast('Приглашение в комнату отправлено!', 'success')
+      }
+      return ok
+    },
+
+    sendTrackCardInChat: async (friendId, track) => {
+      const cover =
+        track.public_cover_url && track.public_cover_url.startsWith('https://')
+          ? track.public_cover_url
+          : null
+      const ok = await get().sendDirectMessage(
+        friendId,
+        `${track.artist} — ${track.title}`,
+        'track',
+        {
+          title: track.title,
+          artist: track.artist,
+          album: track.album,
+          duration: track.duration,
+          cover_url: cover,
+          source_url: track.source_url
+        }
+      )
+      if (ok) {
+        useAppStore.getState().showToast(`Трек «${track.title}» отправлен в чат!`, 'success')
+      }
+      return ok
     }
   }
 })

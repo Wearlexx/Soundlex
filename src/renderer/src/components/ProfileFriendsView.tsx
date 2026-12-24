@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   Camera,
   Check,
+  CheckCheck,
   ChevronDown,
   Copy,
   Disc3,
@@ -12,7 +13,10 @@ import {
   Link2,
   Loader2,
   LogOut,
+  MessageCircle,
+  Music2,
   Pencil,
+  Play,
   Radio,
   Search,
   Send,
@@ -28,10 +32,13 @@ import {
 import type { FriendEntry, SocialAuthProvider } from '@shared/types'
 import { formatLastSeenRu, isUserOnline, normalizeUsername } from '@renderer/services/supabase'
 import { useAppStore } from '@renderer/store/useAppStore'
+import { useDiscoverStore } from '@renderer/store/useDiscoverStore'
 import { useImportStore } from '@renderer/store/useImportStore'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
 import { useRoomStore } from '@renderer/store/useRoomStore'
 import { useSocialStore } from '@renderer/store/useSocialStore'
+
+const DM_QUICK_EMOJIS = ['🔥', '💜', '🎧', '😭', '⚡', '💀', '✨', '🤘']
 
 const PROFILE_ACCENTS = ['#7c5cff', '#1db954', '#38bdf8', '#f43f5e', '#f59e0b', '#ec4899']
 
@@ -215,22 +222,37 @@ export function ProfileFriendsView(): React.JSX.Element {
   const markInboxRead = useSocialStore((s) => s.markInboxRead)
   const deleteInboxItem = useSocialStore((s) => s.deleteInboxItem)
   const refreshSocialData = useSocialStore((s) => s.refreshSocialData)
+  const messagesByFriend = useSocialStore((s) => s.messagesByFriend)
+  const lastMessageByFriend = useSocialStore((s) => s.lastMessageByFriend)
+  const unreadDmByFriend = useSocialStore((s) => s.unreadDmByFriend)
+  const activeChatFriendId = useSocialStore((s) => s.activeChatFriendId)
+  const chatLoading = useSocialStore((s) => s.chatLoading)
+  const openFriendChat = useSocialStore((s) => s.openFriendChat)
+  const closeFriendChat = useSocialStore((s) => s.closeFriendChat)
+  const sendDirectMessage = useSocialStore((s) => s.sendDirectMessage)
+  const sendRoomInviteToFriend = useSocialStore((s) => s.sendRoomInviteToFriend)
+  const sendTrackCardInChat = useSocialStore((s) => s.sendTrackCardInChat)
 
   const showToast = useAppStore((s) => s.showToast)
   const setActiveView = useAppStore((s) => s.setActiveView)
   const currentTrack = usePlayerStore((s) => s.currentTrack)
   const isPlaying = usePlayerStore((s) => s.isPlaying)
   const joinRoom = useRoomStore((s) => s.joinRoom)
+  const roomMode = useRoomStore((s) => s.mode)
   const saveSharedTrackUrl = useRoomStore((s) => s.saveSharedTrackUrl)
   const openShareModal = useRoomStore((s) => s.openShareModal)
   const importUrl = useImportStore((s) => s.importUrl)
+  const playDiscoverTrack = useDiscoverStore((s) => s.playDiscoverTrack)
 
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login')
   const [usernameInput, setUsernameInput] = useState('')
   const [displayNameInput, setDisplayNameInput] = useState('')
   const [passwordInput, setPasswordInput] = useState('')
 
-  const [tab, setTab] = useState<'friends' | 'search' | 'requests' | 'inbox'>('friends')
+  const [tab, setTab] = useState<'friends' | 'chat' | 'search' | 'requests' | 'inbox'>('friends')
+  const [chatDraft, setChatDraft] = useState('')
+  const [emojiOpen, setEmojiOpen] = useState(false)
+  const chatBottomRef = useRef<HTMLDivElement | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [editingProfile, setEditingProfile] = useState(false)
   const [editUsername, setEditUsername] = useState('')
@@ -542,8 +564,31 @@ export function ProfileFriendsView(): React.JSX.Element {
   }
 
   const unreadInboxCount = inbox.filter((i) => !i.is_read).length
+  const unreadDmTotal = Object.values(unreadDmByFriend).reduce((s, n) => s + (n || 0), 0)
   const linkedCountTotal = linkedIdentities.filter((i) => i.linked).length
   const heroAccent = profile.accent_color || '#7c5cff'
+  const activeChatFriend = activeChatFriendId
+    ? friends.find((f) => f.profile.id === activeChatFriendId) ?? null
+    : null
+  const activeChatMessages = activeChatFriendId ? messagesByFriend[activeChatFriendId] ?? [] : []
+
+  useEffect(() => {
+    if (tab === 'chat' && activeChatFriendId) {
+      chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+    }
+  }, [tab, activeChatFriendId, activeChatMessages.length])
+
+  useEffect(() => {
+    if (tab !== 'chat' && activeChatFriendId) {
+      closeFriendChat()
+    }
+  }, [tab, activeChatFriendId, closeFriendChat])
+
+  const openChatWith = (friendId: string): void => {
+    setSelectedFriend(null)
+    setTab('chat')
+    void openFriendChat(friendId)
+  }
 
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 pb-6">
@@ -974,6 +1019,7 @@ export function ProfileFriendsView(): React.JSX.Element {
       <div className="flex flex-wrap gap-2">
         {[
           { id: 'friends' as const, label: 'Друзья', count: friends.length },
+          { id: 'chat' as const, label: 'Чат', count: unreadDmTotal },
           { id: 'search' as const, label: 'Поиск по @юзу', count: 0 },
           { id: 'requests' as const, label: 'Заявки', count: incomingRequests.length },
           { id: 'inbox' as const, label: 'От друзей', count: unreadInboxCount }
@@ -1103,6 +1149,20 @@ export function ProfileFriendsView(): React.JSX.Element {
                         <span>Слушать вместе</span>
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => openChatWith(p.id)}
+                      title="Написать в чат"
+                      className="relative flex items-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.06] px-3 py-2 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/[0.14] hover:text-white"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">Чат</span>
+                      {(unreadDmByFriend[p.id] ?? 0) > 0 && (
+                        <span className="rounded-full bg-violet-500 px-1.5 py-0.2 font-mono text-[9.5px] font-bold text-white">
+                          {unreadDmByFriend[p.id]}
+                        </span>
+                      )}
+                    </button>
                     {isConfirming ? (
                       <div className="flex items-center gap-1">
                         <button
@@ -1138,6 +1198,403 @@ export function ProfileFriendsView(): React.JSX.Element {
               )
             })
           )}
+        </div>
+      )}
+
+      {/* FRIENDS DM CHAT */}
+      {tab === 'chat' && (
+        <div className="glass-card grid h-[520px] grid-cols-1 overflow-hidden rounded-3xl md:grid-cols-[260px_1fr]">
+          {/* Left: Friend conversations */}
+          <div className="flex min-h-0 flex-col border-b border-white/[0.08] bg-black/20 p-3 md:border-r md:border-b-0">
+            <div className="mb-2 px-2 text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
+              Диалоги ({friends.length})
+            </div>
+            {friends.length === 0 ? (
+              <div className="flex flex-1 items-center justify-center px-3 text-center text-xs text-zinc-500">
+                Добавьте друзей, чтобы переписываться и делиться треками.
+              </div>
+            ) : (
+              <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
+                {[...friends]
+                  .sort((a, b) => {
+                    const ta = Date.parse(lastMessageByFriend[a.profile.id]?.created_at || '0')
+                    const tb = Date.parse(lastMessageByFriend[b.profile.id]?.created_at || '0')
+                    if (ta !== tb) return tb - ta
+                    return (
+                      Number(isUserOnline(b.profile.last_seen_at)) -
+                      Number(isUserOnline(a.profile.last_seen_at))
+                    )
+                  })
+                  .map((f) => {
+                    const p = f.profile
+                    const online = isUserOnline(p.last_seen_at)
+                    const lastMsg = lastMessageByFriend[p.id]
+                    const unread = unreadDmByFriend[p.id] ?? 0
+                    const isActive = activeChatFriendId === p.id
+                    const preview = lastMsg
+                      ? lastMsg.kind === 'room_invite'
+                        ? '🎧 Приглашение в комнату'
+                        : lastMsg.kind === 'track'
+                          ? `🎵 ${lastMsg.body}`
+                          : lastMsg.body
+                      : online
+                        ? 'В сети'
+                        : formatLastSeenRu(p.last_seen_at)
+
+                    return (
+                      <button
+                        key={f.friendship.id}
+                        type="button"
+                        onClick={() => void openFriendChat(p.id)}
+                        className={`flex w-full items-center gap-2.5 rounded-2xl px-2.5 py-2.5 text-left transition-colors ${
+                          isActive
+                            ? 'bg-violet-500/22 ring-1 ring-violet-400/35'
+                            : 'hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        <Avatar
+                          url={p.avatar_url}
+                          name={p.display_name}
+                          accent={p.accent_color}
+                          size="sm"
+                          online={online}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="truncate text-xs font-bold text-white">
+                              {p.display_name}
+                            </span>
+                            {unread > 0 && (
+                              <span className="shrink-0 rounded-full bg-violet-500 px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-white">
+                                {unread}
+                              </span>
+                            )}
+                          </div>
+                          <div className="truncate text-[11px] text-zinc-400">{preview}</div>
+                        </div>
+                      </button>
+                    )
+                  })}
+              </div>
+            )}
+          </div>
+
+          {/* Right: Active conversation */}
+          <div className="flex min-h-0 flex-col">
+            {!activeChatFriend ? (
+              <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
+                <MessageCircle className="mb-3 h-10 w-10 text-zinc-500" />
+                <div className="text-sm font-semibold text-white">Выберите друга слева</div>
+                <p className="mt-1 max-w-xs text-xs text-zinc-400">
+                  Общайтесь в реальном времени, кидайте треки прямо из плеера и зовите в комнаты Listen Together.
+                </p>
+              </div>
+            ) : (
+              <>
+                {/* Chat header */}
+                <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] px-4 py-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Avatar
+                      url={activeChatFriend.profile.avatar_url}
+                      name={activeChatFriend.profile.display_name}
+                      accent={activeChatFriend.profile.accent_color}
+                      size="sm"
+                      online={isUserOnline(activeChatFriend.profile.last_seen_at)}
+                    />
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-bold text-white">
+                        {activeChatFriend.profile.display_name}
+                      </div>
+                      <div className="truncate text-[11px] text-zinc-400">
+                        {isUserOnline(activeChatFriend.profile.last_seen_at)
+                          ? activeChatFriend.profile.current_track_title
+                            ? `Слушает: ${activeChatFriend.profile.current_track_title}`
+                            : 'В сети'
+                          : formatLastSeenRu(activeChatFriend.profile.last_seen_at)}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (roomMode === 'idle') {
+                        showToast('Создайте комнату во вкладке «Комната», чтобы позвать друга', 'info')
+                        setActiveView('room')
+                        return
+                      }
+                      void sendRoomInviteToFriend(activeChatFriend.profile.id)
+                    }}
+                    className="flex shrink-0 items-center gap-1.5 rounded-xl border border-violet-400/35 bg-violet-500/20 px-3 py-1.5 text-[11px] font-semibold text-violet-100 hover:bg-violet-500/30"
+                  >
+                    <Radio className="h-3.5 w-3.5" />
+                    <span>Позвать в комнату</span>
+                  </button>
+                </div>
+
+                {/* Messages timeline */}
+                <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-4 py-3">
+                  {chatLoading && activeChatMessages.length === 0 ? (
+                    <div className="flex h-full items-center justify-center text-xs text-zinc-400">
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin text-violet-300" />
+                      Загрузка переписки…
+                    </div>
+                  ) : activeChatMessages.length === 0 ? (
+                    <div className="flex h-full items-center justify-center text-xs text-zinc-500">
+                      Начните диалог — напишите привет или отправьте трек!
+                    </div>
+                  ) : (
+                    activeChatMessages.map((m) => {
+                      const mine = m.sender_id === userId
+                      const timeStr = new Date(m.created_at).toLocaleTimeString('ru-RU', {
+                        hour: '2-digit',
+                        minute: '2-digit'
+                      })
+
+                      if (m.kind === 'room_invite') {
+                        const rName = String(m.metadata?.room_name || 'Комната Soundlex')
+                        const rCode = String(m.metadata?.room_code || '')
+                        const rUrl = String(m.metadata?.room_url || '')
+                        const rTrack = m.metadata?.track_title
+                          ? String(m.metadata.track_title)
+                          : null
+                        return (
+                          <div
+                            key={m.id}
+                            className={`flex ${mine ? 'justify-end' : 'justify-start'}`}
+                          >
+                            <div className="w-full max-w-[290px] rounded-2xl border border-violet-400/35 bg-gradient-to-br from-violet-500/20 to-black/40 p-3.5">
+                              <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-violet-200 uppercase">
+                                <Radio className="h-3 w-3 animate-pulse text-emerald-400" />
+                                <span>Приглашение в комнату</span>
+                              </div>
+                              <div className="text-sm font-bold text-white">
+                                {rName}{' '}
+                                {rCode && (
+                                  <span className="font-mono text-[10px] text-zinc-300">
+                                    {rCode}
+                                  </span>
+                                )}
+                              </div>
+                              {rTrack && (
+                                <div className="mt-0.5 truncate text-[11px] text-zinc-300">
+                                  Играет: {rTrack}
+                                </div>
+                              )}
+                              {!mine && rUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void joinRoom(rUrl).then((ok) => {
+                                      if (ok) setActiveView('room')
+                                    })
+                                  }}
+                                  className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-xl bg-violet-500 py-1.5 text-xs font-semibold text-white hover:bg-violet-400"
+                                >
+                                  <Radio className="h-3.5 w-3.5" />
+                                  <span>Зайти в комнату</span>
+                                </button>
+                              )}
+                              <div className="mt-1.5 flex items-center justify-end gap-1 text-[10px] text-zinc-400">
+                                <span>{timeStr}</span>
+                                {mine &&
+                                  (m.is_read ? (
+                                    <CheckCheck className="h-3 w-3 text-emerald-400" />
+                                  ) : (
+                                    <Check className="h-3 w-3" />
+                                  ))}
+                              </div>
+                            </div>
+                          </div>
+                        )
+                      }
+
+                      if (m.kind === 'track') {
+                        const title = String(m.metadata?.title || m.body)
+                        const artist = String(m.metadata?.artist || 'Unknown Artist')
+                        const cover =
+                          typeof m.metadata?.cover_url === 'string'
+                            ? m.metadata.cover_url
+                            : null
+                        const srcUrl =
+                          typeof m.metadata?.source_url === 'string'
+                            ? m.metadata.source_url
+                            : ''
+                        return (
+                          <div
+                            key={m.id}
+                            className={`flex ${mine ? 'justify-end' : 'justify-start'}`}
+                          >
+                            <div className="w-full max-w-[290px] rounded-2xl border border-emerald-400/30 bg-emerald-500/12 p-3">
+                              <div className="flex items-center gap-2.5">
+                                <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-zinc-900">
+                                  {cover ? (
+                                    <img src={cover} alt="" className="h-full w-full object-cover" />
+                                  ) : (
+                                    <div className="flex h-full w-full items-center justify-center">
+                                      <Music2 className="h-4 w-4 text-emerald-300" />
+                                    </div>
+                                  )}
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate text-xs font-bold text-white">
+                                    {title}
+                                  </div>
+                                  <div className="truncate text-[11px] text-zinc-300">
+                                    {artist}
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="mt-2.5 flex gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    playDiscoverTrack(
+                                      {
+                                        key: m.id,
+                                        title,
+                                        artist,
+                                        album: String(m.metadata?.album || ''),
+                                        duration: Number(m.metadata?.duration || 0),
+                                        cover_url: cover,
+                                        source: 'yandex',
+                                        download_url: srcUrl,
+                                        stream_query: `${artist} - ${title}`
+                                      },
+                                      undefined,
+                                      'Чат друзей'
+                                    )
+                                  }
+                                  className="flex flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-500/25 py-1 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-500/35"
+                                >
+                                  <Play className="h-3 w-3 fill-current" />
+                                  <span>Слушать</span>
+                                </button>
+                                {srcUrl && srcUrl.startsWith('http') && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void importUrl(srcUrl)}
+                                    title="Скачать в медиатеку"
+                                    className="rounded-lg border border-white/12 bg-white/[0.06] px-2.5 py-1 text-zinc-200 hover:bg-white/[0.14]"
+                                  >
+                                    <Download className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                              <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-zinc-400">
+                                <span>{timeStr}</span>
+                                {mine &&
+                                  (m.is_read ? (
+                                    <CheckCheck className="h-3 w-3 text-emerald-400" />
+                                  ) : (
+                                    <Check className="h-3 w-3" />
+                                  ))}
+                              </div>
+                            </div>
+                          </div>
+                        )
+                      }
+
+                      return (
+                        <div
+                          key={m.id}
+                          className={`flex ${mine ? 'justify-end' : 'justify-start'}`}
+                        >
+                          <div
+                            className={`max-w-[78%] rounded-2xl px-3.5 py-2 text-xs leading-relaxed ${
+                              mine
+                                ? 'bg-violet-600/80 text-white'
+                                : 'bg-white/[0.08] text-zinc-100'
+                            }`}
+                          >
+                            <div className="whitespace-pre-wrap break-words">{m.body}</div>
+                            <div
+                              className={`mt-1 flex items-center justify-end gap-1 text-[9.5px] ${
+                                mine ? 'text-violet-100/75' : 'text-zinc-400'
+                              }`}
+                            >
+                              <span>{timeStr}</span>
+                              {mine &&
+                                (m.is_read ? (
+                                  <CheckCheck className="h-3 w-3 text-emerald-300" />
+                                ) : (
+                                  <Check className="h-3 w-3" />
+                                ))}
+                            </div>
+                          </div>
+                        </div>
+                      )
+                    })
+                  )}
+                  <div ref={chatBottomRef} />
+                </div>
+
+                {/* Quick emoji bar */}
+                {emojiOpen && (
+                  <div className="flex shrink-0 items-center gap-1 border-t border-white/[0.06] bg-black/25 px-3 py-1.5">
+                    {DM_QUICK_EMOJIS.map((em) => (
+                      <button
+                        key={em}
+                        type="button"
+                        onClick={() => setChatDraft((d) => `${d}${em}`)}
+                        className="rounded-lg px-2 py-1 text-base transition-transform hover:scale-125 hover:bg-white/10"
+                      >
+                        {em}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Input bar */}
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault()
+                    if (!chatDraft.trim() || !activeChatFriend) return
+                    const text = chatDraft
+                    setChatDraft('')
+                    setEmojiOpen(false)
+                    await sendDirectMessage(activeChatFriend.profile.id, text)
+                  }}
+                  className="flex shrink-0 items-center gap-2 border-t border-white/[0.08] p-3"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setEmojiOpen((o) => !o)}
+                    title="Эмодзи"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.05] text-sm hover:bg-white/[0.12]"
+                  >
+                    😊
+                  </button>
+                  {currentTrack && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void sendTrackCardInChat(activeChatFriend.profile.id, currentTrack)
+                      }
+                      title={`Отправить текущий трек: ${currentTrack.title}`}
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-emerald-400/30 bg-emerald-500/12 text-emerald-300 hover:bg-emerald-500/22"
+                    >
+                      <Music2 className="h-4 w-4" />
+                    </button>
+                  )}
+                  <input
+                    type="text"
+                    value={chatDraft}
+                    onChange={(e) => setChatDraft(e.target.value)}
+                    placeholder={`Написать ${activeChatFriend.profile.display_name}…`}
+                    maxLength={1000}
+                    className="min-w-0 flex-1 rounded-xl border border-white/10 bg-black/35 px-3 py-2 text-xs text-white placeholder-zinc-500 outline-none focus:border-violet-400/55"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!chatDraft.trim()}
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-violet-500 text-white transition-transform hover:brightness-110 active:scale-95 disabled:opacity-45"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                  </button>
+                </form>
+              </>
+            )}
+          </div>
         </div>
       )}
 
@@ -1529,6 +1986,14 @@ export function ProfileFriendsView(): React.JSX.Element {
                       )}
 
                       <div className="mt-4 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openChatWith(fp.id)}
+                          className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.08] px-3 py-2 text-xs font-semibold text-white hover:bg-white/[0.15]"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5" />
+                          <span>Написать</span>
+                        </button>
                         {fp.active_room_url && online && (
                           <button
                             type="button"

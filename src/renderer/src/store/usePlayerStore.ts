@@ -535,11 +535,102 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     updateMediaSessionPlaybackState(autoPlay ? 'playing' : 'paused')
 
     const audioUrl = getTrackAudioUrl(track)
-    void audioEngine.transitionTo(audioUrl, {
-      autoPlay,
-      fadeDurationSec: autoPlay ? fadeDurationSec : 0,
-      lufs: track.lufs ?? null
-    })
+    if (audioUrl && audioUrl.startsWith('discover://')) {
+      void (async () => {
+        try {
+          const rawJson = decodeURIComponent(audioUrl.slice('discover://'.length))
+          const meta = JSON.parse(rawJson) as {
+            title?: string
+            artist?: string
+            source_url?: string | null
+            ym_id?: string | null
+          }
+          const base =
+            typeof window !== 'undefined' && window.api?.backend?.getUrl
+              ? await window.api.backend.getUrl()
+              : 'http://127.0.0.1:18473'
+          const res = await fetch(`${base}/api/discover/resolve-stream`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              title: meta.title || track.title,
+              artist: meta.artist || track.artist,
+              source_url: meta.source_url ?? null,
+              ym_id: meta.ym_id ?? null
+            })
+          })
+          if (!res.ok) {
+            const err = (await res.json().catch(() => ({}))) as { detail?: string }
+            throw new Error(err.detail || 'Поток недоступен')
+          }
+          const data = (await res.json()) as { stream_url: string; duration?: number }
+          if (get().currentTrack?.id !== track.id) return
+          const resolvedUrl = `${base}${data.stream_url}`
+          const resolvedDuration = track.duration > 0 ? track.duration : data.duration || 0
+          set((s) => ({
+            currentTrack: s.currentTrack
+              ? { ...s.currentTrack, source_url: resolvedUrl, duration: resolvedDuration }
+              : null,
+            duration: resolvedDuration,
+            queue: s.queue.map((q) =>
+              q.id === track.id ? { ...q, source_url: resolvedUrl, duration: resolvedDuration } : q
+            )
+          }))
+          void audioEngine.transitionTo(resolvedUrl, {
+            autoPlay,
+            fadeDurationSec: autoPlay ? fadeDurationSec : 0,
+            lufs: track.lufs ?? null
+          })
+        } catch (err) {
+          if (get().currentTrack?.id === track.id) {
+            set({
+              isPlaying: false,
+              lastError: err instanceof Error ? err.message : 'Не удалось загрузить поток'
+            })
+          }
+        }
+      })()
+    } else {
+      void audioEngine.transitionTo(audioUrl, {
+        autoPlay,
+        fadeDurationSec: autoPlay ? fadeDurationSec : 0,
+        lufs: track.lufs ?? null
+      })
+    }
+
+    // Background prefetch next discover:// track so transitions are instant
+    setTimeout(() => {
+      try {
+        if (get().currentTrack?.id !== track.id) return
+        const next = resolveNextAutoTrack()
+        const nextUrl = next?.track ? getTrackAudioUrl(next.track) : null
+        if (!next || !nextUrl || !nextUrl.startsWith('discover://')) return
+        const nextMeta = JSON.parse(decodeURIComponent(nextUrl.slice('discover://'.length))) as {
+          title?: string
+          artist?: string
+          source_url?: string | null
+          ym_id?: string | null
+        }
+        void (async () => {
+          const base =
+            typeof window !== 'undefined' && window.api?.backend?.getUrl
+              ? await window.api.backend.getUrl()
+              : 'http://127.0.0.1:18473'
+          void fetch(`${base}/api/discover/prefetch`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              title: nextMeta.title || next.track.title,
+              artist: nextMeta.artist || next.track.artist,
+              source_url: nextMeta.source_url ?? null,
+              ym_id: nextMeta.ym_id ?? null
+            })
+          }).catch(() => {})
+        })()
+      } catch {
+        // Non-fatal
+      }
+    }, 1500)
 
     const coverUrl = toMediaUrl(track.cover_path)
     void extractDominantColor(coverUrl).then((color) => {

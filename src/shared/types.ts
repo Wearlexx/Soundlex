@@ -453,6 +453,46 @@ export interface LinkedIdentity {
   native?: boolean
 }
 
+export type DiscoverSource = 'yandex' | 'soundcloud' | 'youtube' | 'itunes'
+
+export interface DiscoverTrack {
+  key: string
+  title: string
+  artist: string
+  album: string
+  duration: number
+  cover_url: string | null
+  source: string
+  ym_id?: string | null
+  download_url: string
+  stream_query: string
+  in_library?: boolean
+}
+
+export type DirectMessageKind = 'text' | 'track' | 'room_invite' | 'reaction'
+
+export interface DirectMessage {
+  id: string
+  sender_id: string
+  recipient_id: string
+  kind: DirectMessageKind
+  body: string
+  metadata: Record<string, unknown>
+  is_read: boolean
+  created_at: string
+}
+
+export interface PendingRoomInvite {
+  id: string
+  sender: UserProfile | null
+  roomCode: string
+  roomName: string
+  roomUrl: string
+  trackTitle?: string | null
+  trackArtist?: string | null
+  createdAt: string
+}
+
 export interface ElectronAPI {
   window: {
     minimize: () => Promise<void>

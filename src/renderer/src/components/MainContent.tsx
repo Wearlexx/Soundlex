@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Compass,
   Copy,
   Database,
   Disc3,
@@ -52,6 +53,7 @@ import {
   X
 } from 'lucide-react'
 import type { DiscordStatus, SystemSettings, Track, UpdateStatus } from '@shared/types'
+import { DiscoverView } from '@renderer/components/DiscoverView'
 import { ImportQueuePanel } from '@renderer/components/ImportQueuePanel'
 import { ListenTogetherView } from '@renderer/components/ListenTogetherView'
 import { LiveSpectrumBar } from '@renderer/components/LiveSpectrumBar'
@@ -2199,6 +2201,8 @@ export function MainContent(): React.JSX.Element {
         >
           {activeView === 'import-url' && <ImportUrlView />}
 
+          {activeView === 'discover' && <DiscoverView />}
+
           {activeView === 'room' && <ListenTogetherView />}
 
           {activeView === 'friends' && <ProfileFriendsView />}
@@ -2358,6 +2362,17 @@ export function MainContent(): React.JSX.Element {
 
               {/* Quick Vibe Launcher */}
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+                <button
+                  type="button"
+                  onClick={() => setActiveView('discover')}
+                  className="glass-card group flex items-center gap-2.5 rounded-2xl px-3.5 py-3 text-left transition-all hover:border-emerald-400/40 hover:bg-emerald-500/15"
+                >
+                  <Compass className="h-4 w-4 shrink-0 text-emerald-400" />
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-semibold text-white">Обзор и поиск</div>
+                    <div className="truncate text-[10px] text-zinc-400">Моя волна и чарты</div>
+                  </div>
+                </button>
                 <button
                   type="button"
                   onClick={() => setEffectPreset('slowed')}

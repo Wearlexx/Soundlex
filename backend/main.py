@@ -92,7 +92,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
         tunnel_service.stop_tunnel()
 
 
-app = FastAPI(title="Soundlex Backend", version="0.5.1", lifespan=lifespan)
+app = FastAPI(title="Soundlex Backend", version="0.6.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -1542,3 +1542,171 @@ async def save_remote_track(payload: SaveRemoteTrackRequest) -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=format_user_error(exc)) from exc
+
+
+# --- Discover, Charts, My Wave & Streaming Proxy (local only) ---
+from services.discover_service import (
+    get_charts as discover_get_charts,
+    get_recommendations as discover_get_recommendations,
+    get_stream_entry as discover_get_stream_entry,
+    resolve_stream as discover_resolve_stream,
+    search_discover as discover_search_tracks,
+)
+
+
+class DiscoverRecommendRequest(BaseModel):
+    mood: str | None = None
+    limit: int = 24
+
+
+class DiscoverStreamRequest(BaseModel):
+    title: str
+    artist: str = ""
+    source_url: str | None = None
+    ym_id: str | None = None
+
+
+@app.get("/api/discover/search")
+async def api_discover_search(
+    q: str = "", source: str = "yandex", limit: int = 20
+) -> dict:
+    if not q.strip():
+        return {"tracks": []}
+    settings = load_settings()
+    try:
+        items = await asyncio.to_thread(
+            discover_search_tracks,
+            q,
+            source=source,
+            limit=limit,
+            proxy=settings.get("proxy") or None,
+            yandex_token=settings.get("yandex_token") or None,
+        )
+        return {"tracks": items}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=format_user_error(exc)) from exc
+
+
+@app.get("/api/discover/charts")
+async def api_discover_charts(region: str = "ru", limit: int = 30) -> dict:
+    settings = load_settings()
+    try:
+        items = await asyncio.to_thread(
+            discover_get_charts,
+            region=region,
+            limit=limit,
+            proxy=settings.get("proxy") or None,
+        )
+        return {"tracks": items}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=format_user_error(exc)) from exc
+
+
+@app.post("/api/discover/recommendations")
+async def api_discover_recommendations(payload: DiscoverRecommendRequest) -> dict:
+    settings = load_settings()
+    try:
+        data = await asyncio.to_thread(
+            discover_get_recommendations,
+            mood=payload.mood,
+            limit=payload.limit,
+            proxy=settings.get("proxy") or None,
+            yandex_token=settings.get("yandex_token") or None,
+        )
+        return data
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=format_user_error(exc)) from exc
+
+
+@app.post("/api/discover/resolve-stream")
+async def api_discover_resolve_stream(payload: DiscoverStreamRequest) -> dict:
+    settings = load_settings()
+    try:
+        data = await asyncio.to_thread(
+            discover_resolve_stream,
+            title=payload.title,
+            artist=payload.artist,
+            source_url=payload.source_url,
+            ym_id=payload.ym_id,
+            proxy=settings.get("proxy") or None,
+            yandex_token=settings.get("yandex_token") or None,
+        )
+        return data
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=format_user_error(exc)) from exc
+
+
+@app.post("/api/discover/prefetch")
+async def api_discover_prefetch(payload: DiscoverStreamRequest) -> dict:
+    settings = load_settings()
+
+    async def _bg() -> None:
+        try:
+            await asyncio.to_thread(
+                discover_resolve_stream,
+                title=payload.title,
+                artist=payload.artist,
+                source_url=payload.source_url,
+                ym_id=payload.ym_id,
+                proxy=settings.get("proxy") or None,
+                yandex_token=settings.get("yandex_token") or None,
+            )
+        except Exception:
+            pass
+
+    asyncio.create_task(_bg())
+    return {"queued": True}
+
+
+@app.get("/api/discover/stream/{stream_id}")
+async def api_discover_stream_proxy(stream_id: str, request: Request) -> StreamingResponse:
+    entry = discover_get_stream_entry(stream_id)
+    if not entry:
+        raise HTTPException(status_code=404, detail="Поток устарел или не найден")
+
+    upstream_headers: dict[str, str] = {}
+    for k, v in (entry.get("headers") or {}).items():
+        if k.lower() in ("host", "content-length", "connection"):
+            continue
+        upstream_headers[k] = v
+    range_hdr = request.headers.get("range")
+    if range_hdr:
+        upstream_headers["Range"] = range_hdr
+
+    client = httpx.AsyncClient(
+        follow_redirects=True,
+        timeout=httpx.Timeout(30.0, connect=10.0),
+        proxy=entry.get("proxy") or None,
+    )
+    req = client.build_request("GET", entry["url"], headers=upstream_headers)
+    try:
+        upstream_resp = await client.send(req, stream=True)
+    except Exception as exc:
+        await client.aclose()
+        raise HTTPException(status_code=502, detail=f"Ошибка прокси потока: {exc}") from exc
+
+    resp_headers: dict[str, str] = {
+        "Accept-Ranges": "bytes",
+        "Access-Control-Allow-Origin": "*",
+        "Cache-Control": "no-store",
+    }
+    for h_name in ("content-type", "content-length", "content-range"):
+        val = upstream_resp.headers.get(h_name)
+        if val:
+            resp_headers[h_name.title()] = val
+    if "Content-Type" not in resp_headers:
+        resp_headers["Content-Type"] = entry.get("content_type") or "audio/mpeg"
+
+    async def _iter_bytes():
+        try:
+            async for chunk in upstream_resp.aiter_bytes(chunk_size=65536):
+                yield chunk
+        finally:
+            await upstream_resp.aclose()
+            await client.aclose()
+
+    return StreamingResponse(
+        _iter_bytes(),
+        status_code=upstream_resp.status_code,
+        headers=resp_headers,
+    )

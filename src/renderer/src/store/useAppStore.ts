@@ -4,6 +4,7 @@ import { usePlayerStore } from '@renderer/store/usePlayerStore'
 
 export type ActiveView =
   | 'home'
+  | 'discover'
   | 'favorites'
   | 'tracks'
   | 'import-url'

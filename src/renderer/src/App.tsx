@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Info, Radio, X } from 'lucide-react'
 import { audioEngine } from '@renderer/audio/audioEngine'
 import { TitleBar } from '@renderer/components/TitleBar'
 import { DependencyBanner } from '@renderer/components/DependencyBanner'
@@ -17,6 +17,7 @@ import { ShareTrackModal } from '@renderer/components/ShareTrackModal'
 import { useAppStore } from '@renderer/store/useAppStore'
 import { useImportStore } from '@renderer/store/useImportStore'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
+import { useRoomStore } from '@renderer/store/useRoomStore'
 import { getThemePreset, useThemeStore } from '@renderer/store/useThemeStore'
 import { useSocialStore } from '@renderer/store/useSocialStore'
 import { getTrackContextLabel, toMediaUrl } from '@renderer/utils/format'
@@ -31,6 +32,9 @@ export function App(): React.JSX.Element {
   const toasts = useAppStore((s) => s.toasts)
   const dismissToast = useAppStore((s) => s.dismissToast)
   const showToast = useAppStore((s) => s.showToast)
+  const pendingRoomInvite = useSocialStore((s) => s.pendingRoomInvite)
+  const dismissRoomInvite = useSocialStore((s) => s.dismissRoomInvite)
+  const joinRoom = useRoomStore((s) => s.joinRoom)
 
   const initBackend = useImportStore((s) => s.initBackend)
   const queueItems = useImportStore((s) => s.items)
@@ -519,6 +523,70 @@ export function App(): React.JSX.Element {
                 : `Загрузка: ${activeDownloads.length} трек(ов) • ${Math.round(activeDownloads[0]?.progress ?? 0)}%`}
             </span>
           </motion.button>
+        )}
+      </AnimatePresence>
+
+      {/* Floating Incoming Room Invite Banner */}
+      <AnimatePresence>
+        {pendingRoomInvite && (
+          <motion.div
+            initial={{ opacity: 0, y: 20, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 16, scale: 0.96 }}
+            className="glass-panel fixed top-12 right-5 z-50 w-80 overflow-hidden rounded-2xl border border-violet-400/40 bg-[#111322]/95 p-4 shadow-2xl"
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-violet-400/40 bg-violet-500/25 text-xs font-bold text-white">
+                {pendingRoomInvite.sender?.avatar_url ? (
+                  <img
+                    src={pendingRoomInvite.sender.avatar_url}
+                    alt=""
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <Radio className="h-4 w-4 text-violet-200" />
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-[10px] font-semibold tracking-wider text-violet-300 uppercase">
+                  Приглашение в комнату
+                </div>
+                <div className="truncate text-xs font-bold text-white">
+                  {pendingRoomInvite.sender?.display_name || 'Друг'} зовёт в «{pendingRoomInvite.roomName}»
+                </div>
+                {pendingRoomInvite.trackTitle && (
+                  <div className="mt-0.5 truncate text-[11px] text-zinc-400">
+                    Сейчас играет: {pendingRoomInvite.trackTitle}
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="mt-3 flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const url = pendingRoomInvite.roomUrl
+                  dismissRoomInvite()
+                  if (url) {
+                    void joinRoom(url).then((ok) => {
+                      if (ok) setActiveView('room')
+                    })
+                  }
+                }}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-violet-500 py-1.5 text-xs font-semibold text-white hover:bg-violet-400"
+              >
+                <Radio className="h-3.5 w-3.5" />
+                <span>Зайти</span>
+              </button>
+              <button
+                type="button"
+                onClick={dismissRoomInvite}
+                className="rounded-xl border border-white/12 bg-white/[0.06] px-3 py-1.5 text-xs text-zinc-300 hover:bg-white/[0.12]"
+              >
+                Позже
+              </button>
+            </div>
+          </motion.div>
         )}
       </AnimatePresence>
 

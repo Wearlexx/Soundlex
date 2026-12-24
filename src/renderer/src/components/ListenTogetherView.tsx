@@ -20,8 +20,10 @@ import {
   Send,
   Share2,
   Trash2,
+  UserPlus,
   Users,
-  Wifi
+  Wifi,
+  X
 } from 'lucide-react'
 import { isUserOnline } from '@renderer/services/supabase'
 import { useAppStore } from '@renderer/store/useAppStore'
@@ -66,12 +68,17 @@ export function ListenTogetherView(): React.JSX.Element {
   const tracks = useAppStore((s) => s.tracks)
   const playlists = useAppStore((s) => s.playlists)
   const friends = useSocialStore((s) => s.friends)
+  const socialProfile = useSocialStore((s) => s.profile)
+  const sendRoomInviteToFriend = useSocialStore((s) => s.sendRoomInviteToFriend)
   const showToast = useAppStore((s) => s.showToast)
+  const setActiveView = useAppStore((s) => s.setActiveView)
   const currentTrack = usePlayerStore((s) => s.currentTrack)
   const isPlaying = usePlayerStore((s) => s.isPlaying)
   const togglePlay = usePlayerStore((s) => s.togglePlay)
 
   const [roomName, setRoomName] = useState('Вечерний вайб')
+  const [inviteModalOpen, setInviteModalOpen] = useState(false)
+  const [invitedFriendIds, setInvitedFriendIds] = useState<Record<string, boolean>>({})
   const [starterPlaylistId, setStarterPlaylistId] = useState<string>('')
   const [enableTunnel, setEnableTunnel] = useState(true)
   const [allowGuestQueue, setAllowGuestQueue] = useState(true)
@@ -482,6 +489,22 @@ export function ListenTogetherView(): React.JSX.Element {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              if (!socialProfile) {
+                showToast('Войдите в аккаунт во вкладке «Друзья», чтобы приглашать друзей', 'info')
+                setActiveView('friends')
+                return
+              }
+              setInvitedFriendIds({})
+              setInviteModalOpen(true)
+            }}
+            className="flex items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-emerald-500/18 px-3 py-1.5 text-xs font-semibold text-emerald-100 transition-colors hover:bg-emerald-500/28"
+          >
+            <UserPlus className="h-3.5 w-3.5" />
+            <span>Позвать друга</span>
+          </button>
           {inviteUrl && (
             <button
               type="button"
@@ -994,6 +1017,147 @@ export function ListenTogetherView(): React.JSX.Element {
           </form>
         </div>
       </div>
+
+      {/* Invite Friends Modal */}
+      <AnimatePresence>
+        {inviteModalOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setInviteModalOpen(false)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 8 }}
+              onClick={(e) => e.stopPropagation()}
+              className="glass-panel w-full max-w-md rounded-3xl border border-white/15 p-5 shadow-2xl"
+            >
+              <div className="mb-3 flex items-center justify-between">
+                <div>
+                  <h2 className="text-base font-bold text-white">Позвать друзей в комнату</h2>
+                  <p className="text-[11px] text-zinc-400">
+                    Приглашение придёт прямо в чат и всплывающим баннером
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInviteModalOpen(false)}
+                  className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {friends.length === 0 ? (
+                <div className="rounded-2xl border border-white/[0.07] bg-white/[0.03] px-4 py-8 text-center text-xs text-zinc-400">
+                  Пока нет друзей. Добавьте их по @username во вкладке «Друзья».
+                </div>
+              ) : (
+                <>
+                  {friends.some((f) => isUserOnline(f.profile.last_seen_at)) && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const onlineOnes = friends.filter((f) =>
+                          isUserOnline(f.profile.last_seen_at)
+                        )
+                        for (const f of onlineOnes) {
+                          if (!invitedFriendIds[f.profile.id]) {
+                            const ok = await sendRoomInviteToFriend(f.profile.id)
+                            if (ok) {
+                              setInvitedFriendIds((prev) => ({ ...prev, [f.profile.id]: true }))
+                            }
+                          }
+                        }
+                      }}
+                      className="mb-3 flex w-full items-center justify-center gap-1.5 rounded-xl bg-violet-500 py-2 text-xs font-semibold text-white hover:bg-violet-400"
+                    >
+                      <Radio className="h-3.5 w-3.5" />
+                      <span>Позвать всех онлайн</span>
+                    </button>
+                  )}
+
+                  <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+                    {[...friends]
+                      .sort(
+                        (a, b) =>
+                          Number(isUserOnline(b.profile.last_seen_at)) -
+                          Number(isUserOnline(a.profile.last_seen_at))
+                      )
+                      .map((f) => {
+                        const p = f.profile
+                        const online = isUserOnline(p.last_seen_at)
+                        const sent = Boolean(invitedFriendIds[p.id])
+                        return (
+                          <div
+                            key={f.friendship.id}
+                            className="flex items-center justify-between gap-3 rounded-2xl border border-white/[0.07] bg-white/[0.04] px-3 py-2.5"
+                          >
+                            <div className="flex min-w-0 items-center gap-3">
+                              <div className="relative shrink-0">
+                                <div
+                                  className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full border border-white/15 text-xs font-bold text-white"
+                                  style={{
+                                    background: p.avatar_url
+                                      ? '#18181b'
+                                      : `linear-gradient(135deg, ${p.accent_color || '#7c5cff'}, #0f172a)`
+                                  }}
+                                >
+                                  {p.avatar_url ? (
+                                    <img
+                                      src={p.avatar_url}
+                                      alt=""
+                                      className="h-full w-full object-cover"
+                                    />
+                                  ) : (
+                                    p.display_name.charAt(0).toUpperCase()
+                                  )}
+                                </div>
+                                <span
+                                  className={`absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full border-2 border-[#121420] ${
+                                    online ? 'bg-emerald-400' : 'bg-zinc-600'
+                                  }`}
+                                />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="truncate text-xs font-semibold text-white">
+                                  {p.display_name}
+                                </div>
+                                <div className="truncate font-mono text-[10px] text-zinc-400">
+                                  @{p.username}
+                                </div>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={sent}
+                              onClick={async () => {
+                                const ok = await sendRoomInviteToFriend(p.id)
+                                if (ok) {
+                                  setInvitedFriendIds((prev) => ({ ...prev, [p.id]: true }))
+                                }
+                              }}
+                              className={`shrink-0 rounded-xl px-3 py-1.5 text-[11px] font-semibold transition-colors ${
+                                sent
+                                  ? 'bg-emerald-500/20 text-emerald-300'
+                                  : 'bg-white/[0.1] text-white hover:bg-violet-500'
+                              }`}
+                            >
+                              {sent ? 'Отправлено ✓' : 'Позвать'}
+                            </button>
+                          </div>
+                        )
+                      })}
+                  </div>
+                </>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   )
 }
