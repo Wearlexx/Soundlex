@@ -2,6 +2,7 @@ import { Copy, Minus, Palette, Search, Square, X } from 'lucide-react'
 import { useAppStore } from '@renderer/store/useAppStore'
 import { useDiscoverStore } from '@renderer/store/useDiscoverStore'
 import { useThemeStore } from '@renderer/store/useThemeStore'
+import { useLanguageStore, useT } from '@renderer/store/useLanguageStore'
 
 export function TitleBar({ onOpenCommandPalette }: { onOpenCommandPalette?: () => void }): React.JSX.Element {
   const activeView = useAppStore((s) => s.activeView)
@@ -13,6 +14,9 @@ export function TitleBar({ onOpenCommandPalette }: { onOpenCommandPalette?: () =
   const setIsMaximized = useAppStore((s) => s.setIsMaximized)
   const toggleStudio = useThemeStore((s) => s.toggleStudio)
   const studioOpen = useThemeStore((s) => s.studioOpen)
+  const lang = useLanguageStore((s) => s.lang)
+  const toggleLang = useLanguageStore((s) => s.toggleLang)
+  const t = useT()
 
   const isDiscoverView = activeView === 'discover'
   const inputValue = isDiscoverView ? discoverQuery : searchQuery
@@ -71,9 +75,7 @@ export function TitleBar({ onOpenCommandPalette }: { onOpenCommandPalette?: () =
             value={inputValue}
             onChange={(e) => handleInputChange(e.target.value)}
             placeholder={
-              isDiscoverView
-                ? 'Онлайн-поиск треков и плейлистов…'
-                : 'Поиск треков, исполнителей, альбомов...'
+              isDiscoverView ? t.searchOnline : t.searchLocal
             }
             className="h-7 w-full rounded-full border border-white/[0.07] bg-white/[0.05] pr-16 pl-8 text-xs text-zinc-200 placeholder-zinc-500 outline-none transition-all focus:border-white/25 focus:bg-white/[0.08]"
           />
@@ -81,7 +83,7 @@ export function TitleBar({ onOpenCommandPalette }: { onOpenCommandPalette?: () =
             <button
               type="button"
               onClick={() => handleInputChange('')}
-              aria-label="Очистить поиск"
+              aria-label={t.clearSearch}
               className="absolute top-1/2 right-2 -translate-y-1/2 rounded-full p-0.5 text-zinc-400 hover:bg-white/10 hover:text-white"
             >
               <X className="h-3 w-3" />
@@ -105,6 +107,14 @@ export function TitleBar({ onOpenCommandPalette }: { onOpenCommandPalette?: () =
       <div className="app-no-drag flex min-w-0 items-center justify-end gap-0.5 lg:min-w-[160px]">
         <button
           type="button"
+          onClick={toggleLang}
+          title={lang === 'ru' ? 'Switch to English' : 'Переключить на русский'}
+          className="mr-1 flex h-7 items-center rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 text-[10.5px] font-bold tracking-wide text-zinc-300 uppercase transition-colors hover:bg-white/[0.1] hover:text-white"
+        >
+          {lang === 'ru' ? 'RU / EN' : 'EN / RU'}
+        </button>
+        <button
+          type="button"
           onClick={toggleStudio}
           title="Студия тем и обоев"
           aria-label="Студия тем и обоев"
@@ -123,7 +133,7 @@ export function TitleBar({ onOpenCommandPalette }: { onOpenCommandPalette?: () =
             className="h-3.5 w-3.5"
             style={{ color: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))' }}
           />
-          <span className="hidden sm:inline">Тема</span>
+          <span className="hidden sm:inline">{t.theme}</span>
         </button>
         <button
           type="button"

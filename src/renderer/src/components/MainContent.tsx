@@ -64,6 +64,7 @@ import { useImportStore } from '@renderer/store/useImportStore'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
 import { useRoomStore } from '@renderer/store/useRoomStore'
 import { THEME_PRESETS, useThemeStore } from '@renderer/store/useThemeStore'
+import { useLanguageStore, useT } from '@renderer/store/useLanguageStore'
 import {
   checkCloudHealth,
   isCloudApiEnabled,
@@ -984,6 +985,9 @@ function SettingsView(): React.JSX.Element {
   const isSavingSettings = useImportStore((s) => s.isSavingSettings)
 
   const setStudioOpen = useThemeStore((s) => s.setStudioOpen)
+  const lang = useLanguageStore((s) => s.lang)
+  const setLang = useLanguageStore((s) => s.setLang)
+  const t = useT()
   const roomMode = useRoomStore((s) => s.mode)
   const themeConfig = useThemeStore((s) => s.config)
   const applyPreset = useThemeStore((s) => s.applyPreset)
@@ -2168,6 +2172,39 @@ function SettingsView(): React.JSX.Element {
               />
             </button>
           </div>
+        </div>
+      </div>
+
+      {/* Interface Language */}
+      <div className="glass-card rounded-2xl p-5">
+        <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-white">
+          <Globe className="h-4 w-4 text-sky-300" />
+          {t.languageTitle}
+        </div>
+        <p className="mb-3 text-xs text-zinc-400">{t.languageDesc}</p>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setLang('ru')}
+            className={`rounded-xl border px-4 py-2 text-xs font-semibold transition-colors ${
+              lang === 'ru'
+                ? 'border-white/35 bg-white/[0.16] text-white'
+                : 'border-white/10 bg-white/[0.04] text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            Русский (RU)
+          </button>
+          <button
+            type="button"
+            onClick={() => setLang('en')}
+            className={`rounded-xl border px-4 py-2 text-xs font-semibold transition-colors ${
+              lang === 'en'
+                ? 'border-white/35 bg-white/[0.16] text-white'
+                : 'border-white/10 bg-white/[0.04] text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            English (EN)
+          </button>
         </div>
       </div>
 

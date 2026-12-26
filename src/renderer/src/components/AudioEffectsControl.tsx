@@ -4,6 +4,7 @@ import { Download, Headphones, Loader2, RotateCcw, SlidersHorizontal } from 'luc
 import { useAppStore } from '@renderer/store/useAppStore'
 import { useImportStore } from '@renderer/store/useImportStore'
 import { EQ_PRESETS, usePlayerStore } from '@renderer/store/usePlayerStore'
+import { useT } from '@renderer/store/useLanguageStore'
 
 const PRESETS: Array<{
   id: 'normal' | 'slowed' | 'nightcore'
@@ -53,6 +54,7 @@ export function AudioEffectsControl(): React.JSX.Element {
   const backendOnline = useImportStore((s) => s.backendOnline)
   const refreshTracks = useAppStore((s) => s.refreshTracks)
   const showToast = useAppStore((s) => s.showToast)
+  const t = useT()
 
   const [open, setOpen] = useState(false)
   const [tab, setTab] = useState<'effects' | 'eq'>('effects')
@@ -258,7 +260,7 @@ export function AudioEffectsControl(): React.JSX.Element {
                       : 'text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
-                  Эффекты
+                  {t.effects}
                 </button>
                 <button
                   type="button"
@@ -269,7 +271,7 @@ export function AudioEffectsControl(): React.JSX.Element {
                       : 'text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
-                  <span>Эквалайзер</span>
+                  <span>{t.equalizer}</span>
                   {isEqActive && (
                     <span className="h-1.5 w-1.5 rounded-full bg-[#1DB954]" />
                   )}
@@ -283,7 +285,7 @@ export function AudioEffectsControl(): React.JSX.Element {
                 className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-[10.5px] font-medium text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-white"
               >
                 <RotateCcw className="h-3 w-3" />
-                <span>Сбросить</span>
+                <span>{t.reset}</span>
               </button>
             </div>
 
@@ -292,7 +294,7 @@ export function AudioEffectsControl(): React.JSX.Element {
                 {/* Slider 1: Speed / Pitch */}
                 <div className="mt-4">
                   <div className="mb-1.5 flex items-center justify-between text-[11px]">
-                    <span className="font-medium text-zinc-300">Скорость / Тон</span>
+                    <span className="font-medium text-zinc-300">{t.speedPitch}</span>
                     <span className="font-mono text-zinc-200 tabular-nums">
                       {audioEffect.speed.toFixed(2)}x{' '}
                       <span className="text-zinc-500">({semitoneText})</span>
@@ -326,7 +328,7 @@ export function AudioEffectsControl(): React.JSX.Element {
                 {/* Slider 2: Reverb Depth */}
                 <div className="mt-3.5">
                   <div className="mb-1.5 flex items-center justify-between text-[11px]">
-                    <span className="font-medium text-zinc-300">Глубина Reverb</span>
+                    <span className="font-medium text-zinc-300">{t.reverbDepth}</span>
                     <span className="font-mono text-zinc-200 tabular-nums">
                       {Math.round(audioEffect.reverb)}%
                     </span>

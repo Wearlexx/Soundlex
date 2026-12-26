@@ -25,6 +25,7 @@ import { isUserOnline } from '@renderer/services/supabase'
 import { useAppStore } from '@renderer/store/useAppStore'
 import { useRoomStore } from '@renderer/store/useRoomStore'
 import { useSocialStore } from '@renderer/store/useSocialStore'
+import { useT } from '@renderer/store/useLanguageStore'
 
 export function Sidebar(): React.JSX.Element {
   const activeView = useAppStore((s) => s.activeView)
@@ -48,11 +49,12 @@ export function Sidebar(): React.JSX.Element {
   const socialFriends = useSocialStore((s) => s.friends)
   const socialUnread = useSocialStore((s) => s.unreadCount)
   const onlineFriendsCount = socialFriends.filter((f) => isUserOnline(f.profile.last_seen_at)).length
+  const t = useT()
 
   const smartItems: Array<{ id: SmartPlaylistKind; label: string; icon: typeof Clock }> = [
-    { id: 'recent', label: 'Недавно добавленные', icon: Clock },
-    { id: 'most-played', label: 'Часто слушаешь', icon: Flame },
-    { id: 'forgotten', label: 'Забытые треки', icon: History }
+    { id: 'recent', label: t.smartRecent, icon: Clock },
+    { id: 'most-played', label: t.smartMostPlayed, icon: Flame },
+    { id: 'forgotten', label: t.smartForgotten, icon: History }
   ]
 
   const [isCreating, setIsCreating] = useState(false)
@@ -69,26 +71,26 @@ export function Sidebar(): React.JSX.Element {
   }
 
   const navItems = [
-    { id: 'home' as const, label: 'Главная', icon: Home },
-    { id: 'discover' as const, label: 'Обзор и поиск', icon: Compass },
-    { id: 'favorites' as const, label: 'Избранное', icon: Heart, badge: favoritesCount },
-    { id: 'tracks' as const, label: 'Все треки', icon: Music2, badge: tracksCount },
-    { id: 'import-url' as const, label: 'Импорт по ссылке', icon: Link2 },
+    { id: 'home' as const, label: t.navHome, icon: Home },
+    { id: 'discover' as const, label: t.navDiscover, icon: Compass },
+    { id: 'favorites' as const, label: t.navFavorites, icon: Heart, badge: favoritesCount },
+    { id: 'tracks' as const, label: t.navTracks, icon: Music2, badge: tracksCount },
+    { id: 'import-url' as const, label: t.navImportUrl, icon: Link2 },
     {
       id: 'room' as const,
-      label: 'Комната',
+      label: t.navRoom,
       icon: Users,
       badge: roomMode !== 'idle' ? Math.max(1, roomParticipantsCount) : undefined,
       live: roomMode !== 'idle'
     },
     {
       id: 'friends' as const,
-      label: 'Друзья',
+      label: t.navFriends,
       icon: UserCircle2,
       badge: socialUnread > 0 ? socialUnread : undefined
     },
-    { id: 'wrapped' as const, label: 'Итоги', icon: BarChart3 },
-    { id: 'settings' as const, label: 'Настройки', icon: Settings }
+    { id: 'wrapped' as const, label: t.navWrapped, icon: BarChart3 },
+    { id: 'settings' as const, label: t.navSettings, icon: Settings }
   ]
 
   return (

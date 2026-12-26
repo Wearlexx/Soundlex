@@ -23,6 +23,7 @@ import { WaveformSeekBar } from '@renderer/components/WaveformSeekBar'
 import { useAppStore } from '@renderer/store/useAppStore'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
 import { useRoomStore } from '@renderer/store/useRoomStore'
+import { useT } from '@renderer/store/useLanguageStore'
 import { formatDuration, toMediaUrl } from '@renderer/utils/format'
 
 interface PlayerBarProps {
@@ -56,6 +57,7 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
   const toggleLoopPoint = usePlayerStore((s) => s.toggleLoopPoint)
   const toggleTrackFavorite = useAppStore((s) => s.toggleTrackFavorite)
   const openShareModal = useRoomStore((s) => s.openShareModal)
+  const t = useT()
 
   const coverUrl = toMediaUrl(currentTrack?.cover_path)
   const isFav = Boolean(currentTrack?.is_favorite)
@@ -127,10 +129,10 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
 
           <div className="min-w-0 flex-1">
             <div className="truncate text-[13px] leading-tight font-semibold text-white">
-              {currentTrack?.title ?? 'Нет активного трека'}
+              {currentTrack?.title ?? t.noActiveTrack}
             </div>
             <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-tight text-zinc-400">
-              <span className="truncate">{currentTrack?.artist ?? 'Выберите трек из медиатеки'}</span>
+              <span className="truncate">{currentTrack?.artist ?? t.chooseTrack}</span>
               {isCurrentTrackPreview && (
                 <button
                   type="button"
@@ -138,7 +140,7 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
                   title="Играет 30с превью. Нажмите, чтобы открыть Настройки (Яндекс Токен или прокси) для полных треков"
                   className="shrink-0 rounded-full border border-amber-400/40 bg-amber-500/15 px-1.5 py-[1px] text-[9.5px] font-bold text-amber-300 transition-colors hover:bg-amber-500/30"
                 >
-                  Превью 30с
+                  {t.preview30s}
                 </button>
               )}
             </div>
