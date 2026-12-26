@@ -10,7 +10,13 @@ import type {
 import { useAppStore } from '@renderer/store/useAppStore'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
 import { audioEngine } from '@renderer/audio/audioEngine'
+import { getOnlineApiBase } from '@renderer/services/cloudApi'
 import { toMediaUrl } from '@renderer/utils/format'
+
+function isCloudRoomBase(url: string | null | undefined): boolean {
+  if (!url) return false
+  return !url.includes('127.0.0.1') && !url.includes('localhost')
+}
 
 const NICKNAME_STORAGE_KEY = 'soundlex.roomNickname'
 
@@ -313,11 +319,23 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
       } else if (curTrack.id !== lastHostSyncedTrackId || force) {
         lastHostSyncedTrackId = curTrack.id
         try {
-          const res = await fetch(`${roomBaseUrl}/api/rooms/${roomCode}/queue/local`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ track_id: curTrack.id, added_by: get().nickname })
-          })
+          const localBase = await getLocalBackendUrl()
+          const res = isCloudRoomBase(roomBaseUrl)
+            ? await fetch(`${localBase}/api/rooms/push-to-cloud`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  cloud_url: roomBaseUrl,
+                  code: roomCode,
+                  track_id: curTrack.id,
+                  added_by: get().nickname
+                })
+              })
+            : await fetch(`${roomBaseUrl}/api/rooms/${roomCode}/queue/local`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ track_id: curTrack.id, added_by: get().nickname })
+              })
           if (res.ok) {
             const data = (await res.json()) as { item?: RoomQueueItem; state?: RoomStateSnapshot }
             if (data.item) {
@@ -539,37 +557,56 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
     createRoom: async (options) => {
       set({ isBusy: true, error: null })
       try {
-        const base = await getLocalBackendUrl()
+        const localBase = await getLocalBackendUrl()
+        let base = localBase
         const hostName = (options.hostName ?? get().nickname).trim().slice(0, 28) || 'Host'
         saveStoredNickname(hostName)
 
         let publicBase: string | null = null
         let lanBase = `http://127.0.0.1:18473`
+        let usingCloud = false
 
-        // Poll download/startup progress while starting Cloudflare Tunnel
+        // Prefer permanent Cloud DE server for public rooms (zero Cloudflare Error 1033!)
         if (options.enablePublicTunnel) {
-          if (tunnelPollTimer) clearInterval(tunnelPollTimer)
-          tunnelPollTimer = setInterval(() => {
-            void get().refreshTunnelStatus()
-          }, 700)
-          try {
-            const tRes = await fetch(`${base}/api/tunnel/start`, { method: 'POST' })
-            if (tRes.ok) {
-              const tStatus = (await tRes.json()) as TunnelStatus
-              set({ tunnelStatus: tStatus })
-              publicBase = tStatus.public_url
-              lanBase = tStatus.lan_url || lanBase
-              if (!publicBase && tStatus.error) {
-                useAppStore.getState().showToast(
-                  `Туннель не запущен (${tStatus.error}). Создана локальная LAN-комната.`,
-                  'info'
-                )
+          const online = await getOnlineApiBase(localBase)
+          if (online.isCloud) {
+            base = online.baseUrl
+            publicBase = online.baseUrl
+            usingCloud = true
+            set({
+              tunnelStatus: {
+                status: 'ready',
+                download_progress: 100,
+                public_url: online.baseUrl,
+                lan_url: online.baseUrl,
+                error: null,
+                binary_available: true
               }
-            }
-          } finally {
-            if (tunnelPollTimer) {
-              clearInterval(tunnelPollTimer)
-              tunnelPollTimer = null
+            })
+          } else {
+            if (tunnelPollTimer) clearInterval(tunnelPollTimer)
+            tunnelPollTimer = setInterval(() => {
+              void get().refreshTunnelStatus()
+            }, 700)
+            try {
+              const tRes = await fetch(`${localBase}/api/tunnel/start`, { method: 'POST' })
+              if (tRes.ok) {
+                const tStatus = (await tRes.json()) as TunnelStatus
+                set({ tunnelStatus: tStatus })
+                publicBase = tStatus.public_url
+                lanBase = tStatus.lan_url || lanBase
+                if (!publicBase && tStatus.error) {
+                  useAppStore.getState().showToast(
+                    `Туннель не запущен (${tStatus.error}). Создана локальная LAN-комната.`,
+                    'info'
+                  )
+                }
+              }
+            } finally {
+              if (tunnelPollTimer) {
+                clearInterval(tunnelPollTimer)
+                tunnelPollTimer = null
+              }
             }
           }
         } else {
@@ -591,8 +628,8 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
           throw new Error('Не удалось создать комнату')
         }
         const snap = (await res.json()) as RoomStateSnapshot
-        const lanInvite = `${lanBase}/room/${snap.code}`
-        const publicInvite = publicBase ? `${publicBase}/room/${snap.code}` : lanInvite
+        const lanInvite = usingCloud ? null : `${lanBase}/room/${snap.code}`
+        const publicInvite = publicBase ? `${publicBase}/room/${snap.code}` : `${lanBase}/room/${snap.code}`
 
         clearRoomTimers()
         lastHostItemIdByTrackId = new Map()
@@ -736,11 +773,23 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
       }
       try {
         if (mode === 'host') {
-          const res = await fetch(`${roomBaseUrl}/api/rooms/${roomCode}/queue/local`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ track_id: track.id, added_by: nickname })
-          })
+          const localBase = await getLocalBackendUrl()
+          const res = isCloudRoomBase(roomBaseUrl)
+            ? await fetch(`${localBase}/api/rooms/push-to-cloud`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  cloud_url: roomBaseUrl,
+                  code: roomCode,
+                  track_id: track.id,
+                  added_by: nickname
+                })
+              })
+            : await fetch(`${roomBaseUrl}/api/rooms/${roomCode}/queue/local`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ track_id: track.id, added_by: nickname })
+              })
           if (!res.ok) throw new Error('Не удалось добавить трек')
           const data = (await res.json()) as { item?: RoomQueueItem; state?: RoomStateSnapshot }
           if (data.item) lastHostItemIdByTrackId.set(track.id, data.item.item_id)
@@ -799,6 +848,40 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         const wasEmpty = (roomState?.queue.length ?? 0) === 0
 
         if (mode === 'host') {
+          if (isCloudRoomBase(roomBaseUrl)) {
+            const localBase = await getLocalBackendUrl()
+            const batch = validTracks.slice(0, 15)
+            let addedCount = 0
+            let lastState: RoomStateSnapshot | null = null
+            for (const t of batch) {
+              const upRes = await fetch(`${localBase}/api/rooms/push-to-cloud`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  cloud_url: roomBaseUrl,
+                  code: roomCode,
+                  track_id: t.id,
+                  added_by: nickname
+                })
+              })
+              if (upRes.ok) {
+                const d = (await upRes.json()) as { item?: RoomQueueItem; state?: RoomStateSnapshot }
+                if (d.item) lastHostItemIdByTrackId.set(t.id, d.item.item_id)
+                if (d.state) lastState = d.state
+                addedCount += 1
+              }
+            }
+            if (lastState) set({ roomState: lastState })
+            if (addedCount > 0 && (options?.playFirst || wasEmpty)) {
+              await usePlayerStore.getState().playTrack(batch[0], batch)
+              await pushHostPlayback(true)
+            }
+            useAppStore
+              .getState()
+              .showToast(`Плейлист «${playlistName}» добавлен (${addedCount} треков)`, 'success')
+            return addedCount
+          }
+
           const res = await fetch(`${roomBaseUrl}/api/rooms/${roomCode}/queue/local-batch`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -1016,7 +1099,26 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
       try {
         const localBase = await getLocalBackendUrl()
 
-        // Ensure public tunnel so the share link works from anywhere on the internet
+        // Prefer permanent Cloud DE server for instant share links (no Cloudflare tunnel!)
+        const online = await getOnlineApiBase(localBase)
+        if (online.isCloud && track.id > 0 && track.file_path) {
+          const cRes = await fetch(`${localBase}/api/share/push-to-cloud`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              cloud_url: online.baseUrl,
+              track_id: track.id,
+              ttl_hours: 24
+            })
+          })
+          if (cRes.ok) {
+            const cInfo = (await cRes.json()) as ShareTrackInfo
+            set({ shareInfo: cInfo, shareLoading: false })
+            return
+          }
+        }
+
+        // Fallback: local backend + Cloudflare quick tunnel
         if (tunnelPollTimer) clearInterval(tunnelPollTimer)
         tunnelPollTimer = setInterval(() => {
           void get().refreshTunnelStatus()

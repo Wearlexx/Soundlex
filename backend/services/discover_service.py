@@ -1037,6 +1037,18 @@ def _build_artist_mix(
                 break
 
         if len(combined) < 4:
+            try:
+                dz_tracks = _search_deezer(artist, limit=20, proxy=proxy)
+                for t in dz_tracks:
+                    if t["key"] not in seen:
+                        seen.add(t["key"])
+                        combined.append(t)
+                        if len(combined) >= 20:
+                            break
+            except Exception:
+                pass
+
+        if len(combined) < 4:
             return None
         return _build_playlist_obj(
             pid=f"mix-artist-{idx}",
@@ -1046,6 +1058,18 @@ def _build_artist_mix(
             tracks=combined,
         )
     except Exception:
+        try:
+            dz_tracks = _search_deezer(artist, limit=20, proxy=proxy)
+            if len(dz_tracks) >= 4:
+                return _build_playlist_obj(
+                    pid=f"mix-artist-{idx}",
+                    title=f"Микс дня #{idx} • {artist}",
+                    tag="Персональный микс",
+                    kind="mix",
+                    tracks=dz_tracks,
+                )
+        except Exception:
+            pass
         return None
 
 
@@ -1058,20 +1082,26 @@ def _build_mood_mix(
     proxy: str | None = None,
     yandex_token: str | None = None,
 ) -> dict[str, Any] | None:
+    tracks: list[dict[str, Any]] = []
     try:
         tracks = _search_yandex(query, limit=20, proxy=proxy, yandex_token=yandex_token)
-        if len(tracks) < 4:
-            return None
-        return _build_playlist_obj(
-            pid=mix_id,
-            title=title,
-            subtitle_override=subtitle,
-            tag=tag,
-            kind="mood",
-            tracks=tracks,
-        )
     except Exception:
+        tracks = []
+    if len(tracks) < 4:
+        try:
+            tracks = _search_deezer(query, limit=20, proxy=proxy)
+        except Exception:
+            tracks = []
+    if len(tracks) < 4:
         return None
+    return _build_playlist_obj(
+        pid=mix_id,
+        title=title,
+        subtitle_override=subtitle,
+        tag=tag,
+        kind="mood",
+        tracks=tracks,
+    )
 
 
 def get_recommended_playlists(

@@ -106,7 +106,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
         tunnel_service.stop_tunnel()
 
 
-app = FastAPI(title="Soundlex Backend", version="0.9.0", lifespan=lifespan)
+app = FastAPI(title="Soundlex Backend", version="1.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -1209,6 +1209,91 @@ class RoomControlRequest(BaseModel):
     action: str
     payload: dict = {}
     is_host: bool = False
+
+
+class PushTrackToCloudRoomRequest(BaseModel):
+    cloud_url: str
+    code: str
+    track_id: int
+    added_by: str = "Host"
+
+
+class PushShareToCloudRequest(BaseModel):
+    cloud_url: str
+    track_id: int
+    ttl_hours: int = 24
+
+
+@app.post("/api/rooms/push-to-cloud")
+async def push_track_to_cloud_room(payload: PushTrackToCloudRoomRequest) -> dict:
+    track = get_track(payload.track_id)
+    if not track or not track.get("file_path"):
+        raise HTTPException(status_code=404, detail="Локальный аудиофайл не найден")
+    fp = Path(str(track["file_path"]))
+    if not fp.is_file():
+        raise HTTPException(status_code=404, detail="Аудиофайл отсутствует на диске")
+    cloud_base = payload.cloud_url.rstrip("/")
+
+    def _upload() -> dict:
+        mime = mimetypes.guess_type(str(fp))[0] or "audio/mpeg"
+        with fp.open("rb") as fh:
+            files = {"file": (fp.name, fh, mime)}
+            data = {
+                "added_by": payload.added_by,
+                "title": str(track.get("title") or fp.stem),
+                "artist": str(track.get("artist") or "Unknown Artist"),
+                "album": str(track.get("album") or "Unknown Album"),
+                "duration": str(track.get("duration") or 0),
+                "track_id": str(track["id"]),
+                "is_host": "1",
+            }
+            with httpx.Client(timeout=httpx.Timeout(60.0, connect=10.0)) as client:
+                resp = client.post(
+                    f"{cloud_base}/api/rooms/{payload.code}/queue/upload",
+                    files=files,
+                    data=data,
+                )
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Ошибка загрузки в облачную комнату ({resp.status_code})")
+        return resp.json()
+
+    try:
+        return await asyncio.to_thread(_upload)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=format_user_error(exc)) from exc
+
+
+@app.post("/api/share/push-to-cloud")
+async def push_share_to_cloud(payload: PushShareToCloudRequest) -> dict:
+    track = get_track(payload.track_id)
+    if not track or not track.get("file_path"):
+        raise HTTPException(status_code=404, detail="Локальный аудиофайл не найден")
+    fp = Path(str(track["file_path"]))
+    if not fp.is_file():
+        raise HTTPException(status_code=404, detail="Аудиофайл отсутствует на диске")
+    cloud_base = payload.cloud_url.rstrip("/")
+
+    def _upload() -> dict:
+        mime = mimetypes.guess_type(str(fp))[0] or "audio/mpeg"
+        with fp.open("rb") as fh:
+            files = {"file": (fp.name, fh, mime)}
+            data = {
+                "title": str(track.get("title") or fp.stem),
+                "artist": str(track.get("artist") or "Unknown Artist"),
+                "album": str(track.get("album") or "Unknown Album"),
+                "duration": str(track.get("duration") or 0),
+                "ttl_hours": str(payload.ttl_hours),
+            }
+            with httpx.Client(timeout=httpx.Timeout(60.0, connect=10.0)) as client:
+                resp = client.post(f"{cloud_base}/api/share/upload", files=files, data=data)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Ошибка создания облачной ссылки ({resp.status_code})")
+        return resp.json()
+
+    try:
+        return await asyncio.to_thread(_upload)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=format_user_error(exc)) from exc
 
 
 @app.post("/api/rooms/create")
