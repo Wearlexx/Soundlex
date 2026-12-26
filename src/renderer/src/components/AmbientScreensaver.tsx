@@ -1777,42 +1777,69 @@ export function AmbientScreensaver(): React.JSX.Element {
                                   <span>Скорость / Тон</span>
                                   <span className="font-mono text-white">{speed.toFixed(2)}x</span>
                                 </div>
-                                <input
-                                  type="range"
-                                  min={0.7}
-                                  max={1.4}
-                                  step={0.01}
-                                  value={speed}
-                                  onChange={(e) =>
-                                    window.api.playerSync.sendCommand({
-                                      type: 'setEffectParams',
-                                      speed: Number(e.target.value),
-                                      reverb: reverbVal
-                                    })
-                                  }
-                                  className="sw-range w-full"
-                                />
+                                <div className="relative flex h-4 items-center">
+                                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+                                    <div
+                                      className="h-full rounded-full bg-gradient-to-r from-violet-500 via-sky-400 to-pink-500"
+                                      style={{
+                                        width: `${Math.max(0, Math.min(100, ((speed - 0.7) / (1.4 - 0.7)) * 100))}%`
+                                      }}
+                                    />
+                                  </div>
+                                  <input
+                                    type="range"
+                                    min={0.7}
+                                    max={1.4}
+                                    step={0.01}
+                                    value={speed}
+                                    onChange={(e) =>
+                                      window.api.playerSync.sendCommand({
+                                        type: 'setEffectParams',
+                                        speed: Number(e.target.value),
+                                        reverb: reverbVal
+                                      })
+                                    }
+                                    aria-label="Скорость и тон"
+                                    className="sw-range absolute inset-0 h-full w-full"
+                                  />
+                                </div>
+                                <div className="mt-1 flex justify-between font-mono text-[9.5px] text-zinc-500">
+                                  <span>0.70x</span>
+                                  <span>1.00x</span>
+                                  <span>1.40x</span>
+                                </div>
                               </div>
                               <div>
                                 <div className="mb-1.5 flex justify-between text-zinc-300">
                                   <span>Глубина Reverb</span>
                                   <span className="font-mono text-white">{Math.round(reverbVal)}%</span>
                                 </div>
-                                <input
-                                  type="range"
-                                  min={0}
-                                  max={80}
-                                  step={1}
-                                  value={reverbVal}
-                                  onChange={(e) =>
-                                    window.api.playerSync.sendCommand({
-                                      type: 'setEffectParams',
-                                      speed,
-                                      reverb: Number(e.target.value)
-                                    })
-                                  }
-                                  className="sw-range w-full"
-                                />
+                                <div className="relative flex h-4 items-center">
+                                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+                                    <div
+                                      className="h-full rounded-full bg-gradient-to-r from-violet-500 to-fuchsia-400"
+                                      style={{
+                                        width: `${Math.max(0, Math.min(100, (reverbVal / 80) * 100))}%`
+                                      }}
+                                    />
+                                  </div>
+                                  <input
+                                    type="range"
+                                    min={0}
+                                    max={80}
+                                    step={1}
+                                    value={reverbVal}
+                                    onChange={(e) =>
+                                      window.api.playerSync.sendCommand({
+                                        type: 'setEffectParams',
+                                        speed,
+                                        reverb: Number(e.target.value)
+                                      })
+                                    }
+                                    aria-label="Глубина Reverb"
+                                    className="sw-range absolute inset-0 h-full w-full"
+                                  />
+                                </div>
                               </div>
                               <button
                                 type="button"
@@ -1856,29 +1883,50 @@ export function AmbientScreensaver(): React.JSX.Element {
                                 ))}
                               </div>
                               <div className="grid grid-cols-5 gap-2 pt-1">
-                                {eqBands.map((db, idx) => (
-                                  <div key={eqLabels[idx]} className="flex flex-col items-center gap-1.5">
-                                    <span className="font-mono text-[9.5px] text-zinc-300">
-                                      {db > 0 ? `+${db}` : db}
-                                    </span>
-                                    <input
-                                      type="range"
-                                      min={-10}
-                                      max={10}
-                                      step={0.5}
-                                      value={db}
-                                      onChange={(e) =>
-                                        window.api.playerSync.sendCommand({
-                                          type: 'setEqBand',
-                                          index: idx,
-                                          db: Number(e.target.value)
-                                        })
-                                      }
-                                      className="sw-range h-20 w-5 [writing-mode:vertical-lr] [direction:rtl]"
-                                    />
-                                    <span className="text-[9.5px] text-zinc-500">{eqLabels[idx]}</span>
-                                  </div>
-                                ))}
+                                {eqBands.map((db, idx) => {
+                                  const ratio = Math.max(0, Math.min(1, (db + 10) / 20))
+                                  const fillBottom = Math.min(50, ratio * 100)
+                                  const fillHeight = Math.abs(ratio * 100 - 50)
+                                  return (
+                                    <div key={eqLabels[idx]} className="flex flex-col items-center gap-1.5">
+                                      <span className="font-mono text-[9.5px] text-zinc-300">
+                                        {db > 0 ? `+${db}` : db}
+                                      </span>
+                                      <div className="relative flex h-24 w-6 items-center justify-center">
+                                        <div className="relative h-full w-1.5 overflow-hidden rounded-full bg-white/15">
+                                          <div
+                                            aria-hidden="true"
+                                            className="absolute top-1/2 left-0 h-px w-full -translate-y-1/2 bg-white/35"
+                                          />
+                                          <div
+                                            className="absolute left-0 w-full rounded-full bg-gradient-to-t from-violet-500 to-sky-400"
+                                            style={{
+                                              bottom: `${fillBottom}%`,
+                                              height: `${fillHeight}%`
+                                            }}
+                                          />
+                                        </div>
+                                        <input
+                                          type="range"
+                                          min={-10}
+                                          max={10}
+                                          step={0.5}
+                                          value={db}
+                                          onChange={(e) =>
+                                            window.api.playerSync.sendCommand({
+                                              type: 'setEqBand',
+                                              index: idx,
+                                              db: Number(e.target.value)
+                                            })
+                                          }
+                                          aria-label={`EQ ${eqLabels[idx]} Hz`}
+                                          className="sw-range absolute inset-0 h-full w-full [writing-mode:vertical-lr] [direction:rtl]"
+                                        />
+                                      </div>
+                                      <span className="text-[9.5px] text-zinc-500">{eqLabels[idx]}</span>
+                                    </div>
+                                  )
+                                })}
                               </div>
                             </div>
                           )}
