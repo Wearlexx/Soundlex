@@ -69,34 +69,33 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
       : 'Зациклить фрагмент (A-B Looper)'
 
   return (
-    <div className="relative z-20 shrink-0 px-3 pb-2.5 pt-1">
+    <div className="relative z-20 shrink-0 px-3 pt-1 pb-2.5">
       <footer
-        className="ambient-transition relative flex h-[86px] items-center justify-between gap-2 overflow-visible rounded-2xl border px-3 backdrop-blur-2xl lg:gap-4 lg:px-4"
+        className="ambient-transition relative grid h-[78px] grid-cols-[minmax(170px,1fr)_minmax(280px,1.55fr)_minmax(200px,1fr)] items-center gap-3 overflow-visible rounded-2xl border border-white/[0.09] px-3.5 backdrop-blur-2xl lg:gap-4 lg:px-4"
         style={{
-          borderColor: 'rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.22)',
           background:
-            'linear-gradient(110deg, rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.12) 0%, rgba(11, 12, 19, 0.8) 38%, rgba(11, 12, 19, 0.84) 70%, rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.08) 100%)',
+            'radial-gradient(ellipse 36% 140% at 8% 50%, rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.14), transparent 72%), rgba(10, 11, 17, 0.86)',
           boxShadow:
-            '0 -8px 34px -18px rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.42), 0 14px 38px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.08)'
+            '0 -8px 34px -20px rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.4), 0 14px 36px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.07)'
         }}
       >
         {/* Subtle luminous top hairline following dominant cover/theme color */}
         <div
           aria-hidden="true"
-          className="ambient-transition pointer-events-none absolute top-0 right-10 left-10 h-px rounded-full"
+          className="ambient-transition pointer-events-none absolute top-0 right-12 left-12 h-px rounded-full"
           style={{
             background:
-              'linear-gradient(90deg, transparent, rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.65), transparent)'
+              'linear-gradient(90deg, transparent, rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.58), transparent)'
           }}
         />
 
         {/* LEFT: Now playing info with ambient cover halo */}
-        <div className="flex w-[150px] min-w-0 shrink-0 items-center gap-2.5 lg:w-[210px] lg:gap-3 xl:w-[258px]">
+        <div className="flex min-w-0 items-center gap-2.5 lg:gap-3">
           <button
             type="button"
             onClick={() => void window.api.screensaver.open()}
             title="Открыть Ambient Screensaver (Alt+S)"
-            className="ambient-transition group relative h-[52px] w-[52px] shrink-0 overflow-hidden rounded-xl bg-white/[0.06] ring-1 ring-white/15 transition-transform hover:scale-105"
+            className="ambient-transition group relative h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-white/[0.06] ring-1 ring-white/12 transition-transform hover:scale-105"
             style={
               isPlaying
                 ? {
@@ -116,21 +115,21 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
             ) : (
               <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-violet-600/25 to-emerald-500/20">
                 <Disc3
-                  className={`h-6 w-6 text-zinc-300 ${isPlaying ? 'animate-spin' : ''}`}
+                  className={`h-5 w-5 text-zinc-300 ${isPlaying ? 'animate-spin' : ''}`}
                   style={{ animationDuration: '6s' }}
                 />
               </div>
             )}
             <div className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition-opacity group-hover:opacity-100">
-              <Maximize2 className="h-4 w-4 text-white" />
+              <Maximize2 className="h-3.5 w-3.5 text-white" />
             </div>
           </button>
 
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[13.5px] font-semibold text-white">
+            <div className="truncate text-[13px] leading-tight font-semibold text-white">
               {currentTrack?.title ?? 'Нет активного трека'}
             </div>
-            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11.5px] text-zinc-400">
+            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-tight text-zinc-400">
               <span className="truncate">{currentTrack?.artist ?? 'Выберите трек из медиатеки'}</span>
               {isCurrentTrackPreview && (
                 <button
@@ -152,7 +151,7 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
                 onClick={() => void toggleTrackFavorite(currentTrack.id)}
                 title={isFav ? 'Убрать из избранного' : 'В избранное'}
                 aria-label={isFav ? 'Убрать из избранного' : 'В избранное'}
-                className={`shrink-0 rounded-xl p-1.5 transition-all active:scale-90 ${
+                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-all active:scale-90 ${
                   isFav
                     ? 'text-rose-400 hover:bg-rose-500/15'
                     : 'text-zinc-500 hover:bg-white/[0.08] hover:text-zinc-200'
@@ -166,7 +165,7 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
                   onClick={() => void openShareModal(currentTrack)}
                   title="Поделиться треком"
                   aria-label="Поделиться треком"
-                  className="shrink-0 rounded-xl p-1.5 text-zinc-500 transition-all hover:bg-white/[0.08] hover:text-violet-200 active:scale-90"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-zinc-500 transition-all hover:bg-white/[0.08] hover:text-violet-200 active:scale-90"
                 >
                   <Share2 className="h-3.5 w-3.5" />
                 </button>
@@ -175,9 +174,9 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
           )}
         </div>
 
-        {/* CENTER: Transport controls + A-B Looper + SoundCloud Waveform */}
-        <div className="flex min-w-0 max-w-[560px] flex-1 flex-col items-center gap-1.5 sm:min-w-[180px] lg:min-w-[240px]">
-          <div className="flex items-center gap-3">
+        {/* CENTER: Dead-center Transport controls + A-B Looper + SoundCloud Waveform */}
+        <div className="mx-auto flex w-full max-w-[540px] min-w-0 flex-col items-center gap-1">
+          <div className="flex items-center gap-2.5 lg:gap-3">
             <button
               type="button"
               onClick={toggleShuffle}
@@ -310,31 +309,32 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
           />
         </div>
 
-        {/* RIGHT: Effects + Sleep + Volume Pill + Unified Stage & Queue Pill */}
-        <div className="flex shrink-0 items-center justify-end gap-1.5 lg:gap-2">
+        {/* RIGHT: Clean Effects + Sleep + inline Volume + Ghost Stage/Queue Actions */}
+        <div className="flex min-w-0 items-center justify-end gap-1 lg:gap-1.5">
           <AudioEffectsControl />
-          <div className="hidden items-center gap-2 xl:flex">
+          <div className="hidden items-center xl:flex">
             <SleepTimerControl />
-            <div className="h-5 w-px bg-white/[0.08]" />
           </div>
 
-          {/* Volume Pill */}
-          <div className="flex items-center gap-1.5 rounded-xl border border-white/[0.07] bg-white/[0.04] px-2.5 py-1.5">
+          <div className="mx-1 hidden h-4 w-px bg-white/[0.08] lg:block" />
+
+          {/* Inline Volume Control (no outer pill border) */}
+          <div className="flex items-center gap-1.5 px-1">
             <button
               type="button"
               onClick={toggleMute}
               title={isMuted ? 'Включить звук' : 'Выключить звук'}
               aria-label={isMuted ? 'Включить звук' : 'Выключить звук'}
-              className="text-zinc-400 transition-colors hover:text-white"
+              className="flex h-8 w-8 items-center justify-center rounded-xl text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-white"
             >
               {isMuted || volume === 0 ? (
-                <VolumeX className="h-3.5 w-3.5" />
+                <VolumeX className="h-4 w-4" />
               ) : (
-                <Volume2 className="h-3.5 w-3.5" />
+                <Volume2 className="h-4 w-4" />
               )}
             </button>
 
-            <div className="relative flex h-4 w-14 items-center lg:w-20 xl:w-24">
+            <div className="relative flex h-4 w-16 items-center lg:w-20">
               <div className="h-1 w-full overflow-hidden rounded-full bg-white/15">
                 <div
                   className="ambient-transition h-full rounded-full"
@@ -358,21 +358,23 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
             </div>
           </div>
 
-          {/* Unified Queue + Clip + Karaoke + Fullscreen pill */}
-          <div className="flex items-center gap-0.5 rounded-xl border border-white/[0.08] bg-white/[0.04] p-0.5">
+          <div className="mx-1 h-4 w-px bg-white/[0.08]" />
+
+          {/* Borderless Ghost Action Icons */}
+          <div className="flex items-center gap-0.5">
             {onToggleQueue && (
               <button
                 type="button"
                 onClick={onToggleQueue}
                 title="Очередь воспроизведения"
                 aria-label="Очередь"
-                className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
+                className={`flex h-8 w-8 items-center justify-center rounded-xl transition-colors ${
                   queueOpen
-                    ? 'bg-white/[0.16] text-white'
+                    ? 'bg-white/[0.12] text-white'
                     : 'text-zinc-400 hover:bg-white/[0.08] hover:text-white'
                 }`}
               >
-                <ListMusic className="h-3.5 w-3.5" />
+                <ListMusic className="h-4 w-4" />
               </button>
             )}
 
@@ -382,9 +384,9 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
               disabled={!currentTrack}
               title="Клип на YouTube в полном экране"
               aria-label="Клип на YouTube"
-              className="hidden h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-sky-500/20 hover:text-sky-200 disabled:opacity-40 lg:flex"
+              className="hidden h-8 w-8 items-center justify-center rounded-xl text-zinc-400 transition-colors hover:bg-sky-500/15 hover:text-sky-200 disabled:opacity-35 lg:flex"
             >
-              <Film className="h-3.5 w-3.5" />
+              <Film className="h-4 w-4" />
             </button>
 
             <button
@@ -393,9 +395,9 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
               disabled={!currentTrack}
               title="Текст песни — синхронно в такт"
               aria-label="Текст песни"
-              className="hidden h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-violet-500/20 hover:text-violet-200 disabled:opacity-40 lg:flex"
+              className="hidden h-8 w-8 items-center justify-center rounded-xl text-zinc-400 transition-colors hover:bg-violet-500/15 hover:text-violet-200 disabled:opacity-35 lg:flex"
             >
-              <Mic2 className="h-3.5 w-3.5" />
+              <Mic2 className="h-4 w-4" />
             </button>
 
             <button
@@ -403,9 +405,9 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
               onClick={() => void window.api.screensaver.open()}
               title="Полноэкранный режим Ambient Screensaver (Alt+S)"
               aria-label="Ambient Screensaver"
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-white/[0.12] hover:text-white"
+              className="flex h-8 w-8 items-center justify-center rounded-xl text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-white"
             >
-              <Maximize2 className="h-3.5 w-3.5" />
+              <Maximize2 className="h-4 w-4" />
             </button>
           </div>
         </div>
