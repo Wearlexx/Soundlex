@@ -23,11 +23,13 @@ export interface SyncPlaylistItem {
 
 export interface CloudSyncPayload {
   updated_at: string
+  library?: SyncTrackItem[]
   favorites: SyncTrackItem[]
   playlists: SyncPlaylistItem[]
   seeds: Array<[string, string]>
 }
 
+const MAX_SYNC_LIBRARY = 120
 const MAX_SYNC_FAV = 80
 const MAX_SYNC_PLAYLISTS = 15
 const MAX_SYNC_PLAYLIST_TRACKS = 40
@@ -118,6 +120,7 @@ function mergePlaylists(local: SyncPlaylistItem[], remote: SyncPlaylistItem[]): 
 export async function syncLibraryWithCloud(): Promise<{
   ok: boolean
   updatedAt?: string
+  libraryCount?: number
   favoritesCount?: number
   playlistsCount?: number
   reason?: string
@@ -132,11 +135,30 @@ export async function syncLibraryWithCloud(): Promise<{
       null) as Partial<CloudSyncPayload> | null
 
     const appState = useAppStore.getState()
-    const favTracks = appState.tracks.filter((t) => t.is_favorite === 1)
+    // Guard against startup race where useSocialStore initializes before useAppStore.initialize()
+    let allTracks = appState.tracks
+    let allPlaylists = appState.playlists
+    if (allTracks.length === 0) {
+      try {
+        allTracks = await window.api.tracks.getAll()
+      } catch {
+        allTracks = []
+      }
+    }
+    if (allPlaylists.length === 0) {
+      try {
+        allPlaylists = await window.api.playlists.getAll()
+      } catch {
+        allPlaylists = []
+      }
+    }
+
+    const localLibrary = allTracks.slice(0, MAX_SYNC_LIBRARY).map(toSyncTrack)
+    const favTracks = allTracks.filter((t) => t.is_favorite === 1)
     const localFavs = favTracks.slice(0, MAX_SYNC_FAV).map(toSyncTrack)
 
     const localPlaylists: SyncPlaylistItem[] = []
-    for (const pl of appState.playlists.slice(0, MAX_SYNC_PLAYLISTS)) {
+    for (const pl of allPlaylists.slice(0, MAX_SYNC_PLAYLISTS)) {
       let plTracks: Track[] = []
       try {
         plTracks = await window.api.playlists.getTracks(pl.id)
@@ -152,10 +174,7 @@ export async function syncLibraryWithCloud(): Promise<{
     }
 
     // Derive seeds from favorites + recent tracks
-    const sortedForTaste = [
-      ...favTracks,
-      ...appState.tracks
-    ]
+    const sortedForTaste = [...favTracks, ...allTracks]
     const seenSeed = new Set<string>()
     const seeds: Array<[string, string]> = []
     for (const t of sortedForTaste) {
@@ -212,6 +231,7 @@ export async function syncLibraryWithCloud(): Promise<{
 
     const payload: CloudSyncPayload = {
       updated_at: new Date().toISOString(),
+      library: localLibrary,
       favorites: mergedFavorites,
       playlists: mergedPlaylists,
       seeds
@@ -227,6 +247,7 @@ export async function syncLibraryWithCloud(): Promise<{
     return {
       ok: true,
       updatedAt: payload.updated_at,
+      libraryCount: localLibrary.length,
       favoritesCount: mergedFavorites.length,
       playlistsCount: mergedPlaylists.length
     }

@@ -401,7 +401,10 @@ def _parse_channel_page(html: str, username: str) -> dict[str, Any]:
 
 
 def _parse_telegram_target(normalized_url: str) -> tuple[str, int | None]:
-    parsed = urlparse(normalized_url)
+    raw = (normalized_url or "").strip()
+    if raw.startswith("@") and len(raw) >= 4:
+        return raw[1:].split("/", 1)[0].split("?", 1)[0], None
+    parsed = urlparse(raw)
     parts = [p for p in parsed.path.strip("/").split("/") if p]
     if not parts or parts[0].startswith("+") or parts[0].lower() in ("joinchat", "c"):
         raise ValueError(PRIVATE_CHANNEL_MSG)
@@ -414,6 +417,49 @@ def _parse_telegram_target(normalized_url: str) -> tuple[str, int | None]:
     username = parts[0]
     msg_id = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else None
     return username, msg_id
+
+
+def _inspect_telegram_via_cloud_de(normalized_url: str, limit: int | None = None) -> dict[str, Any]:
+    payload = {"url": normalized_url, "limit": max(1, min(60, int(limit or 30)))}
+    with httpx.Client(timeout=22.0, follow_redirects=True) as client:
+        resp = client.post("https://2-26-80-220.sslip.io/api/cloud/import-url", json=payload)
+    if resp.status_code != 200:
+        detail = ""
+        try:
+            detail = str(resp.json().get("detail") or "")
+        except Exception:
+            pass
+        if detail:
+            raise ValueError(detail)
+        raise ValueError(PRIVATE_CHANNEL_MSG)
+    data = resp.json()
+    raw_tracks = data.get("tracks") or []
+    ch_title = str(data.get("playlist_name") or "Telegram")
+    converted = [
+        {
+            "title": str(t.get("title") or "Telegram Audio"),
+            "artist": str(t.get("artist") or ch_title),
+            "album": str(t.get("album") or ch_title),
+            "duration": float(t.get("duration") or 0.0),
+            "thumbnail": t.get("cover_url"),
+            "url": str(t.get("download_url") or normalized_url),
+            "source": "telegram",
+        }
+        for t in raw_tracks
+        if isinstance(t, dict)
+    ]
+    if not converted:
+        raise ValueError(f"В канале «{ch_title}» не найдено аудиофайлов")
+    if len(converted) == 1:
+        single = dict(converted[0])
+        single["kind"] = "track"
+        return single
+    return {
+        "kind": "playlist",
+        "title": ch_title,
+        "thumbnail": None,
+        "tracks": converted,
+    }
 
 
 def inspect_telegram(
@@ -469,15 +515,30 @@ def inspect_telegram(
         try:
             resp = _http_get_with_retry(client, first_url)
         except (httpx.TimeoutException, httpx.TransportError) as exc:
-            raise ValueError(_TG_CONNECT_ERR_MSG) from exc
+            try:
+                return _inspect_telegram_via_cloud_de(normalized_url, limit)
+            except ValueError:
+                raise
+            except Exception:
+                raise ValueError(_TG_CONNECT_ERR_MSG) from exc
         final_path = urlparse(str(resp.url)).path.lower()
         # Telegram redirects private or preview-disabled channels away from /s/<username>
         if resp.status_code >= 400 or "/s/" not in final_path:
-            raise ValueError(PRIVATE_CHANNEL_MSG)
+            try:
+                return _inspect_telegram_via_cloud_de(normalized_url, limit)
+            except ValueError:
+                raise
+            except Exception:
+                raise ValueError(PRIVATE_CHANNEL_MSG)
 
         page = _parse_channel_page(resp.text, username)
         if page["is_private_or_unavailable"]:
-            raise ValueError(PRIVATE_CHANNEL_MSG)
+            try:
+                return _inspect_telegram_via_cloud_de(normalized_url, limit)
+            except ValueError:
+                raise
+            except Exception:
+                raise ValueError(PRIVATE_CHANNEL_MSG)
 
         channel_title = page["channel_title"] or username
         avatar_url = page["avatar_url"]

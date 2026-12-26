@@ -1627,7 +1627,7 @@ export const useSocialStore = create<SocialState>((set, get) => {
           useAppStore
             .getState()
             .showToast(
-              `Синхронизировано с телефоном: ${res.favoritesCount ?? 0} избр., ${res.playlistsCount ?? 0} плейлистов`,
+              `Синхронизировано: ${res.libraryCount ?? 0} треков, ${res.favoritesCount ?? 0} избр., ${res.playlistsCount ?? 0} плейлистов`,
               'success'
             )
         } else if (res.reason !== 'not_logged_in') {
