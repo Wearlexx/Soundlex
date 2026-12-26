@@ -45,7 +45,7 @@ const MAIN_BOTTOM_KEYBOARD = {
   is_persistent: true
 }
 
-let cachedApkFileId: string | null = null
+let cachedApk: { key: string; fileId: string } | null = null
 const YANDEX_CLIENT_ID = (Deno.env.get('YANDEX_CLIENT_ID') ?? '').trim()
 const YANDEX_CLIENT_SECRET = (Deno.env.get('YANDEX_CLIENT_SECRET') ?? '').trim()
 const VK_CLIENT_ID = (Deno.env.get('VK_CLIENT_ID') ?? '').trim()
@@ -177,23 +177,69 @@ async function answerTelegramCallback(callbackId: string, text?: string): Promis
 
 async function sendTelegramApk(chatId: number | string): Promise<void> {
   if (!TELEGRAM_BOT_TOKEN) return
+
+  let tag = 'v1.0.0-android'
+  let apkUrl = ANDROID_APK_URL
+  let assetKey = 'default'
+  let sizeLabel = ''
+  let dateLabel = ''
+
+  try {
+    const metaResp = await fetch(
+      'https://api.github.com/repos/Wearlexx/Soundlex-Android/releases/latest',
+      {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'Soundlex-Bot'
+        }
+      }
+    )
+    if (metaResp.ok) {
+      const rel = await metaResp.json().catch(() => null)
+      if (rel?.tag_name) tag = String(rel.tag_name)
+      const assets = Array.isArray(rel?.assets) ? rel.assets : []
+      const apkAsset = assets.find((a: { name?: string }) =>
+        typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.apk')
+      )
+      if (apkAsset?.browser_download_url) {
+        apkUrl = String(apkAsset.browser_download_url)
+        const updatedAt = String(apkAsset.updated_at || rel?.published_at || '')
+        assetKey = `${tag}:${updatedAt}`
+        if (typeof apkAsset.size === 'number' && apkAsset.size > 0) {
+          sizeLabel = ` • ${(apkAsset.size / (1024 * 1024)).toFixed(1)} МБ`
+        }
+        if (updatedAt) {
+          const dt = new Date(updatedAt)
+          if (!Number.isNaN(dt.getTime())) {
+            const pad = (n: number) => String(n).padStart(2, '0')
+            dateLabel = `\n🗓 Сборка: ${pad(dt.getUTCDate())}.${pad(dt.getUTCMonth() + 1)}.${dt.getUTCFullYear()} ${pad(dt.getUTCHours())}:${pad(dt.getUTCMinutes())} UTC`
+          }
+        }
+      }
+    }
+  } catch {
+    // Fallback to default URL if GitHub API is temporarily unavailable
+  }
+
+  const cleanTag = tag.replace(/[^A-Za-z0-9._-]/g, '') || 'latest'
   const caption =
-    '📱 <b>Soundlex для Android (v1.0.0)</b>\n\n' +
+    '📱 <b>Soundlex для Android</b>\n' +
+    `🏷 Версия: <b>${tag}</b>${sizeLabel}${dateLabel}\n\n` +
     'Нажми на файл выше, чтобы установить APK.\n' +
     '• Cloud DE (работает без VPN)\n' +
     '• Slowed + Reverb, Nightcore и 5-полосный EQ\n' +
-    '• Моя волна, миксы, чарты, тексты и комнаты\n\n' +
+    '• Импорт треков и плейлистов по ссылке\n\n' +
     '<i>Если Android спросит разрешение — разреши установку из Telegram.</i>'
 
-  // Fast path: reuse cached Telegram file_id if available
-  if (cachedApkFileId) {
+  // Fast path: reuse cached Telegram file_id ONLY if release asset key matches
+  if (cachedApk && cachedApk.key === assetKey) {
     try {
       const resp = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           chat_id: chatId,
-          document: cachedApkFileId,
+          document: cachedApk.fileId,
           caption,
           parse_mode: 'HTML',
           reply_markup: MAIN_BOTTOM_KEYBOARD
@@ -201,19 +247,19 @@ async function sendTelegramApk(chatId: number | string): Promise<void> {
       })
       const data = await resp.json().catch(() => ({ ok: false }))
       if (resp.ok && data?.ok) return
-      cachedApkFileId = null
+      cachedApk = null
     } catch {
-      cachedApkFileId = null
+      cachedApk = null
     }
   }
 
-  // Download APK bytes and upload directly to Telegram as a real .apk file
+  // Download fresh APK bytes and upload directly to Telegram as a real .apk file
   try {
-    const apkResp = await fetch(ANDROID_APK_URL, { redirect: 'follow' })
+    const apkResp = await fetch(apkUrl, { redirect: 'follow' })
     if (!apkResp.ok) {
       await sendTelegramMessage(
         chatId,
-        '⏳ Сборка <b>Soundlex-Android.apk</b> ещё выполняется или пока не опубликована. Нажми кнопку <b>📱 Скачать Android APK</b> ещё раз через пару минут.',
+        `⏳ Сборка <b>Soundlex-Android (${tag})</b> ещё выполняется или временно недоступна. Нажми кнопку <b>📱 Скачать Android APK</b> ещё раз через пару минут.`,
         MAIN_BOTTOM_KEYBOARD
       )
       return
@@ -223,7 +269,9 @@ async function sendTelegramApk(chatId: number | string): Promise<void> {
     form.append('chat_id', String(chatId))
     form.append(
       'document',
-      new File([buf], 'Soundlex-Android.apk', { type: 'application/vnd.android.package-archive' })
+      new File([buf], `Soundlex-Android-${cleanTag}.apk`, {
+        type: 'application/vnd.android.package-archive'
+      })
     )
     form.append('caption', caption)
     form.append('parse_mode', 'HTML')
@@ -236,7 +284,7 @@ async function sendTelegramApk(chatId: number | string): Promise<void> {
     const tgData = await tgResp.json().catch(() => ({ ok: false }))
     if (tgResp.ok && tgData?.ok) {
       const fid = tgData?.result?.document?.file_id
-      if (typeof fid === 'string' && fid) cachedApkFileId = fid
+      if (typeof fid === 'string' && fid) cachedApk = { key: assetKey, fileId: fid }
       return
     }
   } catch {
@@ -245,7 +293,7 @@ async function sendTelegramApk(chatId: number | string): Promise<void> {
 
   await sendTelegramMessage(
     chatId,
-    '⚠️ Не удалось загрузить APK файл прямо сейчас. Попробуй нажать кнопку <b>📱 Скачать Android APK</b> ещё раз через минуту.\n' +
+    `⚠️ Не удалось загрузить APK файл (<b>${tag}</b>) прямо сейчас. Попробуй нажать кнопку <b>📱 Скачать Android APK</b> ещё раз через минуту.\n` +
       `Страница релизов: ${ANDROID_RELEASES_URL}`,
     MAIN_BOTTOM_KEYBOARD
   )
