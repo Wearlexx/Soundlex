@@ -35,6 +35,17 @@ const ANDROID_APK_URL = (
 ).trim()
 const ANDROID_RELEASES_URL = 'https://github.com/Wearlexx/Soundlex-Android/releases'
 const WINDOWS_RELEASE_URL = 'https://github.com/Wearlexx/Soundlex/releases/latest'
+
+const MAIN_BOTTOM_KEYBOARD = {
+  keyboard: [
+    [{ text: '📱 Скачать Android APK' }],
+    [{ text: '💻 Скачать для Windows (v1.0.0)' }]
+  ],
+  resize_keyboard: true,
+  is_persistent: true
+}
+
+let cachedApkFileId: string | null = null
 const YANDEX_CLIENT_ID = (Deno.env.get('YANDEX_CLIENT_ID') ?? '').trim()
 const YANDEX_CLIENT_SECRET = (Deno.env.get('YANDEX_CLIENT_SECRET') ?? '').trim()
 const VK_CLIENT_ID = (Deno.env.get('VK_CLIENT_ID') ?? '').trim()
@@ -168,44 +179,75 @@ async function sendTelegramApk(chatId: number | string): Promise<void> {
   if (!TELEGRAM_BOT_TOKEN) return
   const caption =
     '📱 <b>Soundlex для Android (v1.0.0)</b>\n\n' +
-    'Нажми на файл ниже, чтобы скачать и установить APK.\n' +
+    'Нажми на файл выше, чтобы установить APK.\n' +
     '• Cloud DE (работает без VPN)\n' +
     '• Slowed + Reverb, Nightcore и 5-полосный EQ\n' +
     '• Моя волна, миксы, чарты, тексты и комнаты\n\n' +
     '<i>Если Android спросит разрешение — разреши установку из Telegram.</i>'
 
-  try {
-    const resp = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: chatId,
-        document: ANDROID_APK_URL,
-        caption,
-        parse_mode: 'HTML',
-        reply_markup: {
-          inline_keyboard: [
-            [{ text: '🌐 Открыть релизы на GitHub', url: ANDROID_RELEASES_URL }]
-          ]
-        }
+  // Fast path: reuse cached Telegram file_id if available
+  if (cachedApkFileId) {
+    try {
+      const resp = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: chatId,
+          document: cachedApkFileId,
+          caption,
+          parse_mode: 'HTML',
+          reply_markup: MAIN_BOTTOM_KEYBOARD
+        })
       })
+      const data = await resp.json().catch(() => ({ ok: false }))
+      if (resp.ok && data?.ok) return
+      cachedApkFileId = null
+    } catch {
+      cachedApkFileId = null
+    }
+  }
+
+  // Download APK bytes and upload directly to Telegram as a real .apk file
+  try {
+    const apkResp = await fetch(ANDROID_APK_URL, { redirect: 'follow' })
+    if (!apkResp.ok) {
+      await sendTelegramMessage(
+        chatId,
+        '⏳ Сборка <b>Soundlex-Android.apk</b> ещё выполняется или пока не опубликована. Нажми кнопку <b>📱 Скачать Android APK</b> ещё раз через пару минут.',
+        MAIN_BOTTOM_KEYBOARD
+      )
+      return
+    }
+    const buf = await apkResp.arrayBuffer()
+    const form = new FormData()
+    form.append('chat_id', String(chatId))
+    form.append(
+      'document',
+      new File([buf], 'Soundlex-Android.apk', { type: 'application/vnd.android.package-archive' })
+    )
+    form.append('caption', caption)
+    form.append('parse_mode', 'HTML')
+    form.append('reply_markup', JSON.stringify(MAIN_BOTTOM_KEYBOARD))
+
+    const tgResp = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument`, {
+      method: 'POST',
+      body: form
     })
-    const data = await resp.json().catch(() => ({ ok: false }))
-    if (resp.ok && data?.ok) return
+    const tgData = await tgResp.json().catch(() => ({ ok: false }))
+    if (tgResp.ok && tgData?.ok) {
+      const fid = tgData?.result?.document?.file_id
+      if (typeof fid === 'string' && fid) cachedApkFileId = fid
+      return
+    }
   } catch {
-    // Fallback below
+    // Fall through to helpful notice
   }
 
   await sendTelegramMessage(
     chatId,
-    '📱 <b>Soundlex для Android (v1.0.0)</b>\n\n' +
-      'Не удалось прикрепить APK напрямую (возможно, сборка ещё завершается или файл слишком большой для прямой отправки). Скачай установочный файл по кнопке ниже:',
-    {
-      inline_keyboard: [
-        [{ text: '⬇️ Скачать Soundlex-Android.apk', url: ANDROID_APK_URL }],
-        [{ text: '🌐 Все релизы Android', url: ANDROID_RELEASES_URL }]
-      ]
-    }
+    '⚠️ Не удалось загрузить APK файл прямо сейчас. Попробуй нажать кнопку <b>📱 Скачать Android APK</b> ещё раз через минуту.\n' +
+      `Страница релизов: ${ANDROID_RELEASES_URL}`,
+    MAIN_BOTTOM_KEYBOARD
   )
 }
 
@@ -478,8 +520,17 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ ok: true })
     }
 
-    if (/^\/(apk|android)(@\w+)?$/i.test(text)) {
+    if (text === '📱 Скачать Android APK' || /^\/(apk|android)(@\w+)?$/i.test(text)) {
       await sendTelegramApk(chatId)
+      return jsonResponse({ ok: true })
+    }
+
+    if (text === '💻 Скачать для Windows (v1.0.0)') {
+      await sendTelegramMessage(
+        chatId,
+        `💻 <b>Soundlex для Windows (v1.0.0)</b>\n\nСкачать установщик можно по ссылке:\n${WINDOWS_RELEASE_URL}`,
+        MAIN_BOTTOM_KEYBOARD
+      )
       return jsonResponse({ ok: true })
     }
 
@@ -488,14 +539,9 @@ Deno.serve(async (req: Request) => {
       await sendTelegramMessage(
         chatId,
         '👋 Привет! Я официальный бот <b>Soundlex</b>.\n\n' +
-          '• Чтобы войти или привязать аккаунт — нажми <b>Telegram</b> в приложении Soundlex.\n' +
-          '• Чтобы установить Soundlex на телефон — нажми кнопку ниже или отправь команду /apk.',
-        {
-          inline_keyboard: [
-            [{ text: '📱 Установить Soundlex на Android (.apk)', callback_data: 'get_apk' }],
-            [{ text: '💻 Скачать для Windows (v1.0.0)', url: WINDOWS_RELEASE_URL }]
-          ]
-        }
+          '• Выбери нужную кнопку внизу, чтобы получить <b>Android APK</b> или версию для <b>Windows</b>.\n' +
+          '• Для входа и привязки аккаунта нажми <b>Telegram</b> внутри приложения Soundlex.',
+        MAIN_BOTTOM_KEYBOARD
       )
       return jsonResponse({ ok: true })
     }
