@@ -269,6 +269,30 @@ async def find_music_video(payload: FindMusicVideoRequest) -> dict:
         return {"found": False, "message": format_user_error(exc)}
 
 
+@app.get("/api/music-video/thumb/{video_id}")
+async def proxy_music_video_thumb(video_id: str) -> Response:
+    if not re.match(r"^[A-Za-z0-9_-]{11}$", (video_id or "").strip()):
+        raise HTTPException(status_code=400, detail="Некорректный ID видео")
+    settings = load_settings()
+    proxy = (settings.get("proxy") or "").strip() or None
+    async with httpx.AsyncClient(follow_redirects=True, timeout=10.0, proxy=proxy) as client:
+        for variant in ("mqdefault.jpg", "hqdefault.jpg"):
+            try:
+                r = await client.get(f"https://i.ytimg.com/vi/{video_id}/{variant}")
+                if r.status_code == 200 and r.content:
+                    return Response(
+                        content=r.content,
+                        media_type="image/jpeg",
+                        headers={
+                            "Cache-Control": "public, max-age=86400",
+                            "Access-Control-Allow-Origin": "*",
+                        },
+                    )
+            except Exception:
+                continue
+    raise HTTPException(status_code=404, detail="Превью недоступно")
+
+
 @app.get("/api/music-video/stream/{video_id}")
 async def stream_music_video(video_id: str, request: Request) -> StreamingResponse:
     try:

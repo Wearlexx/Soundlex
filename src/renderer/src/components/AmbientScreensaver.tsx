@@ -426,8 +426,12 @@ export function AmbientScreensaver(): React.JSX.Element {
         const data = (await resp.json()) as MusicVideoResult
         if (!active) return
         if (Array.isArray(data.candidates) && data.candidates.length > 0) {
-          setVideoCandidates(data.candidates)
-          if (data.candidates.length > 1) {
+          const proxied = data.candidates.map((cand) => ({
+            ...cand,
+            thumbnail: `${baseUrl}/api/music-video/thumb/${encodeURIComponent(cand.video_id)}`
+          }))
+          setVideoCandidates(proxied)
+          if (proxied.length > 1) {
             setClipPickerOpen(true)
           }
         }

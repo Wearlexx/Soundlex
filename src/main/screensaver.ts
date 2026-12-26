@@ -38,8 +38,8 @@ function applyStrictFullscreen(win: BrowserWindow): void {
   enforcingFullscreen = true
   try {
     const bounds = getTargetDisplayBounds()
-    win.setSkipTaskbar(true)
-    win.setMinimizable(false)
+    win.setSkipTaskbar(false)
+    win.setMinimizable(true)
     win.setMaximizable(false)
     // Temporarily allow resize/fullscreenable so Windows honors setBounds & setFullScreen
     win.setResizable(true)
@@ -47,11 +47,6 @@ function applyStrictFullscreen(win: BrowserWindow): void {
     win.setBounds(bounds, false)
     win.setFullScreen(true)
     win.setBounds(bounds, false)
-    try {
-      win.setAlwaysOnTop(true, 'screen-saver')
-    } catch {
-      // Ignore platform-specific level errors
-    }
     win.setResizable(false)
     win.setMovable(false)
   } finally {
@@ -131,13 +126,13 @@ export function openScreensaverWindow(options?: {
     height: bounds.height,
     fullscreen: true,
     fullscreenable: true,
-    alwaysOnTop: true,
+    alwaysOnTop: false,
     frame: false,
     thickFrame: false,
     roundedCorners: false,
     hasShadow: false,
-    skipTaskbar: true,
-    minimizable: false,
+    skipTaskbar: false,
+    minimizable: true,
     maximizable: false,
     movable: false,
     backgroundColor: '#05060a',
@@ -151,12 +146,6 @@ export function openScreensaverWindow(options?: {
       sandbox: true
     }
   })
-
-  try {
-    win.setAlwaysOnTop(true, 'screen-saver')
-  } catch {
-    // Ignore platform-specific level errors
-  }
 
   win.webContents.on('before-input-event', (event, input) => {
     if (input.key === 'F11' || (input.alt && input.key === 'Enter')) {
