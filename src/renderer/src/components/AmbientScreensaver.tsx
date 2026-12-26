@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
+  ChevronDown,
   Disc3,
   Eye,
   EyeOff,
   Film,
+  Headphones,
   Heart,
   ListMusic,
   Loader2,
@@ -15,13 +17,23 @@ import {
   RefreshCw,
   Repeat,
   Repeat1,
+  RotateCcw,
   Shuffle,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
   Sparkles,
   X
 } from 'lucide-react'
-import type { LyricsResult, MusicVideoResult, PlayerSyncState, ThemeConfig, Track } from '@shared/types'
+import type {
+  LyricsResult,
+  MusicVideoResult,
+  PlayerSyncState,
+  ThemeConfig,
+  Track,
+  VideoCandidate
+} from '@shared/types'
+import { EQ_PRESETS } from '@renderer/store/usePlayerStore'
 import { KaraokeOverlay } from '@renderer/components/KaraokeOverlay'
 import { SeekBar } from '@renderer/components/SeekBar'
 import { rgbToCss } from '@renderer/utils/colorExtractor'
@@ -153,8 +165,14 @@ export function AmbientScreensaver(): React.JSX.Element {
   const [cinemaHintVisible, setCinemaHintVisible] = useState(false)
   const [videoLoading, setVideoLoading] = useState(false)
   const [videoInfo, setVideoInfo] = useState<MusicVideoResult | null>(null)
+  const [videoCandidates, setVideoCandidates] = useState<VideoCandidate[]>([])
+  const [clipPickerOpen, setClipPickerOpen] = useState(false)
+  const [preferredVideoId, setPreferredVideoId] = useState<string | null>(null)
   const [videoError, setVideoError] = useState<string | null>(null)
   const [excludedVideoIds, setExcludedVideoIds] = useState<string[]>([])
+  const [fxOpen, setFxOpen] = useState(false)
+  const [fxTab, setFxTab] = useState<'effects' | 'eq'>('effects')
+  const fxPopoverRef = useRef<HTMLDivElement | null>(null)
   const [lyricsLoading, setLyricsLoading] = useState(false)
   const [lyricsInfo, setLyricsInfo] = useState<LyricsResult | null>(null)
   const [lyricsError, setLyricsError] = useState<string | null>(null)
@@ -341,11 +359,33 @@ export function AmbientScreensaver(): React.JSX.Element {
     if (tid !== lastVideoTrackIdRef.current) {
       lastVideoTrackIdRef.current = tid
       setExcludedVideoIds([])
+      setPreferredVideoId(null)
+      setVideoCandidates([])
+      setClipPickerOpen(false)
       setVideoInfo(null)
       setVideoError(null)
       setVideoReady(false)
     }
   }, [state.track?.id])
+
+  // Close EQ/FX popover on outside click or Escape
+  useEffect(() => {
+    if (!fxOpen) return
+    const onDown = (e: PointerEvent): void => {
+      if (fxPopoverRef.current && !fxPopoverRef.current.contains(e.target as Node)) {
+        setFxOpen(false)
+      }
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setFxOpen(false)
+    }
+    window.addEventListener('pointerdown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('pointerdown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [fxOpen])
 
   // Fetch matching YouTube music video when clip background mode is enabled
   useEffect(() => {
@@ -374,8 +414,9 @@ export function AmbientScreensaver(): React.JSX.Element {
             title: state.track?.title ?? '',
             artist: state.track?.artist ?? '',
             source_url: state.track?.source_url ?? null,
-            exclude_ids: excludedVideoIds,
-            force_refresh: excludedVideoIds.length > 0
+            exclude_ids: preferredVideoId ? [] : excludedVideoIds,
+            preferred_video_id: preferredVideoId,
+            force_refresh: !preferredVideoId && excludedVideoIds.length > 0
           })
         })
         if (!active) return
@@ -384,6 +425,12 @@ export function AmbientScreensaver(): React.JSX.Element {
         }
         const data = (await resp.json()) as MusicVideoResult
         if (!active) return
+        if (Array.isArray(data.candidates) && data.candidates.length > 0) {
+          setVideoCandidates(data.candidates)
+          if (data.candidates.length > 1) {
+            setClipPickerOpen(true)
+          }
+        }
         if (data.found && data.stream_url) {
           const fullStreamUrl = data.stream_url.startsWith('http')
             ? data.stream_url
@@ -408,9 +455,10 @@ export function AmbientScreensaver(): React.JSX.Element {
       active = false
       controller.abort()
     }
-  }, [showVideo, state.track?.id, excludedVideoIds])
+  }, [showVideo, state.track?.id, excludedVideoIds, preferredVideoId])
 
   const handleNextClip = useCallback((): void => {
+    setPreferredVideoId(null)
     if (videoInfo?.video_id) {
       setExcludedVideoIds((prev) =>
         prev.includes(videoInfo.video_id as string) ? prev : [...prev, videoInfo.video_id as string]
@@ -796,51 +844,136 @@ export function AmbientScreensaver(): React.JSX.Element {
         }`}
       />
 
-      {/* TOP LEFT: YouTube Music Video status & switcher chip */}
+      {/* TOP LEFT: YouTube Music Video status & left Clip Picker mini-window */}
       <AnimatePresence>
         {showVideo && !cinemaMode && (
-          <motion.div
-            initial={{ opacity: 0, x: -20 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: -20 }}
-            transition={{ duration: 0.22 }}
-            className="fixed top-6 left-7 z-30 flex max-w-[340px] items-center gap-2 rounded-full border border-white/[0.14] bg-[rgba(12,14,22,0.72)] py-1.5 pr-1.5 pl-3 shadow-xl backdrop-blur-xl"
-          >
-            {videoLoading ? (
-              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-sky-400" />
-            ) : (
-              <Film className={`h-3.5 w-3.5 shrink-0 ${videoInfo ? 'text-sky-400' : 'text-amber-400'}`} />
-            )}
-            <span className="min-w-0 truncate text-[11px] font-medium text-white/90">
-              {videoLoading
-                ? 'Поиск клипа на YouTube...'
-                : videoInfo?.title
-                  ? videoInfo.title
-                  : (videoError ?? 'Клип не найден')}
-            </span>
-            <button
-              type="button"
-              disabled={videoLoading}
-              onClick={handleNextClip}
-              title="Найти другой клип"
-              aria-label="Другой клип"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-white/80 transition-colors hover:bg-white/[0.18] hover:text-white disabled:opacity-45"
+          <div className="fixed top-6 left-7 z-30 flex flex-col gap-2">
+            <motion.div
+              initial={{ opacity: 0, x: -20 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -20 }}
+              transition={{ duration: 0.22 }}
+              className="flex max-w-[340px] items-center gap-2 rounded-full border border-white/[0.14] bg-[rgba(12,14,22,0.78)] py-1.5 pr-1.5 pl-3 shadow-xl backdrop-blur-xl"
             >
-              <RefreshCw className={`h-3 w-3 ${videoLoading ? 'animate-spin' : ''}`} />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setShowVideo(false)
-                setCinemaMode(false)
-              }}
-              title="Отключить клип"
-              aria-label="Отключить клип"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-white/80 transition-colors hover:bg-red-500/70 hover:text-white"
-            >
-              <X className="h-3 w-3" />
-            </button>
-          </motion.div>
+              {videoLoading ? (
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-sky-400" />
+              ) : (
+                <Film className={`h-3.5 w-3.5 shrink-0 ${videoInfo ? 'text-sky-400' : 'text-amber-400'}`} />
+              )}
+              <span className="min-w-0 truncate text-[11px] font-medium text-white/90">
+                {videoLoading
+                  ? 'Поиск клипа на YouTube...'
+                  : videoInfo?.title
+                    ? videoInfo.title
+                    : (videoError ?? 'Клип не найден')}
+              </span>
+              {videoCandidates.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setClipPickerOpen((v) => !v)}
+                  title={clipPickerOpen ? 'Скрыть список клипов' : 'Показать предложенные клипы'}
+                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-colors ${
+                    clipPickerOpen
+                      ? 'bg-sky-500/25 text-sky-200'
+                      : 'bg-white/[0.08] text-white/80 hover:bg-white/[0.18]'
+                  }`}
+                >
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                      clipPickerOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={videoLoading}
+                onClick={handleNextClip}
+                title="Найти другой клип"
+                aria-label="Другой клип"
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-white/80 transition-colors hover:bg-white/[0.18] hover:text-white disabled:opacity-45"
+              >
+                <RefreshCw className={`h-3 w-3 ${videoLoading ? 'animate-spin' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowVideo(false)
+                  setClipPickerOpen(false)
+                  setCinemaMode(false)
+                }}
+                title="Отключить клип"
+                aria-label="Отключить клип"
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-white/80 transition-colors hover:bg-red-500/70 hover:text-white"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </motion.div>
+
+            <AnimatePresence>
+              {clipPickerOpen && videoCandidates.length > 0 && (
+                <motion.div
+                  initial={{ opacity: 0, y: -10, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -8, scale: 0.96 }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                  className="w-[304px] overflow-hidden rounded-2xl border border-white/[0.14] bg-[rgba(12,14,22,0.84)] p-2 shadow-[0_22px_50px_rgba(0,0,0,0.75)] backdrop-blur-2xl"
+                >
+                  <div className="mb-1.5 flex items-center justify-between px-2 pt-0.5 text-[10px] font-semibold tracking-wider text-white/55 uppercase">
+                    <span>Предложенные клипы</span>
+                    <span>{videoCandidates.length}</span>
+                  </div>
+                  <div className="max-h-[296px] space-y-1 overflow-y-auto pr-0.5">
+                    {videoCandidates.map((cand) => {
+                      const isSelected = videoInfo?.video_id === cand.video_id
+                      const dur = Number(cand.duration || 0)
+                      const durLabel =
+                        dur > 0
+                          ? `${Math.floor(dur / 60)}:${String(Math.floor(dur % 60)).padStart(2, '0')}`
+                          : ''
+                      return (
+                        <button
+                          key={cand.video_id}
+                          type="button"
+                          onClick={() => {
+                            if (cand.video_id === videoInfo?.video_id) return
+                            setPreferredVideoId(cand.video_id)
+                          }}
+                          className={`group flex w-full items-center gap-2.5 rounded-xl border p-1.5 text-left transition-all ${
+                            isSelected
+                              ? 'border-sky-400/55 bg-sky-500/18 text-white shadow-[0_0_16px_rgba(56,189,248,0.2)]'
+                              : 'border-transparent bg-white/[0.03] text-white/80 hover:border-white/15 hover:bg-white/[0.09] hover:text-white'
+                          }`}
+                        >
+                          <div className="relative h-11 w-[74px] shrink-0 overflow-hidden rounded-lg bg-zinc-900">
+                            <img
+                              src={cand.thumbnail}
+                              alt=""
+                              className="h-full w-full object-cover"
+                              loading="lazy"
+                            />
+                            {durLabel && (
+                              <span className="absolute right-1 bottom-1 rounded bg-black/75 px-1 py-[1px] font-mono text-[9px] text-white">
+                                {durLabel}
+                              </span>
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="line-clamp-2 text-[11px] leading-tight font-semibold">
+                              {cand.title}
+                            </div>
+                            <div className="mt-0.5 truncate text-[10px] text-white/50">
+                              {cand.channel || 'YouTube'}
+                            </div>
+                          </div>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
         )}
       </AnimatePresence>
 
@@ -1523,32 +1656,235 @@ export function AmbientScreensaver(): React.JSX.Element {
 
           <div className="h-7 w-px bg-white/10" />
 
-          {/* Audio effect mode switcher */}
-          <div className="flex items-center gap-0.5 rounded-full border border-white/[0.1] bg-white/[0.04] p-0.5">
-            {SCREENSAVER_EFFECT_PRESETS.map((p) => {
-              const isActive = (state.audioEffect?.preset ?? 'normal') === p.id
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() =>
-                    window.api.playerSync.sendCommand({ type: 'setEffectPreset', preset: p.id })
-                  }
-                  className={`rounded-full border px-2.5 py-1 text-[11px] leading-none font-medium transition-all duration-200 ${
-                    isActive
-                      ? p.activeClass
-                      : 'border-transparent text-white/60 hover:bg-white/[0.08] hover:text-white'
-                  }`}
-                >
-                  {p.label}
-                </button>
-              )
-            })}
-            {state.audioEffect?.preset === 'custom' && (
-              <span className="rounded-full border border-sky-400/50 bg-sky-500/20 px-2 py-1 font-mono text-[10px] leading-none text-sky-200">
-                {speed.toFixed(2)}x
-              </span>
-            )}
+          {/* Audio effect mode switcher + EQ/FX popover button */}
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-0.5 rounded-full border border-white/[0.1] bg-white/[0.04] p-0.5">
+              {SCREENSAVER_EFFECT_PRESETS.map((p) => {
+                const isActive = (state.audioEffect?.preset ?? 'normal') === p.id
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() =>
+                      window.api.playerSync.sendCommand({ type: 'setEffectPreset', preset: p.id })
+                    }
+                    className={`rounded-full border px-2.5 py-1 text-[11px] leading-none font-medium transition-all duration-200 ${
+                      isActive
+                        ? p.activeClass
+                        : 'border-transparent text-white/60 hover:bg-white/[0.08] hover:text-white'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                )
+              })}
+              {state.audioEffect?.preset === 'custom' && (
+                <span className="rounded-full border border-sky-400/50 bg-sky-500/20 px-2 py-1 font-mono text-[10px] leading-none text-sky-200">
+                  {speed.toFixed(2)}x
+                </span>
+              )}
+            </div>
+
+            <div ref={fxPopoverRef} className="relative">
+              {(() => {
+                const eqActive = (state.eqPreset ?? 'flat') !== 'flat'
+                const sp8d = Boolean(state.spatial8D)
+                const anyActive = (state.audioEffect?.preset ?? 'normal') === 'custom' || eqActive || sp8d
+                const eqBands = state.eqBands ?? [0, 0, 0, 0, 0]
+                const eqLabels = ['60', '230', '910', '3.6k', '14k']
+                const reverbVal = state.audioEffect?.reverb ?? 0
+                return (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setFxOpen((v) => !v)}
+                      title="Эффекты, 8D звук и 5-полосный эквалайзер"
+                      aria-label="Эффекты и эквалайзер"
+                      className={`relative flex h-8 w-8 items-center justify-center rounded-xl border transition-all duration-200 ${
+                        anyActive
+                          ? 'border-white/30 bg-white/[0.16] text-white shadow-[0_0_16px_rgba(255,255,255,0.2)]'
+                          : fxOpen
+                            ? 'border-white/25 bg-white/[0.14] text-white'
+                            : 'border-white/[0.1] bg-white/[0.05] text-white/75 hover:bg-white/[0.12] hover:text-white'
+                      }`}
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5" />
+                      {(eqActive || sp8d) && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-white ring-2 ring-[#0c0e16]"
+                        />
+                      )}
+                    </button>
+
+                    <AnimatePresence>
+                      {fxOpen && (
+                        <motion.div
+                          initial={{ opacity: 0, y: 12, scale: 0.95 }}
+                          animate={{ opacity: 1, y: 0, scale: 1 }}
+                          exit={{ opacity: 0, y: 8, scale: 0.95 }}
+                          transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+                          className="absolute right-0 bottom-full z-50 mb-4 w-[312px] rounded-2xl border border-white/[0.14] bg-[rgba(12,14,22,0.94)] p-4 text-zinc-100 shadow-[0_24px_60px_-8px_rgba(0,0,0,0.88),inset_0_1px_0_rgba(255,255,255,0.12)] backdrop-blur-2xl"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-0.5 rounded-lg border border-white/[0.08] bg-white/[0.04] p-0.5">
+                              <button
+                                type="button"
+                                onClick={() => setFxTab('effects')}
+                                className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                                  fxTab === 'effects'
+                                    ? 'bg-white/[0.14] text-white'
+                                    : 'text-zinc-400 hover:text-zinc-200'
+                                }`}
+                              >
+                                Эффекты
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setFxTab('eq')}
+                                className={`flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                                  fxTab === 'eq'
+                                    ? 'bg-white/[0.14] text-white'
+                                    : 'text-zinc-400 hover:text-zinc-200'
+                                }`}
+                              >
+                                <span>Эквалайзер</span>
+                                {eqActive && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />}
+                              </button>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                window.api.playerSync.sendCommand({
+                                  type: fxTab === 'effects' ? 'resetEffect' : 'resetEq'
+                                })
+                              }
+                              className="flex items-center gap-1 rounded-md px-1.5 py-1 text-[10.5px] font-medium text-zinc-400 hover:bg-white/[0.08] hover:text-white"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              <span>Сброс</span>
+                            </button>
+                          </div>
+
+                          {fxTab === 'effects' ? (
+                            <div className="mt-4 space-y-3.5 text-[11px]">
+                              <div>
+                                <div className="mb-1.5 flex justify-between text-zinc-300">
+                                  <span>Скорость / Тон</span>
+                                  <span className="font-mono text-white">{speed.toFixed(2)}x</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={0.7}
+                                  max={1.4}
+                                  step={0.01}
+                                  value={speed}
+                                  onChange={(e) =>
+                                    window.api.playerSync.sendCommand({
+                                      type: 'setEffectParams',
+                                      speed: Number(e.target.value),
+                                      reverb: reverbVal
+                                    })
+                                  }
+                                  className="sw-range w-full"
+                                />
+                              </div>
+                              <div>
+                                <div className="mb-1.5 flex justify-between text-zinc-300">
+                                  <span>Глубина Reverb</span>
+                                  <span className="font-mono text-white">{Math.round(reverbVal)}%</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={0}
+                                  max={80}
+                                  step={1}
+                                  value={reverbVal}
+                                  onChange={(e) =>
+                                    window.api.playerSync.sendCommand({
+                                      type: 'setEffectParams',
+                                      speed,
+                                      reverb: Number(e.target.value)
+                                    })
+                                  }
+                                  className="sw-range w-full"
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  window.api.playerSync.sendCommand({ type: 'toggleSpatial8D' })
+                                }
+                                className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-xs font-semibold transition-all ${
+                                  sp8d
+                                    ? 'border-sky-400/55 bg-sky-500/20 text-sky-100'
+                                    : 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.09]'
+                                }`}
+                              >
+                                <span className="flex items-center gap-2">
+                                  <Headphones className="h-3.5 w-3.5" />
+                                  <span>8D Пространственный звук</span>
+                                </span>
+                                <span className="text-[10px] uppercase">{sp8d ? 'Вкл' : 'Выкл'}</span>
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="mt-4 space-y-3">
+                              <div className="flex flex-wrap gap-1">
+                                {EQ_PRESETS.map((p) => (
+                                  <button
+                                    key={p.id}
+                                    type="button"
+                                    onClick={() =>
+                                      window.api.playerSync.sendCommand({
+                                        type: 'setEqPreset',
+                                        presetId: p.id
+                                      })
+                                    }
+                                    className={`rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                                      (state.eqPreset ?? 'flat') === p.id
+                                        ? 'border-white/30 bg-white/[0.16] text-white'
+                                        : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:text-zinc-200'
+                                    }`}
+                                  >
+                                    {p.label}
+                                  </button>
+                                ))}
+                              </div>
+                              <div className="grid grid-cols-5 gap-2 pt-1">
+                                {eqBands.map((db, idx) => (
+                                  <div key={eqLabels[idx]} className="flex flex-col items-center gap-1.5">
+                                    <span className="font-mono text-[9.5px] text-zinc-300">
+                                      {db > 0 ? `+${db}` : db}
+                                    </span>
+                                    <input
+                                      type="range"
+                                      min={-10}
+                                      max={10}
+                                      step={0.5}
+                                      value={db}
+                                      onChange={(e) =>
+                                        window.api.playerSync.sendCommand({
+                                          type: 'setEqBand',
+                                          index: idx,
+                                          db: Number(e.target.value)
+                                        })
+                                      }
+                                      className="sw-range h-20 w-5 [writing-mode:vertical-lr] [direction:rtl]"
+                                    />
+                                    <span className="text-[9.5px] text-zinc-500">{eqLabels[idx]}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </>
+                )
+              })()}
+            </div>
           </div>
 
           <div className="h-7 w-px bg-white/10" />

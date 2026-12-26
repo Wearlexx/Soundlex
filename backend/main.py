@@ -243,6 +243,7 @@ class FindMusicVideoRequest(BaseModel):
     artist: str = ""
     source_url: str | None = None
     exclude_ids: list[str] = []
+    preferred_video_id: str | None = None
     force_refresh: bool = False
 
 
@@ -256,6 +257,7 @@ async def find_music_video(payload: FindMusicVideoRequest) -> dict:
             artist=payload.artist,
             source_url=payload.source_url,
             exclude_ids=payload.exclude_ids,
+            preferred_video_id=payload.preferred_video_id,
             force_refresh=payload.force_refresh,
         )
         if result.get("found") and result.get("video_id"):

@@ -170,7 +170,10 @@ export function App(): React.JSX.Element {
         repeat: s.repeat,
         ambientColor: s.ambientColor,
         sourceLabel: getTrackContextLabel(s.currentTrack, s.queueLabel),
-        audioEffect: s.audioEffect
+        audioEffect: s.audioEffect,
+        eqBands: s.eqBands,
+        eqPreset: s.eqPreset,
+        spatial8D: s.spatial8D
       })
     }
 
@@ -193,7 +196,10 @@ export function App(): React.JSX.Element {
         next.repeat !== prev.repeat ||
         next.ambientColor !== prev.ambientColor ||
         next.duration !== prev.duration ||
-        next.audioEffect !== prev.audioEffect
+        next.audioEffect !== prev.audioEffect ||
+        next.eqBands !== prev.eqBands ||
+        next.eqPreset !== prev.eqPreset ||
+        next.spatial8D !== prev.spatial8D
 
       if (importantChanged) {
         lastTimeSentAt = Date.now()
@@ -284,6 +290,18 @@ export function App(): React.JSX.Element {
           break
         case 'resetEffect':
           player.resetEffect()
+          break
+        case 'setEqBand':
+          player.setEqBand(cmd.index, cmd.db)
+          break
+        case 'setEqPreset':
+          player.setEqPreset(cmd.presetId)
+          break
+        case 'resetEq':
+          player.resetEq()
+          break
+        case 'toggleSpatial8D':
+          player.toggleSpatial8D()
           break
         case 'toggleFavorite':
           void useAppStore.getState().toggleTrackFavorite(cmd.trackId)

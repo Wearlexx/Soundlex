@@ -168,6 +168,9 @@ export interface PlayerSyncState {
   ambientColor: { r: number; g: number; b: number }
   sourceLabel: string
   audioEffect: AudioEffectState
+  eqBands?: number[]
+  eqPreset?: string
+  spatial8D?: boolean
 }
 
 export type PlayerCommand =
@@ -185,6 +188,10 @@ export type PlayerCommand =
   | { type: 'setEffectPreset'; preset: 'normal' | 'slowed' | 'nightcore' }
   | { type: 'setEffectParams'; speed?: number; reverb?: number }
   | { type: 'resetEffect' }
+  | { type: 'setEqBand'; index: number; db: number }
+  | { type: 'setEqPreset'; presetId: string }
+  | { type: 'resetEq' }
+  | { type: 'toggleSpatial8D' }
   | { type: 'openScreensaver' }
   | { type: 'openScreensaverWithVideo' }
   | { type: 'openScreensaverWithKaraoke' }
@@ -242,6 +249,15 @@ export interface MusicVideoResult {
   webpage_url?: string | null
   stream_url?: string | null
   message?: string | null
+  candidates?: VideoCandidate[]
+}
+
+export interface VideoCandidate {
+  video_id: string
+  title: string
+  channel?: string | null
+  duration?: number
+  thumbnail: string
 }
 
 export interface LyricLine {

@@ -13,7 +13,9 @@ from database import get_track, update_track_music_video
 from services.youtube_service import _base_ydl_opts
 
 _STREAM_CACHE_TTL_SEC = 9000  # 2.5 hours
+_CANDIDATES_CACHE_TTL_SEC = 3600  # 1 hour
 _stream_cache: dict[str, dict[str, Any]] = {}
+_candidates_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 _cache_lock = threading.Lock()
 
 _NOISE_PATTERNS = [
@@ -349,80 +351,33 @@ def find_and_resolve_music_video(
     artist: str = "",
     source_url: str | None = None,
     exclude_ids: list[str] | None = None,
+    preferred_video_id: str | None = None,
     force_refresh: bool = False,
 ) -> dict[str, Any]:
     settings = load_settings()
     proxy = settings.get("proxy") or None
     exclude_set = {str(v).strip() for v in (exclude_ids or []) if str(v).strip()}
+    cand_cache_key = f"{(artist or '').strip().lower()}||{(title or '').strip().lower()}"
 
-    # 1. Try cached music_video_id from SQLite when not explicitly cycling/refreshing
-    if track_id and not force_refresh and not exclude_set:
+    def _get_cached_candidates() -> list[dict[str, Any]]:
+        now = time.time()
+        with _cache_lock:
+            entry = _candidates_cache.get(cand_cache_key)
+            if entry and (now - entry[0]) < _CANDIDATES_CACHE_TTL_SEC:
+                return [dict(c) for c in entry[1]]
+        return []
+
+    def _set_cached_candidates(items: list[dict[str, Any]]) -> None:
+        if not items:
+            return
+        with _cache_lock:
+            _candidates_cache[cand_cache_key] = (time.time(), [dict(c) for c in items])
+
+    # 0. Explicit clip selection from the left picker mini-window
+    pref_id = (preferred_video_id or "").strip()
+    if pref_id and _YT_ID_RE.match(pref_id):
         try:
-            row = get_track(int(track_id))
-            cached_vid = (row or {}).get("music_video_id")
-            if cached_vid and _YT_ID_RE.match(str(cached_vid)):
-                stream = _extract_video_stream(str(cached_vid), proxy=proxy)
-                return {
-                    "found": True,
-                    "video_id": stream["video_id"],
-                    "title": stream["title"],
-                    "channel": stream["channel"],
-                    "duration": stream["duration"],
-                    "webpage_url": stream["webpage_url"],
-                }
-        except Exception:
-            pass
-
-    # 2. Search YouTube for official music video
-    query = clean_video_search_query(title, artist)
-    clean_t = _clean_title_only(title)
-    clean_a = _clean_artist_only(artist)
-    if not query:
-        return {"found": False, "message": "Недостаточно данных для поиска клипа"}
-
-    search_opts = _base_ydl_opts(proxy)
-    search_opts.update(
-        {
-            "extract_flat": "in_playlist",
-            "skip_download": True,
-            "retries": 1,
-        }
-    )
-
-    candidates: list[tuple[float, str, str]] = []
-    seen_ids: set[str] = set()
-
-    try:
-        with yt_dlp.YoutubeDL(search_opts) as ydl:
-            info = ydl.extract_info(f"ytsearch10:{query} official music video", download=False)
-        entries = (info or {}).get("entries") or []
-        for entry in entries:
-            if not entry:
-                continue
-            vid = str(entry.get("id") or extract_youtube_video_id(entry.get("url")) or "").strip()
-            if not _YT_ID_RE.match(vid) or vid in exclude_set or vid in seen_ids:
-                continue
-            seen_ids.add(vid)
-            sc = _score_candidate(entry, clean_t, clean_a, raw_title=title)
-            if sc >= 25.0:
-                candidates.append((sc, vid, str(entry.get("title") or "")))
-    except Exception:
-        pass
-
-    # 3. Include original YouTube source_url as fallback if not excluded
-    source_vid = extract_youtube_video_id(source_url)
-    if source_vid and source_vid not in exclude_set and source_vid not in seen_ids:
-        candidates.append((12.0, source_vid, title))
-
-    if not candidates:
-        return {"found": False, "message": "Официальный клип для этого трека не найден"}
-
-    candidates.sort(key=lambda item: item[0], reverse=True)
-
-    # 4. Try top 3 candidates until one yields a direct playable HTTP(S) MP4/WebM stream
-    for _score, vid, _cand_title in candidates[:3]:
-        try:
-            stream = _extract_video_stream(vid, proxy=proxy)
+            stream = _extract_video_stream(pref_id, proxy=proxy)
             if track_id:
                 try:
                     update_track_music_video(int(track_id), stream["video_id"], stream["title"])
@@ -435,8 +390,130 @@ def find_and_resolve_music_video(
                 "channel": stream["channel"],
                 "duration": stream["duration"],
                 "webpage_url": stream["webpage_url"],
+                "candidates": _get_cached_candidates(),
+            }
+        except Exception:
+            pass
+
+    # 1. Try cached music_video_id from SQLite when not explicitly cycling/refreshing
+    cached_cands = _get_cached_candidates()
+    if track_id and not force_refresh and not exclude_set and cached_cands:
+        try:
+            row = get_track(int(track_id))
+            cached_vid = (row or {}).get("music_video_id")
+            if cached_vid and _YT_ID_RE.match(str(cached_vid)):
+                stream = _extract_video_stream(str(cached_vid), proxy=proxy)
+                return {
+                    "found": True,
+                    "video_id": stream["video_id"],
+                    "title": stream["title"],
+                    "channel": stream["channel"],
+                    "duration": stream["duration"],
+                    "webpage_url": stream["webpage_url"],
+                    "candidates": cached_cands,
+                }
+        except Exception:
+            pass
+
+    # 2. Search YouTube for official music video candidates
+    query = clean_video_search_query(title, artist)
+    clean_t = _clean_title_only(title)
+    clean_a = _clean_artist_only(artist)
+    if not query:
+        return {"found": False, "message": "Недостаточно данных для поиска клипа", "candidates": []}
+
+    search_opts = _base_ydl_opts(proxy)
+    search_opts.update(
+        {
+            "extract_flat": "in_playlist",
+            "skip_download": True,
+            "retries": 1,
+        }
+    )
+
+    scored_entries: list[tuple[float, dict[str, Any]]] = []
+    seen_ids: set[str] = set()
+
+    try:
+        with yt_dlp.YoutubeDL(search_opts) as ydl:
+            info = ydl.extract_info(f"ytsearch10:{query} official music video", download=False)
+        entries = (info or {}).get("entries") or []
+        for entry in entries:
+            if not entry:
+                continue
+            vid = str(entry.get("id") or extract_youtube_video_id(entry.get("url")) or "").strip()
+            if not _YT_ID_RE.match(vid) or vid in seen_ids:
+                continue
+            seen_ids.add(vid)
+            sc = _score_candidate(entry, clean_t, clean_a, raw_title=title)
+            if sc >= 15.0:
+                scored_entries.append(
+                    (
+                        sc,
+                        {
+                            "video_id": vid,
+                            "title": str(entry.get("title") or "YouTube Video"),
+                            "channel": str(entry.get("channel") or entry.get("uploader") or ""),
+                            "duration": float(entry.get("duration") or 0),
+                            "thumbnail": f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
+                        },
+                    )
+                )
+    except Exception:
+        pass
+
+    # 3. Include original YouTube source_url as fallback
+    source_vid = extract_youtube_video_id(source_url)
+    if source_vid and source_vid not in seen_ids:
+        scored_entries.append(
+            (
+                12.0,
+                {
+                    "video_id": source_vid,
+                    "title": title,
+                    "channel": artist,
+                    "duration": 0.0,
+                    "thumbnail": f"https://i.ytimg.com/vi/{source_vid}/mqdefault.jpg",
+                },
+            )
+        )
+
+    scored_entries.sort(key=lambda item: item[0], reverse=True)
+    candidate_list = [item[1] for item in scored_entries[:6]]
+    if candidate_list:
+        _set_cached_candidates(candidate_list)
+
+    playable_candidates = [c for c in candidate_list if c["video_id"] not in exclude_set]
+    if not playable_candidates:
+        return {
+            "found": False,
+            "message": "Официальный клип для этого трека не найден",
+            "candidates": candidate_list,
+        }
+
+    # 4. Try top candidates until one yields a direct playable HTTP(S) MP4/WebM stream
+    for cand in playable_candidates[:3]:
+        try:
+            stream = _extract_video_stream(cand["video_id"], proxy=proxy)
+            if track_id:
+                try:
+                    update_track_music_video(int(track_id), stream["video_id"], stream["title"])
+                except Exception:
+                    pass
+            return {
+                "found": True,
+                "video_id": stream["video_id"],
+                "title": stream["title"],
+                "channel": stream["channel"],
+                "duration": stream["duration"],
+                "webpage_url": stream["webpage_url"],
+                "candidates": candidate_list,
             }
         except Exception:
             continue
 
-    return {"found": False, "message": "Не удалось загрузить поток клипа с YouTube"}
+    return {
+        "found": False,
+        "message": "Не удалось загрузить поток клипа с YouTube",
+        "candidates": candidate_list,
+    }
