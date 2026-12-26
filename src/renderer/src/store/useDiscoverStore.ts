@@ -3,6 +3,7 @@ import type { DiscoverPlaylist, DiscoverSource, DiscoverTrack, Track } from '@sh
 import { useAppStore } from '@renderer/store/useAppStore'
 import { useImportStore } from '@renderer/store/useImportStore'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
+import { getOnlineApiBase } from '@renderer/services/cloudApi'
 
 export const DISCOVER_MOODS: Array<{ id: string; label: string }> = [
   { id: 'personal', label: 'Для тебя' },
@@ -74,9 +75,36 @@ let waveReqId = 0
 let mixesReqId = 0
 let plOpenReqId = 0
 
+async function getOnlineBase(): Promise<{ baseUrl: string; isCloud: boolean }> {
+  const localUrl = await getBackendUrl()
+  return getOnlineApiBase(localUrl)
+}
+
+function getLocalSeedPairs(): { seeds: Array<[string, string]>; topArtists: Array<[string, string]> } {
+  const tracks = useAppStore.getState().tracks
+  const seeds: Array<[string, string]> = []
+  const artistMap = new Map<string, { artist: string; sampleTitle: string; count: number }>()
+  for (const t of tracks) {
+    const a = (t.artist || '').trim()
+    const ti = (t.title || '').trim()
+    if (!a || !ti || a.toLowerCase() === 'unknown artist') continue
+    if (seeds.length < 3) seeds.push([a, ti])
+    const key = a.toLowerCase()
+    const prev = artistMap.get(key)
+    if (prev) prev.count += 1
+    else artistMap.set(key, { artist: a, sampleTitle: ti, count: 1 })
+  }
+  const topArtists = Array.from(artistMap.values())
+    .sort((x, y) => y.count - x.count)
+    .slice(0, 3)
+    .map((x) => [x.artist, x.sampleTitle] as [string, string])
+  return { seeds, topArtists }
+}
+
 interface DiscoverState {
   query: string
   source: DiscoverSource
+  cloudOnline: boolean
   searchResults: DiscoverTrack[]
   searching: boolean
   searchError: string | null
@@ -126,7 +154,7 @@ interface DiscoverState {
 async function fetchPlaylistFullTracks(pl: DiscoverPlaylist): Promise<DiscoverTrack[]> {
   if (pl.tracks && pl.tracks.length > 0) return pl.tracks
   if (!pl.owner_uid || !pl.playlist_kind) return []
-  const base = await getBackendUrl()
+  const { baseUrl: base } = await getOnlineBase()
   const res = await fetch(
     `${base}/api/discover/playlist-tracks?owner=${encodeURIComponent(pl.owner_uid)}&kind=${encodeURIComponent(pl.playlist_kind)}`
   )
@@ -138,6 +166,7 @@ async function fetchPlaylistFullTracks(pl: DiscoverPlaylist): Promise<DiscoverTr
 export const useDiscoverStore = create<DiscoverState>((set, get) => ({
   query: '',
   source: 'yandex',
+  cloudOnline: false,
   searchResults: [],
   searching: false,
   searchError: null,
@@ -225,7 +254,8 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
 
     set({ searching: true, searchError: null })
     try {
-      const base = await getBackendUrl()
+      const { baseUrl: base, isCloud } = await getOnlineBase()
+      set({ cloudOnline: isCloud })
       const res = await fetch(
         `${base}/api/discover/search?q=${encodeURIComponent(q)}&source=${encodeURIComponent(source)}&limit=24`,
         { signal: ctrl.signal }
@@ -271,7 +301,8 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
 
     set({ playlistSearching: true })
     try {
-      const base = await getBackendUrl()
+      const { baseUrl: base, isCloud } = await getOnlineBase()
+      set({ cloudOnline: isCloud })
       const res = await fetch(
         `${base}/api/discover/search-playlists?q=${encodeURIComponent(q)}&limit=12`,
         { signal: ctrl.signal }
@@ -296,7 +327,8 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
     const region = regionOverride ?? get().chartRegion
     set({ chartRegion: region, chartsLoading: true })
     try {
-      const base = await getBackendUrl()
+      const { baseUrl: base, isCloud } = await getOnlineBase()
+      set({ cloudOnline: isCloud })
       const res = await fetch(`${base}/api/discover/charts?region=${region}&limit=30`)
       if (!res.ok) throw new Error('Не удалось загрузить чарт')
       const data = (await res.json()) as { tracks?: DiscoverTrack[] }
@@ -325,11 +357,13 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
       waveBasedOn: mood !== prevMood ? [] : get().waveBasedOn
     })
     try {
-      const base = await getBackendUrl()
+      const { baseUrl: base, isCloud } = await getOnlineBase()
+      set({ cloudOnline: isCloud })
+      const { seeds } = isCloud && mood === 'personal' ? getLocalSeedPairs() : { seeds: [] }
       const res = await fetch(`${base}/api/discover/recommendations`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mood, limit: 24, force_refresh: forceRefresh }),
+        body: JSON.stringify({ mood, limit: 24, force_refresh: forceRefresh, seeds }),
         signal: ctrl.signal
       })
       if (myReqId !== waveReqId) return
@@ -351,8 +385,19 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
     const myReqId = ++mixesReqId
     set({ mixesLoading: true })
     try {
-      const base = await getBackendUrl()
-      const res = await fetch(`${base}/api/discover/mixes?force=${forceRefresh ? 1 : 0}`)
+      const { baseUrl: base, isCloud } = await getOnlineBase()
+      set({ cloudOnline: isCloud })
+      let res: Response
+      if (isCloud) {
+        const { topArtists, seeds } = getLocalSeedPairs()
+        res = await fetch(`${base}/api/discover/mixes`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ force: forceRefresh, top_artists: topArtists, seeds })
+        })
+      } else {
+        res = await fetch(`${base}/api/discover/mixes?force=${forceRefresh ? 1 : 0}`)
+      }
       if (myReqId !== mixesReqId) return
       if (!res.ok) throw new Error('Не удалось загрузить миксы')
       const data = (await res.json()) as { playlists?: DiscoverPlaylist[] }

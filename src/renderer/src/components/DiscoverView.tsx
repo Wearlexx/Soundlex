@@ -290,6 +290,7 @@ function DiscoverTrackRow({
 export function DiscoverView(): React.JSX.Element {
   const query = useDiscoverStore((s) => s.query)
   const source = useDiscoverStore((s) => s.source)
+  const cloudOnline = useDiscoverStore((s) => s.cloudOnline)
   const searchResults = useDiscoverStore((s) => s.searchResults)
   const searching = useDiscoverStore((s) => s.searching)
   const searchError = useDiscoverStore((s) => s.searchError)
@@ -459,9 +460,17 @@ export function DiscoverView(): React.JSX.Element {
       {/* Header + Search Bar */}
       <div className="space-y-3">
         <div>
-          <div className="mb-1 inline-flex items-center gap-1.5 rounded-full border border-violet-400/30 bg-violet-500/15 px-2.5 py-0.5 text-[10px] font-medium tracking-wide text-violet-200 uppercase">
-            <Compass className="h-3 w-3" />
-            Онлайн-музыка
+          <div className="mb-1 flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-violet-400/30 bg-violet-500/15 px-2.5 py-0.5 text-[10px] font-medium tracking-wide text-violet-200 uppercase">
+              <Compass className="h-3 w-3" />
+              Онлайн-музыка
+            </div>
+            {cloudOnline && (
+              <div className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                Cloud DE • Без VPN
+              </div>
+            )}
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-white">Обзор и поиск</h1>
           <p className="mt-0.5 text-xs text-zinc-400">
@@ -511,9 +520,9 @@ export function DiscoverView(): React.JSX.Element {
                   : 'border-white/[0.07] bg-white/[0.03] text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-200'
               }`}
             >
-              {src.fast && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />}
+              {(src.fast || cloudOnline) && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />}
               <span>{src.label}</span>
-              {src.vpnHint && (
+              {src.vpnHint && !cloudOnline && (
                 <span className="rounded bg-white/10 px-1 py-[1px] font-mono text-[8px] font-bold text-amber-300/90 uppercase">
                   VPN
                 </span>

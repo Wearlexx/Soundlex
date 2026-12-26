@@ -25,6 +25,7 @@ import type { LyricsResult, MusicVideoResult, PlayerSyncState, ThemeConfig, Trac
 import { KaraokeOverlay } from '@renderer/components/KaraokeOverlay'
 import { SeekBar } from '@renderer/components/SeekBar'
 import { rgbToCss } from '@renderer/utils/colorExtractor'
+import { getOnlineApiBase } from '@renderer/services/cloudApi'
 import {
   formatClockTime,
   formatRussianDate,
@@ -281,7 +282,8 @@ export function AmbientScreensaver(): React.JSX.Element {
 
     const run = async (): Promise<void> => {
       try {
-        const baseUrl = await window.api.backend.getUrl()
+        const localUrl = await window.api.backend.getUrl()
+        const { baseUrl } = await getOnlineApiBase(localUrl)
         const resp = await fetch(`${baseUrl}/api/lyrics/find`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -361,7 +363,8 @@ export function AmbientScreensaver(): React.JSX.Element {
 
     const run = async (): Promise<void> => {
       try {
-        const baseUrl = await window.api.backend.getUrl()
+        const localUrl = await window.api.backend.getUrl()
+        const { baseUrl } = await getOnlineApiBase(localUrl)
         const resp = await fetch(`${baseUrl}/api/music-video/find`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -382,7 +385,10 @@ export function AmbientScreensaver(): React.JSX.Element {
         const data = (await resp.json()) as MusicVideoResult
         if (!active) return
         if (data.found && data.stream_url) {
-          setVideoInfo(data)
+          const fullStreamUrl = data.stream_url.startsWith('http')
+            ? data.stream_url
+            : `${baseUrl}${data.stream_url}`
+          setVideoInfo({ ...data, stream_url: fullStreamUrl })
           setVideoError(null)
         } else {
           setVideoInfo(null)

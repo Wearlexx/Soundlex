@@ -19,6 +19,7 @@ import {
   type RgbColor
 } from '@renderer/utils/colorExtractor'
 import { getTrackAudioUrl, toMediaUrl } from '@renderer/utils/format'
+import { getOnlineApiBase } from '@renderer/services/cloudApi'
 
 export type RepeatMode = 'off' | 'all' | 'one'
 
@@ -518,10 +519,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
         source_url?: string | null
         ym_id?: string | null
       }
-      const base =
+      const localBase =
         typeof window !== 'undefined' && window.api?.backend?.getUrl
           ? await window.api.backend.getUrl()
           : 'http://127.0.0.1:18473'
+      const { baseUrl: base } = await getOnlineApiBase(localBase)
       const res = await fetch(`${base}/api/discover/resolve-stream`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -647,10 +649,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
           ym_id?: string | null
         }
         void (async () => {
-          const base =
+          const localBase =
             typeof window !== 'undefined' && window.api?.backend?.getUrl
               ? await window.api.backend.getUrl()
               : 'http://127.0.0.1:18473'
+          const { baseUrl: base } = await getOnlineApiBase(localBase)
           void fetch(`${base}/api/discover/prefetch`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },

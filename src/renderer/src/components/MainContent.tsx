@@ -64,6 +64,12 @@ import { useImportStore } from '@renderer/store/useImportStore'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
 import { useRoomStore } from '@renderer/store/useRoomStore'
 import { THEME_PRESETS, useThemeStore } from '@renderer/store/useThemeStore'
+import {
+  checkCloudHealth,
+  isCloudApiEnabled,
+  setCloudApiEnabled,
+  type CloudHealthStatus
+} from '@renderer/services/cloudApi'
 import { formatDuration, formatTotalDuration, toMediaUrl } from '@renderer/utils/format'
 
 const TRACK_ROW_HEIGHT = 60
@@ -1010,7 +1016,19 @@ function SettingsView(): React.JSX.Element {
   })
   const [obsTheme, setObsTheme] = useState<'glass' | 'minimal' | 'compact'>('glass')
   const [obsHidePaused, setObsHidePaused] = useState(false)
+  const [cloudEnabled, setCloudEnabled] = useState(() => isCloudApiEnabled())
+  const [cloudHealth, setCloudHealth] = useState<CloudHealthStatus | null>(null)
   const backendUrl = useImportStore((s) => s.backendUrl)
+
+  useEffect(() => {
+    let active = true
+    void checkCloudHealth(true).then((st) => {
+      if (active) setCloudHealth(st)
+    })
+    return () => {
+      active = false
+    }
+  }, [cloudEnabled])
 
   useEffect(() => {
     let active = true
@@ -1571,6 +1589,59 @@ function SettingsView(): React.JSX.Element {
           <span
             className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
               ambientGlowEnabled ? 'translate-x-5' : 'translate-x-0'
+            }`}
+          />
+        </button>
+      </div>
+
+      {/* Cloud API (DE) Toggle Card */}
+      <div className="glass-card flex items-center justify-between gap-3 rounded-2xl p-5">
+        <div className="flex items-start gap-3.5">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15">
+            <Globe className="h-5 w-5 text-emerald-400" />
+          </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-semibold text-white">
+                Облачный сервер Soundlex (Германия)
+              </span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                  !cloudEnabled
+                    ? 'bg-white/10 text-zinc-400'
+                    : cloudHealth?.online
+                      ? 'bg-emerald-500/15 text-emerald-300'
+                      : 'bg-amber-500/15 text-amber-300'
+                }`}
+              >
+                {!cloudEnabled
+                  ? 'Выключено'
+                  : cloudHealth?.online
+                    ? `Онлайн • ${cloudHealth.region || 'DE'}${cloudHealth.latencyMs ? ` • ${cloudHealth.latencyMs} мс` : ''}`
+                    : 'Офлайн — локальный движок'}
+              </span>
+            </div>
+            <div className="mt-0.5 text-xs text-zinc-400">
+              Полные треки, SoundCloud/YouTube поиск, официальные клипы и тексты без VPN. При отключении используется локальный движок.
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={cloudEnabled}
+          onClick={() => {
+            const next = !cloudEnabled
+            setCloudApiEnabled(next)
+            setCloudEnabled(next)
+          }}
+          className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+            cloudEnabled ? 'bg-emerald-500' : 'bg-white/15'
+          }`}
+        >
+          <span
+            className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+              cloudEnabled ? 'translate-x-5' : 'translate-x-0'
             }`}
           />
         </button>

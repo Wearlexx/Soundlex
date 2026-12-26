@@ -106,7 +106,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
         tunnel_service.stop_tunnel()
 
 
-app = FastAPI(title="Soundlex Backend", version="0.8.0", lifespan=lifespan)
+app = FastAPI(title="Soundlex Backend", version="0.9.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
