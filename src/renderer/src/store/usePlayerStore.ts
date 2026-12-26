@@ -224,6 +224,7 @@ interface PlayerState {
   audioContext: AudioContext | null
   mediaSourceNode: MediaElementAudioSourceNode | null
   lastError: string | null
+  isCurrentTrackPreview: boolean
 
   playTrack: (track: Track, contextQueue?: Track[], contextLabel?: string | null) => void
   playQueue: (tracks: Track[], startIndex?: number, contextLabel?: string | null) => void
@@ -560,6 +561,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
           ? { ...s.currentTrack, source_url: resolvedUrl, duration: resolvedDuration }
           : null,
         duration: resolvedDuration,
+        isCurrentTrackPreview: Boolean(data.is_preview),
         queue: s.queue.map((q) =>
           q.id === track.id ? { ...q, source_url: resolvedUrl, duration: resolvedDuration } : q
         )
@@ -611,7 +613,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       loopA: null,
       loopB: null,
       isPlaying: autoPlay,
-      lastError: null
+      lastError: null,
+      isCurrentTrackPreview: false
     })
 
     updateMediaSessionMetadata(track)
@@ -851,6 +854,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     audioContext: null,
     mediaSourceNode: null,
     lastError: null,
+    isCurrentTrackPreview: false,
 
     playTrack: (track, contextQueue, contextLabel) => {
       ensureEngineInitialized()

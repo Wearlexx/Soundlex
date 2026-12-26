@@ -81,73 +81,152 @@ def extract_youtube_video_id(url: str | None) -> str | None:
     return None
 
 
-def _score_candidate(entry: dict[str, Any], clean_title: str, clean_artist: str) -> float:
-    title = str(entry.get("title") or "").lower()
-    channel = str(entry.get("channel") or entry.get("uploader") or "").lower()
+def _norm(s: str) -> str:
+    return " ".join((s or "").lower().replace("ё", "е").strip().split())
+
+
+def _tokens(s: str) -> list[str]:
+    return [t for t in re.split(r"[^a-zA-Zа-яА-ЯёЁ0-9]+", _norm(s)) if len(t) >= 2]
+
+
+def _clean_title_only(title: str) -> str:
+    raw = title or ""
+    for pattern in _COMPILED_NOISE:
+        raw = pattern.sub(" ", raw)
+    return re.sub(r"\s{2,}", " ", raw).strip(" -–—|")
+
+
+def _clean_artist_only(artist: str) -> str:
+    raw = (artist or "").strip()
+    if raw.lower() in ("unknown artist", "неизвестный исполнитель", "various artists"):
+        return ""
+    return re.sub(r"\s*-\s*topic$", "", raw, flags=re.IGNORECASE).strip()
+
+
+def _score_candidate(
+    entry: dict[str, Any],
+    clean_title: str,
+    clean_artist: str,
+    raw_title: str = "",
+) -> float:
+    title = _norm(str(entry.get("title") or ""))
+    channel = _norm(str(entry.get("channel") or entry.get("uploader") or ""))
     dur = float(entry.get("duration") or 0)
+    raw_low = _norm(raw_title)
 
     score = 0.0
 
-    # Duration sanity: typical music videos are 45s - 12m
     if dur <= 0:
         score += 1.0
-    elif 45 <= dur <= 720:
-        score += 20.0
-    elif 30 <= dur <= 900:
-        score += 5.0
-    else:
-        score -= 50.0
-
-    # Reward real music videos & visualizers
-    for kw, pts in (
-        ("official music video", 42.0),
-        ("official video", 34.0),
-        ("music video", 26.0),
-        ("официальный клип", 36.0),
-        ("клип", 20.0),
-        ("official mv", 32.0),
-        (" m/v", 24.0),
-        ("visualizer", 18.0),
-        ("official visualizer", 24.0),
-    ):
-        if kw in title:
-            score += pts
-
-    # Penalize static audio / topic / lyric / loop uploads
-    for kw, pts in (
-        ("official audio", -30.0),
-        ("(audio)", -26.0),
-        ("[audio]", -26.0),
-        ("lyric video", -22.0),
-        ("lyrics", -18.0),
-        ("1 hour", -40.0),
-        ("10 hour", -50.0),
-        ("loop", -25.0),
-        ("karaoke", -30.0),
-        ("instrumental", -15.0),
-        ("reaction", -35.0),
-        ("cover", -16.0),
-        ("live", -6.0),
-        ("shorts", -25.0),
-    ):
-        if kw in title:
-            score += pts
-
-    if channel.endswith("- topic") or channel.endswith("topic"):
-        score -= 32.0
-    if "vevo" in channel:
+    elif 45 <= dur <= 600:
         score += 18.0
+    elif 30 <= dur <= 780:
+        score += 4.0
+    else:
+        score -= 60.0
 
-    # Keyword overlap with requested track
-    t_tokens = [tok for tok in re.split(r"[^a-zA-Zа-яА-ЯёЁ0-9]+", clean_title.lower()) if len(tok) >= 2]
-    for tok in t_tokens[:6]:
-        if tok in title:
-            score += 4.5
-    if clean_artist:
-        a_tokens = [tok for tok in re.split(r"[^a-zA-Zа-яА-ЯёЁ0-9]+", clean_artist.lower()) if len(tok) >= 2]
-        for tok in a_tokens[:4]:
-            if tok in title or tok in channel:
-                score += 4.0
+    title_words = set(_tokens(title))
+    channel_words = set(_tokens(channel))
+    title_compact = re.sub(r"[^a-zа-я0-9]+", "", title)
+    channel_compact = re.sub(r"[^a-zа-я0-9]+", "", channel.replace(" - topic", ""))
+    stop = {"the", "of", "and", "feat", "ft", "official", "video", "music"}
+
+    # Strict artist gate: never accept another artist's video
+    primary_artist = re.split(r"\s*(?:,|&|\bfeat\.?|\bft\.?)\s*", clean_artist or "", maxsplit=1, flags=re.IGNORECASE)[0]
+    a_tokens = [t for t in _tokens(primary_artist) if t not in stop] or _tokens(primary_artist)
+    if a_tokens:
+        a_compact = re.sub(r"[^a-zа-я0-9]+", "", _norm(primary_artist))
+        matched_a = [tok for tok in a_tokens if tok in title_words or tok in channel_words]
+        compact_hit = bool(a_compact) and (a_compact in title_compact or a_compact in channel_compact)
+        if not matched_a and not compact_hit:
+            return -100.0
+        if bool(a_compact) and a_compact in channel_compact:
+            score += 26.0
+        score += 6.0 * min(3, len(matched_a))
+
+    # Strict title gate
+    t_tokens = _tokens(clean_title)
+    if t_tokens:
+        t_norm = _norm(clean_title)
+        matched_t = sum(1 for tok in t_tokens if tok in title_words)
+        ratio = matched_t / len(t_tokens)
+        if t_norm and t_norm in title:
+            score += 26.0
+        elif ratio >= 0.5:
+            score += 16.0 * ratio
+        else:
+            return -100.0
+
+    for kw, pts in (
+        ("official music video", 44.0),
+        ("официальный клип", 42.0),
+        ("official video", 36.0),
+        ("official mv", 34.0),
+        ("music video", 24.0),
+        ("клип", 18.0),
+        ("official visualizer", 22.0),
+        ("visualizer", 14.0),
+        (" m/v", 22.0),
+    ):
+        if kw in title:
+            score += pts
+
+    if "vevo" in channel:
+        score += 22.0
+    if "official" in channel:
+        score += 12.0
+
+    junk: list[tuple[str, float]] = [
+        ("official audio", -36.0),
+        ("(audio)", -30.0),
+        ("[audio]", -30.0),
+        ("lyric video", -28.0),
+        ("lyrics", -24.0),
+        ("1 hour", -60.0),
+        ("10 hour", -70.0),
+        ("loop", -40.0),
+        ("karaoke", -55.0),
+        ("караоке", -55.0),
+        ("instrumental", -40.0),
+        ("минус", -40.0),
+        ("reaction", -65.0),
+        ("реакция", -65.0),
+        ("cover", -55.0),
+        ("кавер", -55.0),
+        ("amv", -65.0),
+        ("gmv", -65.0),
+        ("fan made", -55.0),
+        ("fan video", -55.0),
+        ("edit", -40.0),
+        ("roblox", -75.0),
+        ("minecraft", -75.0),
+        ("fortnite", -75.0),
+        ("tiktok", -45.0),
+        ("shorts", -45.0),
+        ("tutorial", -55.0),
+        ("разбор", -55.0),
+        ("piano", -55.0),
+        ("guitar", -55.0),
+        ("parody", -65.0),
+        ("пародия", -65.0),
+        ("teaser", -45.0),
+        ("тизер", -45.0),
+        ("trailer", -45.0),
+        ("трейлер", -45.0),
+        ("behind the scenes", -50.0),
+        ("mashup", -55.0),
+        ("live", -14.0),
+    ]
+    for kw, pts in junk:
+        if kw in title and kw not in raw_low:
+            score += pts
+
+    for kw, pts in (("slowed", -45.0), ("nightcore", -45.0), ("sped up", -45.0), ("remix", -35.0)):
+        if kw in title and kw not in raw_low:
+            score += pts
+
+    if channel.endswith("topic"):
+        score -= 40.0
 
     return score
 
@@ -296,6 +375,8 @@ def find_and_resolve_music_video(
 
     # 2. Search YouTube for official music video
     query = clean_video_search_query(title, artist)
+    clean_t = _clean_title_only(title)
+    clean_a = _clean_artist_only(artist)
     if not query:
         return {"found": False, "message": "Недостаточно данных для поиска клипа"}
 
@@ -313,7 +394,7 @@ def find_and_resolve_music_video(
 
     try:
         with yt_dlp.YoutubeDL(search_opts) as ydl:
-            info = ydl.extract_info(f"ytsearch6:{query} official music video", download=False)
+            info = ydl.extract_info(f"ytsearch10:{query} official music video", download=False)
         entries = (info or {}).get("entries") or []
         for entry in entries:
             if not entry:
@@ -322,8 +403,9 @@ def find_and_resolve_music_video(
             if not _YT_ID_RE.match(vid) or vid in exclude_set or vid in seen_ids:
                 continue
             seen_ids.add(vid)
-            sc = _score_candidate(entry, query, artist)
-            candidates.append((sc, vid, str(entry.get("title") or "")))
+            sc = _score_candidate(entry, clean_t, clean_a, raw_title=title)
+            if sc >= 25.0:
+                candidates.append((sc, vid, str(entry.get("title") or "")))
     except Exception:
         pass
 
@@ -333,7 +415,7 @@ def find_and_resolve_music_video(
         candidates.append((12.0, source_vid, title))
 
     if not candidates:
-        return {"found": False, "message": "Клип на YouTube не найден"}
+        return {"found": False, "message": "Официальный клип для этого трека не найден"}
 
     candidates.sort(key=lambda item: item[0], reverse=True)
 

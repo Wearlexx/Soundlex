@@ -24,6 +24,23 @@ exports.default = async function afterPack(context) {
     }
   }
 
+  // Prune unused Chromium locales (keep only en-US and ru)
+  try {
+    const localesDir = path.join(context.appOutDir, 'locales')
+    if (fs.existsSync(localesDir)) {
+      let removed = 0
+      for (const file of fs.readdirSync(localesDir)) {
+        if (!file.endsWith('.pak')) continue
+        if (file === 'en-US.pak' || file === 'ru.pak') continue
+        fs.unlinkSync(path.join(localesDir, file))
+        removed++
+      }
+      console.log(`[afterPack] Removed ${removed} unused Chromium locale files`)
+    }
+  } catch (err) {
+    console.warn('[afterPack] Locale pruning failed:', err)
+  }
+
   const exeData = fs.readFileSync(exePath)
   const exe = ResEdit.NtExecutable.from(exeData, { ignoreCert: true })
   const res = ResEdit.NtExecutableResource.from(exe)

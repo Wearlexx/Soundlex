@@ -1,6 +1,6 @@
 appId: com.soundlex.app
 productName: Soundlex
-compression: normal
+compression: maximum
 npmRebuild: false
 afterPack: build/afterPack.cjs
 directories:
@@ -27,6 +27,22 @@ extraResources:
       - "!venv/**"
       - "!**/__pycache__/**"
       - "!**/*.pyc"
+      - "!runtime/Lib/site-packages/av/**"
+      - "!runtime/Lib/site-packages/av.libs/**"
+      - "!runtime/Lib/site-packages/selenium/**"
+      - "!runtime/Lib/site-packages/pykakasi/**"
+      - "!runtime/Lib/site-packages/telethon/**"
+      - "!runtime/Lib/site-packages/pymongo/**"
+      - "!runtime/Lib/site-packages/bson/**"
+      - "!runtime/Lib/site-packages/gridfs/**"
+      - "!runtime/Lib/site-packages/redis/**"
+      - "!runtime/Lib/site-packages/trio/**"
+      - "!runtime/Lib/site-packages/pygments/**"
+      - "!runtime/Lib/site-packages/pip/**"
+      - "!runtime/Lib/site-packages/setuptools/**"
+      - "!runtime/Lib/site-packages/wheel/**"
+      - "!runtime/Lib/site-packages/**/tests/**"
+      - "!runtime/Lib/site-packages/**/test/**"
   - from: build/icon.png
     to: icon.png
 win:

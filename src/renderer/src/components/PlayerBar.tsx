@@ -42,6 +42,8 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
   const loopA = usePlayerStore((s) => s.loopA)
   const loopB = usePlayerStore((s) => s.loopB)
   const audioEffect = usePlayerStore((s) => s.audioEffect)
+  const isCurrentTrackPreview = usePlayerStore((s) => s.isCurrentTrackPreview)
+  const setActiveView = useAppStore((s) => s.setActiveView)
   const ambientColor = usePlayerStore((s) => s.ambientColor)
   const togglePlay = usePlayerStore((s) => s.togglePlay)
   const seek = usePlayerStore((s) => s.seek)
@@ -128,8 +130,18 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
             <div className="truncate text-[13.5px] font-semibold text-white">
               {currentTrack?.title ?? 'Нет активного трека'}
             </div>
-            <div className="mt-0.5 truncate text-[11.5px] text-zinc-400">
-              {currentTrack?.artist ?? 'Выберите трек из медиатеки'}
+            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11.5px] text-zinc-400">
+              <span className="truncate">{currentTrack?.artist ?? 'Выберите трек из медиатеки'}</span>
+              {isCurrentTrackPreview && (
+                <button
+                  type="button"
+                  onClick={() => setActiveView('settings')}
+                  title="Играет 30с превью. Нажмите, чтобы открыть Настройки (Яндекс Токен или прокси) для полных треков"
+                  className="shrink-0 rounded-full border border-amber-400/40 bg-amber-500/15 px-1.5 py-[1px] text-[9.5px] font-bold text-amber-300 transition-colors hover:bg-amber-500/30"
+                >
+                  Превью 30с
+                </button>
+              )}
             </div>
           </div>
 

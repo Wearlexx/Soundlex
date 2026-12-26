@@ -110,6 +110,10 @@ def parse_lrc(lrc_text: str | None) -> list[dict[str, Any]]:
     return result
 
 
+def _norm_lrc(s: str) -> str:
+    return " ".join((s or "").lower().replace("ё", "е").strip().split())
+
+
 def _score_lrclib_item(
     item: dict[str, Any],
     clean_title: str,
@@ -124,49 +128,54 @@ def _score_lrclib_item(
     plain = item.get("plainLyrics")
 
     if isinstance(synced, str) and synced.strip():
-        score += 100.0
+        score += 60.0
     elif isinstance(plain, str) and plain.strip():
-        score += 20.0
+        score += 15.0
     else:
         return -100.0
 
-    cand_title = str(item.get("trackName") or item.get("name") or "").lower()
-    cand_artist = str(item.get("artistName") or "").lower()
+    cand_title = _norm_lrc(str(item.get("trackName") or item.get("name") or ""))
+    cand_artist = _norm_lrc(str(item.get("artistName") or ""))
     cand_dur = float(item.get("duration") or 0)
 
-    t_low = clean_title.lower()
-    a_low = clean_artist.lower()
+    t_low = _norm_lrc(clean_title)
+    a_low = _norm_lrc(clean_artist)
 
-    if t_low and cand_title == t_low:
-        score += 28.0
-    elif t_low and (t_low in cand_title or cand_title in t_low):
-        score += 14.0
-
-    t_tokens = [tok for tok in re.split(r"[^a-zA-Zа-яА-ЯёЁ0-9]+", t_low) if len(tok) >= 2]
-    for tok in t_tokens[:6]:
-        if tok in cand_title:
-            score += 4.5
-
+    # Strict artist gate: never return another artist's lyrics
     if a_low:
-        if cand_artist == a_low:
-            score += 24.0
-        elif a_low in cand_artist or cand_artist in a_low:
-            score += 14.0
         a_tokens = [tok for tok in re.split(r"[^a-zA-Zа-яА-ЯёЁ0-9]+", a_low) if len(tok) >= 2]
-        for tok in a_tokens[:4]:
-            if tok in cand_artist:
-                score += 4.0
+        if cand_artist == a_low:
+            score += 32.0
+        elif a_low in cand_artist or (cand_artist and cand_artist in a_low):
+            score += 20.0
+        else:
+            overlap = [tok for tok in a_tokens if tok in cand_artist]
+            if not overlap:
+                return -100.0
+            score += 6.0 * min(3, len(overlap))
+
+    # Strict title gate
+    t_tokens = [tok for tok in re.split(r"[^a-zA-Zа-яА-ЯёЁ0-9]+", t_low) if len(tok) >= 2]
+    if t_low and cand_title == t_low:
+        score += 35.0
+    elif t_low and (t_low in cand_title or (cand_title and cand_title in t_low)):
+        score += 22.0
+    elif t_tokens:
+        matched = sum(1 for tok in t_tokens if tok in cand_title)
+        if matched == 0:
+            return -100.0
+        score += 4.5 * min(6, matched)
 
     if duration > 0 and cand_dur > 0:
         diff = abs(cand_dur - duration)
         if diff <= 3:
-            score += 16.0
+            score += 18.0
         elif diff <= 8:
             score += 10.0
         elif diff <= 20:
             score += 4.0
-        elif diff > 45:
-            score -= 14.0
+        elif diff > 35:
+            score -= 45.0
 
     return score
 
@@ -328,14 +337,16 @@ def find_lyrics(
         # 3b. Search fallback via /api/search
         has_synced_exact = any(isinstance(c.get("syncedLyrics"), str) and c["syncedLyrics"].strip() for c in candidates)
         if not has_synced_exact or exclude_set:
-            queries = []
+            search_params_list: list[dict[str, str]] = []
             if clean_a:
-                queries.append(f"{clean_a} {clean_t}")
-            queries.append(clean_t)
+                search_params_list.append({"track_name": clean_t, "artist_name": clean_a})
+                search_params_list.append({"q": f"{clean_a} {clean_t}"})
+            else:
+                search_params_list.append({"q": clean_t})
 
-            for q in queries:
+            for sp in search_params_list:
                 try:
-                    resp = client.get(f"{_LRCLIB_BASE}/search", params={"q": q})
+                    resp = client.get(f"{_LRCLIB_BASE}/search", params=sp)
                     if resp.status_code == 200:
                         arr = resp.json()
                         if isinstance(arr, list):
@@ -359,8 +370,8 @@ def find_lyrics(
         reverse=True,
     )
     best_score, best = scored[0]
-    if best_score <= 0:
-        return {"found": False, "synced": False, "lines": [], "message": "Текст песни не найден"}
+    if best_score < 40.0:
+        return {"found": False, "synced": False, "lines": [], "message": "Официальный текст песни не найден"}
 
     best_lrc = best.get("syncedLyrics") if isinstance(best.get("syncedLyrics"), str) else None
     best_plain = best.get("plainLyrics") if isinstance(best.get("plainLyrics"), str) else None
