@@ -6,7 +6,11 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from urllib.parse import unquote
+import httpx
 import yt_dlp
+
+_CLOUD_API_URL = "https://2-26-80-220.sslip.io"
 
 from services.ffmpeg_utils import embed_id3_tags, find_ffmpeg, get_audio_duration
 from services.image_utils import download_and_process_cover
@@ -317,6 +321,65 @@ def download_youtube_track(
             "cover_path": cover_path,
             "public_cover_url": thumb_url if isinstance(thumb_url, str) and thumb_url.startswith(("http://", "https://")) else None,
             "source_url": info.get("webpage_url") or url,
+        }
+    except Exception as direct_exc:
+        if proxy or _is_permanent_unavailable_error(direct_exc):
+            raise
+        # Cloud DE fallback for VPN-free MP3 downloads
+        if progress_cb:
+            progress_cb("Загрузка через облачный сервер DE...", 25.0)
+        payload: dict[str, Any] = {
+            "url": url if url.startswith(("http://", "https://")) else None,
+            "query": None if url.startswith(("http://", "https://")) else url,
+            "title": override_title or "",
+            "artist": override_artist or "",
+        }
+        with httpx.Client(timeout=httpx.Timeout(120.0, connect=8.0), follow_redirects=True) as client:
+            with client.stream("POST", f"{_CLOUD_API_URL}/api/cloud/download-audio", json=payload) as resp:
+                if resp.status_code != 200:
+                    raise direct_exc
+                hdr_title = unquote(resp.headers.get("x-track-title") or "").strip()
+                hdr_artist = unquote(resp.headers.get("x-track-artist") or "").strip()
+                try:
+                    hdr_dur = float(resp.headers.get("x-track-duration") or 0.0)
+                except ValueError:
+                    hdr_dur = 0.0
+                title = (override_title or hdr_title or "Untitled").strip() or "Untitled"
+                artist = (override_artist or hdr_artist or "Unknown Artist").strip() or "Unknown Artist"
+                album = (override_album or "YouTube").strip() or "YouTube"
+                file_stem = sanitize_filename(f"{artist} - {title}")
+                final_mp3 = out_dir / f"{file_stem}.mp3"
+                tmp_mp3 = tmp_dir / "cloud.mp3"
+                with tmp_mp3.open("wb") as fh:
+                    for chunk in resp.iter_bytes(chunk_size=65536):
+                        if chunk:
+                            fh.write(chunk)
+                if tmp_mp3.stat().st_size < 16384:
+                    raise direct_exc
+                shutil.move(str(tmp_mp3), str(final_mp3))
+
+        if progress_cb:
+            progress_cb("Обработка обложки 1:1..." if crop_cover_square else "Сохранение обложки...", 92.0)
+        cover_path = download_and_process_cover(
+            override_cover_url,
+            cache_key=url,
+            covers_dir=covers_dir,
+            crop_square=crop_cover_square,
+            proxy=proxy,
+        )
+        embed_id3_tags(str(final_mp3), title=title, artist=artist, album=album, cover_path=cover_path)
+        duration = get_audio_duration(str(final_mp3)) or hdr_dur
+        if progress_cb:
+            progress_cb("Готово", 100.0)
+        return {
+            "title": title,
+            "artist": artist,
+            "album": album,
+            "duration": duration,
+            "file_path": str(final_mp3),
+            "cover_path": cover_path,
+            "public_cover_url": override_cover_url if isinstance(override_cover_url, str) and override_cover_url.startswith(("http://", "https://")) else None,
+            "source_url": url,
         }
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)

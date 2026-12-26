@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  ThumbsDown,
   X
 } from 'lucide-react'
 import type { DiscoverPlaylist, DiscoverSource, DiscoverTrack } from '@shared/types'
@@ -165,6 +166,7 @@ function DiscoverTrackRow({
   const downloadingKeys = useDiscoverStore((s) => s.downloadingKeys)
   const playDiscoverTrack = useDiscoverStore((s) => s.playDiscoverTrack)
   const downloadDiscoverTrack = useDiscoverStore((s) => s.downloadDiscoverTrack)
+  const dislikeTrack = useDiscoverStore((s) => s.dislikeTrack)
   const setResolvingKey = useDiscoverStore((s) => s.setResolvingKey)
 
   const isCurrent =
@@ -282,6 +284,15 @@ function DiscoverTrackRow({
             )}
           </button>
         )}
+
+        <button
+          type="button"
+          onClick={() => dislikeTrack(item)}
+          title="Не предлагать этот трек"
+          className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.06] bg-white/[0.03] text-zinc-500 transition-colors hover:border-rose-400/35 hover:bg-rose-500/15 hover:text-rose-200"
+        >
+          <ThumbsDown className="h-3.5 w-3.5" />
+        </button>
       </div>
     </div>
   )
@@ -306,6 +317,8 @@ export function DiscoverView(): React.JSX.Element {
   const waveMood = useDiscoverStore((s) => s.waveMood)
   const waveBasedOn = useDiscoverStore((s) => s.waveBasedOn)
   const waveLoading = useDiscoverStore((s) => s.waveLoading)
+  const dislikedKeys = useDiscoverStore((s) => s.dislikedKeys)
+  const clearDislikes = useDiscoverStore((s) => s.clearDislikes)
 
   const mixes = useDiscoverStore((s) => s.mixes)
   const mixesLoading = useDiscoverStore((s) => s.mixesLoading)
@@ -647,6 +660,17 @@ export function DiscoverView(): React.JSX.Element {
                       ? `На основе: ${waveBasedOn.join(' • ')}`
                       : 'Подбираем треки по вашей истории и избранному'}
                 </p>
+                {dislikedKeys.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={clearDislikes}
+                    className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/30 px-2.5 py-0.5 text-[10px] font-medium text-zinc-300 transition-colors hover:bg-white/15 hover:text-white"
+                  >
+                    <span>Скрыто: {dislikedKeys.length}</span>
+                    <span>•</span>
+                    <span>Сбросить</span>
+                  </button>
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <button

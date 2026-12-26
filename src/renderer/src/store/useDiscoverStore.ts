@@ -101,10 +101,85 @@ function getLocalSeedPairs(): { seeds: Array<[string, string]>; topArtists: Arra
   return { seeds, topArtists }
 }
 
+const DISLIKES_STORAGE_KEY = 'soundlex.discoverDislikes'
+
+interface DislikeStore {
+  keys: string[]
+  artists: string[]
+}
+
+function readStoredDislikes(): DislikeStore {
+  try {
+    if (typeof localStorage === 'undefined') return { keys: [], artists: [] }
+    const raw = localStorage.getItem(DISLIKES_STORAGE_KEY)
+    if (!raw) return { keys: [], artists: [] }
+    const parsed = JSON.parse(raw) as Partial<DislikeStore>
+    return {
+      keys: Array.isArray(parsed.keys) ? parsed.keys.filter((x) => typeof x === 'string') : [],
+      artists: Array.isArray(parsed.artists) ? parsed.artists.filter((x) => typeof x === 'string') : []
+    }
+  } catch {
+    return { keys: [], artists: [] }
+  }
+}
+
+function writeStoredDislikes(data: DislikeStore): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(DISLIKES_STORAGE_KEY, JSON.stringify(data))
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function normArtist(s: string): string {
+  return (s || '').split(',')[0].toLowerCase().replace(/ё/g, 'е').trim().replace(/\s+/g, ' ')
+}
+
+interface TasteProfilePayload {
+  seeds: Array<[string, string]>
+  top_artists: Array<[string, string]>
+  dominant_mode: string
+  time_bucket: string
+}
+
+async function fetchLocalTasteProfile(): Promise<TasteProfilePayload> {
+  const fallback = getLocalSeedPairs()
+  const hour = new Date().getHours()
+  const timeBucket = hour >= 5 && hour <= 11 ? 'morning' : hour >= 12 && hour <= 17 ? 'day' : hour >= 18 && hour <= 22 ? 'evening' : 'night'
+  try {
+    const localUrl = await getBackendUrl()
+    const res = await fetch(`${localUrl}/api/discover/taste-profile`)
+    if (res.ok) {
+      const data = (await res.json()) as Partial<TasteProfilePayload>
+      return {
+        seeds: Array.isArray(data.seeds) && data.seeds.length > 0 ? data.seeds : fallback.seeds,
+        top_artists:
+          Array.isArray(data.top_artists) && data.top_artists.length > 0
+            ? data.top_artists
+            : fallback.topArtists,
+        dominant_mode: data.dominant_mode || 'Normal',
+        time_bucket: data.time_bucket || timeBucket
+      }
+    }
+  } catch {
+    // Fallback to in-memory library seeds
+  }
+  return {
+    seeds: fallback.seeds,
+    top_artists: fallback.topArtists,
+    dominant_mode: 'Normal',
+    time_bucket: timeBucket
+  }
+}
+
 interface DiscoverState {
   query: string
   source: DiscoverSource
   cloudOnline: boolean
+  dislikedKeys: string[]
+  dislikedArtists: string[]
   searchResults: DiscoverTrack[]
   searching: boolean
   searchError: string | null
@@ -148,6 +223,9 @@ interface DiscoverState {
     contextLabel?: string
   ) => void
   downloadDiscoverTrack: (item: DiscoverTrack) => Promise<void>
+  dislikeTrack: (item: DiscoverTrack) => void
+  dislikeArtist: (artist: string) => void
+  clearDislikes: () => void
   setResolvingKey: (key: string | null) => void
 }
 
@@ -167,6 +245,8 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
   query: '',
   source: 'yandex',
   cloudOnline: false,
+  dislikedKeys: readStoredDislikes().keys,
+  dislikedArtists: readStoredDislikes().artists,
   searchResults: [],
   searching: false,
   searchError: null,
@@ -359,11 +439,18 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
     try {
       const { baseUrl: base, isCloud } = await getOnlineBase()
       set({ cloudOnline: isCloud })
-      const { seeds } = isCloud && mood === 'personal' ? getLocalSeedPairs() : { seeds: [] }
+      const taste = await fetchLocalTasteProfile()
       const res = await fetch(`${base}/api/discover/recommendations`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mood, limit: 24, force_refresh: forceRefresh, seeds }),
+        body: JSON.stringify({
+          mood,
+          limit: 24,
+          force_refresh: forceRefresh,
+          seeds: mood === 'personal' ? taste.seeds : [],
+          disliked_keys: get().dislikedKeys,
+          disliked_artists: get().dislikedArtists
+        }),
         signal: ctrl.signal
       })
       if (myReqId !== waveReqId) return
@@ -387,17 +474,20 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
     try {
       const { baseUrl: base, isCloud } = await getOnlineBase()
       set({ cloudOnline: isCloud })
-      let res: Response
-      if (isCloud) {
-        const { topArtists, seeds } = getLocalSeedPairs()
-        res = await fetch(`${base}/api/discover/mixes`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ force: forceRefresh, top_artists: topArtists, seeds })
+      const taste = await fetchLocalTasteProfile()
+      const res = await fetch(`${base}/api/discover/mixes`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          force: forceRefresh,
+          top_artists: taste.top_artists,
+          seeds: taste.seeds,
+          dominant_mode: taste.dominant_mode,
+          time_bucket: taste.time_bucket,
+          disliked_keys: get().dislikedKeys,
+          disliked_artists: get().dislikedArtists
         })
-      } else {
-        res = await fetch(`${base}/api/discover/mixes?force=${forceRefresh ? 1 : 0}`)
-      }
+      })
       if (myReqId !== mixesReqId) return
       if (!res.ok) throw new Error('Не удалось загрузить миксы')
       const data = (await res.json()) as { playlists?: DiscoverPlaylist[] }
@@ -520,6 +610,57 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
         : [targetTrack]
     set({ resolvingKey: item.key })
     usePlayerStore.getState().playTrack(targetTrack, queue, contextLabel)
+  },
+
+  dislikeTrack: (item) => {
+    const prev = get().dislikedKeys
+    const nextKeys = prev.includes(item.key) ? prev : [...prev, item.key]
+    writeStoredDislikes({ keys: nextKeys, artists: get().dislikedArtists })
+    const keep = (t: DiscoverTrack): boolean => t.key !== item.key
+    set((s) => ({
+      dislikedKeys: nextKeys,
+      waveTracks: s.waveTracks.filter(keep),
+      charts: s.charts.filter(keep),
+      mixes: s.mixes.map((pl) => {
+        const nextTr = (pl.tracks ?? []).filter(keep)
+        return { ...pl, tracks: nextTr, track_count: nextTr.length }
+      }),
+      selectedPlaylist: s.selectedPlaylist
+        ? {
+            ...s.selectedPlaylist,
+            tracks: (s.selectedPlaylist.tracks ?? []).filter(keep),
+            track_count: (s.selectedPlaylist.tracks ?? []).filter(keep).length
+          }
+        : null
+    }))
+    useAppStore.getState().showToast(`«${item.title}» скрыт из рекомендаций`, 'info')
+  },
+
+  dislikeArtist: (artist) => {
+    const clean = normArtist(artist)
+    if (!clean) return
+    const prev = get().dislikedArtists
+    const nextArtists = prev.includes(clean) ? prev : [...prev, clean]
+    writeStoredDislikes({ keys: get().dislikedKeys, artists: nextArtists })
+    const keep = (t: DiscoverTrack): boolean => normArtist(t.artist) !== clean
+    set((s) => ({
+      dislikedArtists: nextArtists,
+      waveTracks: s.waveTracks.filter(keep),
+      charts: s.charts.filter(keep),
+      mixes: s.mixes.map((pl) => {
+        const nextTr = (pl.tracks ?? []).filter(keep)
+        return { ...pl, tracks: nextTr, track_count: nextTr.length }
+      })
+    }))
+    useAppStore.getState().showToast(`Исполнитель «${artist}» скрыт из рекомендаций`, 'info')
+  },
+
+  clearDislikes: () => {
+    writeStoredDislikes({ keys: [], artists: [] })
+    set({ dislikedKeys: [], dislikedArtists: [] })
+    useAppStore.getState().showToast('Список скрытых треков очищен', 'success')
+    void get().loadWave(get().waveMood, true)
+    void get().loadMixes(true)
   },
 
   downloadDiscoverTrack: async (item) => {

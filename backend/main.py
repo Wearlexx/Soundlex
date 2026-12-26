@@ -1565,6 +1565,7 @@ from services.discover_service import (
     get_recommendations as discover_get_recommendations,
     get_recommended_playlists as discover_get_mixes,
     get_stream_entry as discover_get_stream_entry,
+    get_taste_profile as discover_get_taste_profile,
     invalidate_stream as discover_invalidate_stream,
     resolve_stream as discover_resolve_stream,
     search_discover as discover_search_tracks,
@@ -1576,6 +1577,19 @@ class DiscoverRecommendRequest(BaseModel):
     mood: str | None = None
     limit: int = 24
     force_refresh: bool = False
+    seeds: list[list[str]] = []
+    disliked_keys: list[str] = []
+    disliked_artists: list[str] = []
+
+
+class DiscoverMixesRequest(BaseModel):
+    force: bool = False
+    top_artists: list[list[str]] = []
+    seeds: list[list[str]] = []
+    dominant_mode: str | None = None
+    time_bucket: str | None = None
+    disliked_keys: list[str] = []
+    disliked_artists: list[str] = []
 
 
 class SaveDiscoverPlaylistRequest(BaseModel):
@@ -1629,6 +1643,11 @@ async def api_discover_charts(region: str = "ru", limit: int = 30) -> dict:
         raise HTTPException(status_code=502, detail=format_user_error(exc)) from exc
 
 
+@app.get("/api/discover/taste-profile")
+async def api_discover_taste_profile() -> dict:
+    return await asyncio.to_thread(discover_get_taste_profile)
+
+
 @app.post("/api/discover/recommendations")
 async def api_discover_recommendations(payload: DiscoverRecommendRequest) -> dict:
     settings = load_settings()
@@ -1640,6 +1659,9 @@ async def api_discover_recommendations(payload: DiscoverRecommendRequest) -> dic
             proxy=settings.get("proxy") or None,
             yandex_token=settings.get("yandex_token") or None,
             force_refresh=payload.force_refresh,
+            seeds=payload.seeds,
+            disliked_keys=payload.disliked_keys,
+            disliked_artists=payload.disliked_artists,
         )
         return data
     except Exception as exc:
@@ -1655,6 +1677,27 @@ async def api_discover_mixes(force: int = 0) -> dict:
             proxy=settings.get("proxy") or None,
             yandex_token=settings.get("yandex_token") or None,
             force_refresh=bool(force),
+        )
+        return {"playlists": playlists}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=format_user_error(exc)) from exc
+
+
+@app.post("/api/discover/mixes")
+async def api_discover_mixes_post(payload: DiscoverMixesRequest) -> dict:
+    settings = load_settings()
+    try:
+        playlists = await asyncio.to_thread(
+            discover_get_mixes,
+            proxy=settings.get("proxy") or None,
+            yandex_token=settings.get("yandex_token") or None,
+            force_refresh=payload.force,
+            top_artists=payload.top_artists,
+            seeds=payload.seeds,
+            dominant_mode=payload.dominant_mode,
+            time_bucket=payload.time_bucket,
+            disliked_keys=payload.disliked_keys,
+            disliked_artists=payload.disliked_artists,
         )
         return {"playlists": playlists}
     except Exception as exc:

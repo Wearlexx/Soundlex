@@ -9,6 +9,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote_plus
@@ -672,18 +673,182 @@ def _fetch_seed_similar(
         return None, []
 
 
+_TIME_BUCKET_MIX: dict[str, tuple[str, str, str]] = {
+    "morning": ("Утренний заряд", "Бодрые треки для старта дня", "morning upbeat indie pop"),
+    "day": ("Дневной фокус", "Ровный ритм для дел и учёбы", "focus electronic chill"),
+    "evening": ("Вечерний вайб", "Тёплая атмосфера под конец дня", "evening atmospheric indie r&b"),
+    "night": ("Ночной вайб", "Тёмные атмосферные треки для ночи", "night drive slowed ambient"),
+}
+
+
+def _current_time_bucket() -> str:
+    h = datetime.now().hour
+    if 5 <= h <= 11:
+        return "morning"
+    if 12 <= h <= 17:
+        return "day"
+    if 18 <= h <= 22:
+        return "evening"
+    return "night"
+
+
+def _filter_disliked(
+    tracks: list[dict[str, Any]],
+    disliked_keys: list[str] | None = None,
+    disliked_artists: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    dk = {str(k).strip() for k in (disliked_keys or []) if str(k).strip()}
+    da = {_norm_text(str(a)) for a in (disliked_artists or []) if str(a).strip()}
+    if not dk and not da:
+        return tracks
+    out: list[dict[str, Any]] = []
+    for t in tracks:
+        if str(t.get("key") or "") in dk:
+            continue
+        if da:
+            primary = _norm_text(str(t.get("artist") or "").split(",")[0])
+            if primary and primary in da:
+                continue
+        out.append(t)
+    return out
+
+
+def get_taste_profile() -> dict[str, Any]:
+    time_bucket = _current_time_bucket()
+    profile: dict[str, Any] = {
+        "seeds": [],
+        "top_artists": [],
+        "dominant_mode": "Normal",
+        "time_bucket": time_bucket,
+        "skip_count": 0,
+        "repeat_count": 0,
+        "total_plays": 0,
+    }
+    try:
+        if not Path(DB_PATH).exists():
+            return profile
+        conn = sqlite3.connect(str(DB_PATH), timeout=2.0)
+        try:
+            # Aggregate play_history stats per track
+            ph_rows = conn.execute(
+                """
+                SELECT
+                    ph.track_id,
+                    ph.seconds_listened,
+                    ph.effect_mode,
+                    ph.was_repeated,
+                    COALESCE(t.duration, 0) AS duration
+                FROM play_history ph
+                LEFT JOIN tracks t ON t.id = ph.track_id
+                """
+            ).fetchall()
+
+            track_scores: dict[int, float] = {}
+            mode_seconds: dict[str, float] = {}
+            skip_count = 0
+            repeat_count = 0
+
+            for tid, sec_raw, mode_raw, was_rep, dur_raw in ph_rows:
+                sec = float(sec_raw or 0.0)
+                dur = float(dur_raw or 0.0)
+                mode = str(mode_raw or "Normal").strip() or "Normal"
+                mode_seconds[mode] = mode_seconds.get(mode, 0.0) + max(0.0, sec)
+
+                delta = 0.0
+                if (dur > 0 and sec >= 0.75 * dur) or sec >= 90.0:
+                    delta += 4.0
+                elif sec >= 25.0:
+                    delta += 1.5
+                elif dur >= 60.0 and sec < 18.0:
+                    delta -= 2.0
+                    skip_count += 1
+
+                if int(was_rep or 0) == 1:
+                    delta += 5.0
+                    repeat_count += 1
+
+                t_id = int(tid)
+                track_scores[t_id] = track_scores.get(t_id, 0.0) + delta
+
+            total_mode_sec = sum(mode_seconds.values())
+            dominant_mode = "Normal"
+            if total_mode_sec > 0:
+                best_non_normal = max(
+                    ((m, s) for m, s in mode_seconds.items() if m in ("Slowed + Reverb", "Nightcore")),
+                    key=lambda x: x[1],
+                    default=("Normal", 0.0),
+                )
+                if best_non_normal[1] >= 0.25 * total_mode_sec:
+                    dominant_mode = best_non_normal[0]
+
+            tracks_rows = conn.execute(
+                """
+                SELECT id, artist, title, is_favorite
+                FROM tracks
+                WHERE artist IS NOT NULL AND title IS NOT NULL
+                  AND trim(artist) != ''
+                  AND lower(trim(artist)) != 'unknown artist'
+                ORDER BY is_favorite DESC, created_at DESC
+                LIMIT 200
+                """
+            ).fetchall()
+
+            scored_tracks: list[tuple[float, str, str]] = []
+            artist_scores: dict[str, tuple[float, str, str]] = {}
+            for tid, artist_raw, title_raw, is_fav in tracks_rows:
+                a = str(artist_raw or "").strip()
+                ti = str(title_raw or "").strip()
+                if not a or not ti:
+                    continue
+                sc = track_scores.get(int(tid), 0.0) + (6.0 if int(is_fav or 0) else 0.0)
+                scored_tracks.append((sc, a, ti))
+                akey = _norm_text(a)
+                prev = artist_scores.get(akey)
+                if prev:
+                    best_ti = ti if sc >= prev[0] else prev[2]
+                    artist_scores[akey] = (prev[0] + max(0.2, sc), prev[1], best_ti)
+                else:
+                    artist_scores[akey] = (max(0.2, sc), a, ti)
+
+            scored_tracks.sort(key=lambda x: x[0], reverse=True)
+            pos_seeds = [[a, ti] for sc, a, ti in scored_tracks if sc > 0][:4]
+            if not pos_seeds:
+                pos_seeds = [[a, ti] for _, a, ti in scored_tracks[:4]]
+
+            top_artists_sorted = sorted(artist_scores.values(), key=lambda x: x[0], reverse=True)
+            top_artists = [[a, ti] for _, a, ti in top_artists_sorted[:4]]
+
+            profile.update({
+                "seeds": pos_seeds,
+                "top_artists": top_artists,
+                "dominant_mode": dominant_mode,
+                "skip_count": skip_count,
+                "repeat_count": repeat_count,
+                "total_plays": len(ph_rows),
+            })
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    return profile
+
+
 def get_recommendations(
     mood: str | None = None,
     limit: int = 24,
     proxy: str | None = None,
     yandex_token: str | None = None,
     force_refresh: bool = False,
+    seeds: list[list[str]] | None = None,
+    disliked_keys: list[str] | None = None,
+    disliked_artists: list[str] | None = None,
 ) -> dict[str, Any]:
     safe_limit = max(6, min(40, int(limit or 24)))
     mood_key = (mood or "personal").strip().lower()
     now = time.time()
+    has_overrides = bool(seeds or disliked_keys or disliked_artists)
 
-    if not force_refresh:
+    if not force_refresh and not has_overrides:
         with _CACHE_LOCK:
             cached = _WAVE_CACHE.get(mood_key)
             if cached and (now - cached[0]) < _WAVE_TTL_SEC:
@@ -697,25 +862,36 @@ def get_recommendations(
 
     if mood_key in MOOD_QUERIES:
         label, query = MOOD_QUERIES[mood_key]
-        tracks = search_discover(query, source="yandex", limit=safe_limit, proxy=proxy, yandex_token=yandex_token)
+        tracks = search_discover(query, source="yandex", limit=safe_limit + 10, proxy=proxy, yandex_token=yandex_token)
+        tracks = _filter_disliked(tracks, disliked_keys, disliked_artists)
         random.shuffle(tracks)
         result = {"tracks": tracks[:safe_limit], "based_on": [label], "mood": mood_key}
-        if tracks:
+        if tracks and not has_overrides:
             with _CACHE_LOCK:
                 _WAVE_CACHE[mood_key] = (now, {"tracks": [dict(x) for x in tracks], "based_on": [label]})
         return result
 
-    # Personalized «Моя волна» — parallelize seed lookups
-    seeds = _get_user_seed_tracks(limit=3)
+    # Personalized «Моя волна» — parallelize seed lookups using taste profile
+    seed_pairs: list[tuple[str, str]] = []
+    if seeds:
+        for s in seeds[:4]:
+            if len(s) >= 2 and s[0] and s[1]:
+                seed_pairs.append((str(s[0]), str(s[1])))
+    if not seed_pairs:
+        taste = get_taste_profile()
+        seed_pairs = [(str(s[0]), str(s[1])) for s in taste.get("seeds", [])[:4] if len(s) >= 2]
+    if not seed_pairs:
+        seed_pairs = _get_user_seed_tracks(limit=3)
+
     collected: list[dict[str, Any]] = []
     seen_keys: set[str] = set()
     based_on: list[str] = []
 
-    if seeds:
+    if seed_pairs:
         with ThreadPoolExecutor(max_workers=3) as pool:
             futures = [
                 pool.submit(_fetch_seed_similar, artist, title, proxy, yandex_token)
-                for artist, title in seeds
+                for artist, title in seed_pairs[:3]
             ]
             for fut in as_completed(futures):
                 try:
@@ -735,14 +911,15 @@ def get_recommendations(
             if item["key"] not in seen_keys:
                 seen_keys.add(item["key"])
                 collected.append(item)
-            if len(collected) >= safe_limit:
+            if len(collected) >= safe_limit + 10:
                 break
         if not based_on:
             based_on = ["Топ чарт РФ"]
 
+    collected = _filter_disliked(collected, disliked_keys, disliked_artists)
     random.shuffle(collected)
     marked = _mark_in_library(collected)
-    if marked:
+    if marked and not has_overrides:
         with _CACHE_LOCK:
             _WAVE_CACHE[mood_key] = (now, {"tracks": [dict(x) for x in marked], "based_on": based_on[:3]})
     return {
@@ -901,12 +1078,21 @@ def get_recommended_playlists(
     proxy: str | None = None,
     yandex_token: str | None = None,
     force_refresh: bool = False,
+    top_artists: list[list[str]] | None = None,
+    seeds: list[list[str]] | None = None,
+    dominant_mode: str | None = None,
+    time_bucket: str | None = None,
+    disliked_keys: list[str] | None = None,
+    disliked_artists: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     global _MIXES_CACHE
     now = time.time()
     lib_keys = _get_library_keys()
+    has_overrides = bool(
+        top_artists or seeds or dominant_mode or time_bucket or disliked_keys or disliked_artists
+    )
 
-    if not force_refresh:
+    if not force_refresh and not has_overrides:
         with _CACHE_LOCK:
             if _MIXES_CACHE and (now - _MIXES_CACHE[0]) < _MIXES_TTL_SEC:
                 out: list[dict[str, Any]] = []
@@ -915,15 +1101,37 @@ def get_recommended_playlists(
                     out.append({**pl, "tracks": tracks_copy})
                 return out
 
-    top_artists = _get_user_top_artists(limit=3)
+    local_taste = get_taste_profile() if not has_overrides else {}
+    artist_pairs: list[tuple[str, str]] = []
+    if top_artists:
+        for p in top_artists[:3]:
+            if len(p) >= 2 and p[0]:
+                artist_pairs.append((str(p[0]), str(p[1] or "")))
+    if not artist_pairs:
+        for p in (local_taste.get("top_artists") or [])[:3]:
+            if len(p) >= 2 and p[0]:
+                artist_pairs.append((str(p[0]), str(p[1] or "")))
+    if not artist_pairs:
+        artist_pairs = _get_user_top_artists(limit=3)
+
+    eff_mode = (dominant_mode or local_taste.get("dominant_mode") or "Normal").strip()
+    eff_bucket = (time_bucket or local_taste.get("time_bucket") or _current_time_bucket()).strip()
     results_map: dict[str, dict[str, Any]] = {}
 
     def _task_discovery() -> dict[str, Any] | None:
-        wave = get_recommendations(mood="personal", limit=30, proxy=proxy, yandex_token=yandex_token)
+        wave = get_recommendations(
+            mood="personal",
+            limit=30,
+            proxy=proxy,
+            yandex_token=yandex_token,
+            seeds=seeds,
+            disliked_keys=disliked_keys,
+            disliked_artists=disliked_artists,
+        )
         fresh = [t for t in (wave.get("tracks") or []) if not t.get("in_library")]
         if len(fresh) < 8:
             seen = {t["key"] for t in fresh}
-            for c in get_charts(region="ru", limit=30, proxy=proxy):
+            for c in _filter_disliked(get_charts(region="ru", limit=30, proxy=proxy), disliked_keys, disliked_artists):
                 if not c.get("in_library") and c["key"] not in seen:
                     seen.add(c["key"])
                     fresh.append(c)
@@ -941,7 +1149,7 @@ def get_recommended_playlists(
         )
 
     def _task_chart(region: str, pid: str, title: str, subtitle: str) -> dict[str, Any] | None:
-        tr = get_charts(region=region, limit=30, proxy=proxy)
+        tr = _filter_disliked(get_charts(region=region, limit=30, proxy=proxy), disliked_keys, disliked_artists)
         if len(tr) < 4:
             return None
         return _build_playlist_obj(
@@ -955,10 +1163,53 @@ def get_recommended_playlists(
 
     with ThreadPoolExecutor(max_workers=6) as pool:
         futs: dict[Any, str] = {}
-        for idx, (artist, sample_title) in enumerate(top_artists, start=1):
+        for idx, (artist, sample_title) in enumerate(artist_pairs, start=1):
             key = f"01_artist_{idx}"
             futs[pool.submit(_build_artist_mix, artist, sample_title, idx, proxy, yandex_token)] = key
         futs[pool.submit(_task_discovery)] = "02_discovery"
+
+        if eff_bucket in _TIME_BUCKET_MIX:
+            tb_title, tb_sub, tb_query = _TIME_BUCKET_MIX[eff_bucket]
+            futs[
+                pool.submit(
+                    _build_mood_mix,
+                    f"mix-time-{eff_bucket}",
+                    tb_title,
+                    tb_sub,
+                    "По времени",
+                    tb_query,
+                    proxy,
+                    yandex_token,
+                )
+            ] = "02_time"
+
+        if eff_mode == "Slowed + Reverb":
+            futs[
+                pool.submit(
+                    _build_mood_mix,
+                    "mix-mode-slowed",
+                    "Твой вайб • Slowed + Reverb",
+                    "Ты часто слушаешь замедленные треки",
+                    "Твой режим",
+                    "slowed reverb atmospheric",
+                    proxy,
+                    yandex_token,
+                )
+            ] = "02_mode"
+        elif eff_mode == "Nightcore":
+            futs[
+                pool.submit(
+                    _build_mood_mix,
+                    "mix-mode-nightcore",
+                    "Твой вайб • Nightcore",
+                    "Подборка под твой любимый быстрый режим",
+                    "Твой режим",
+                    "nightcore remix energetic",
+                    proxy,
+                    yandex_token,
+                )
+            ] = "02_mode"
+
         futs[
             pool.submit(
                 _build_mood_mix,
@@ -990,8 +1241,12 @@ def get_recommended_playlists(
             slot = futs[fut]
             try:
                 pl = fut.result()
-                if pl and len(pl.get("tracks") or []) >= 4:
-                    results_map[slot] = pl
+                if pl:
+                    filtered = _filter_disliked(pl.get("tracks") or [], disliked_keys, disliked_artists)
+                    if len(filtered) >= 4:
+                        pl["tracks"] = filtered
+                        pl["track_count"] = len(filtered)
+                        results_map[slot] = pl
             except Exception:
                 continue
 
@@ -999,7 +1254,7 @@ def get_recommended_playlists(
     for pl in ordered:
         pl["tracks"] = _mark_in_library(pl.get("tracks") or [], lib_keys)
 
-    if ordered:
+    if ordered and not has_overrides:
         with _CACHE_LOCK:
             _MIXES_CACHE = (now, ordered)
     return ordered
