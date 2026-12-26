@@ -298,6 +298,10 @@ def render_room_guest_html(code: str) -> str:
     const coverBox = document.getElementById('coverBox');
     const dlBtn = document.getElementById('downloadCurBtn');
     const effPill = document.getElementById('effectPill');
+    const playToggleBtn = document.getElementById('playToggleBtn');
+    if (playToggleBtn) {
+      playToggleBtn.textContent = pb.is_playing ? 'Пауза' : 'Играть';
+    }
 
     const speedVal = Math.max(0.7, Math.min(1.4, Number(pb.speed) || 1));
     const reverbVal = Math.max(0, Math.min(80, Number(pb.reverb) || 0));
