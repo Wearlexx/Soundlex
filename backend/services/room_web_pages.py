@@ -175,6 +175,58 @@ def render_room_guest_html(code: str) -> str:
   let clockOffsetMs = 0;
   let currentItemId = null;
   let joined = false;
+  let audioCtx = null;
+  let dryGain = null;
+  let wetGain = null;
+
+  function ensureAudioFx() {
+    if (audioCtx) {
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      return;
+    }
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      audioCtx = new AC();
+      const src = audioCtx.createMediaElementSource(audio);
+      const convolver = audioCtx.createConvolver();
+      const sr = audioCtx.sampleRate;
+      const len = Math.floor(sr * 2.8);
+      const impulse = audioCtx.createBuffer(2, len, sr);
+      for (let ch = 0; ch < 2; ch++) {
+        const data = impulse.getChannelData(ch);
+        for (let i = 0; i < len; i++) {
+          const decay = Math.pow(1 - i / len, 2.7);
+          data[i] = (Math.random() * 2 - 1) * decay;
+        }
+      }
+      convolver.buffer = impulse;
+      dryGain = audioCtx.createGain();
+      wetGain = audioCtx.createGain();
+      dryGain.gain.value = 1;
+      wetGain.gain.value = 0;
+      src.connect(dryGain);
+      dryGain.connect(audioCtx.destination);
+      src.connect(convolver);
+      convolver.connect(wetGain);
+      wetGain.connect(audioCtx.destination);
+    } catch {}
+  }
+
+  function applyReverbMix(reverbPct) {
+    const clamped = Math.max(0, Math.min(80, Number(reverbPct) || 0));
+    if (!audioCtx || !dryGain || !wetGain) return;
+    const wet = Math.min(0.85, (clamped / 100) * 1.15);
+    const dry = 1 - wet * 0.35;
+    const now = audioCtx.currentTime;
+    try {
+      dryGain.gain.setTargetAtTime(dry, now, 0.05);
+      wetGain.gain.setTargetAtTime(wet, now, 0.05);
+    } catch {
+      dryGain.gain.value = dry;
+      wetGain.gain.value = wet;
+    }
+  }
 
   const fmt = (s) => {
     const n = Math.max(0, Math.floor(s || 0));
@@ -247,9 +299,21 @@ def render_room_guest_html(code: str) -> str:
     const dlBtn = document.getElementById('downloadCurBtn');
     const effPill = document.getElementById('effectPill');
 
+    const speedVal = Math.max(0.7, Math.min(1.4, Number(pb.speed) || 1));
+    const reverbVal = Math.max(0, Math.min(80, Number(pb.reverb) || 0));
+    const isCustomEff = Math.abs(speedVal - 1) > 0.01 || reverbVal > 1;
     if (pb.preset && pb.preset !== 'normal') {
       effPill.style.display = 'inline-block';
-      effPill.textContent = pb.preset === 'slowed' ? 'Slowed + Reverb' : (pb.preset === 'nightcore' ? 'Nightcore' : (pb.speed.toFixed(2) + 'x'));
+      if (pb.preset === 'slowed') effPill.textContent = 'Slowed + Reverb';
+      else if (pb.preset === 'nightcore') effPill.textContent = 'Nightcore';
+      else effPill.textContent = reverbVal > 1
+        ? (speedVal.toFixed(2) + 'x • Reverb ' + Math.round(reverbVal) + '%')
+        : (speedVal.toFixed(2) + 'x');
+    } else if (isCustomEff) {
+      effPill.style.display = 'inline-block';
+      effPill.textContent = reverbVal > 1
+        ? (speedVal.toFixed(2) + 'x • Reverb ' + Math.round(reverbVal) + '%')
+        : (speedVal.toFixed(2) + 'x');
     } else {
       effPill.style.display = 'none';
     }
@@ -279,8 +343,11 @@ def render_room_guest_html(code: str) -> str:
     }
 
     const speed = Math.max(0.7, Math.min(1.4, Number(pb.speed) || 1));
+    const reverb = Math.max(0, Math.min(80, Number(pb.reverb) || 0));
     audio.preservesPitch = false;
     audio.playbackRate = speed;
+    ensureAudioFx();
+    applyReverbMix(reverb);
 
     const serverNow = Date.now() + clockOffsetMs;
     const elapsed = pb.is_playing ? Math.max(0, (serverNow - (pb.updated_at_ms || serverNow)) / 1000) * speed : 0;
@@ -349,6 +416,7 @@ def render_room_guest_html(code: str) -> str:
     joined = true;
     document.getElementById('joinModal').style.display = 'none';
     audio.volume = Number(document.getElementById('volSlider').value);
+    ensureAudioFx();
     connectWs();
   };
   document.getElementById('volSlider').oninput = (e) => { audio.volume = Number(e.target.value); };

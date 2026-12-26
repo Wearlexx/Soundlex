@@ -14,6 +14,7 @@ import { ThemeStudioDrawer } from '@renderer/components/ThemeStudioDrawer'
 import { CommandPalette } from '@renderer/components/CommandPalette'
 import { EditTrackModal } from '@renderer/components/EditTrackModal'
 import { ShareTrackModal } from '@renderer/components/ShareTrackModal'
+import { OnboardingModal } from '@renderer/components/OnboardingModal'
 import { useAppStore } from '@renderer/store/useAppStore'
 import { useImportStore } from '@renderer/store/useImportStore'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
@@ -55,7 +56,28 @@ export function App(): React.JSX.Element {
   const [screensaverOpen, setScreensaverOpen] = useState(false)
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
   const [queueDrawerOpen, setQueueDrawerOpen] = useState(false)
+  const [onboardingOpen, setOnboardingOpen] = useState(false)
   const dragDepthRef = useRef(0)
+
+  // First-run onboarding modal & replay trigger from Settings
+  useEffect(() => {
+    const isSecondary =
+      typeof window !== 'undefined' &&
+      (window.location.search.includes('mode=widget') ||
+        window.location.search.includes('mode=screensaver'))
+    if (!isSecondary) {
+      try {
+        if (localStorage.getItem('soundlex.onboardingDone') !== '1') {
+          setOnboardingOpen(true)
+        }
+      } catch {
+        // Ignore storage error
+      }
+    }
+    const handleOpen = (): void => setOnboardingOpen(true)
+    window.addEventListener('soundlex:open-onboarding', handleOpen)
+    return () => window.removeEventListener('soundlex:open-onboarding', handleOpen)
+  }, [])
 
   // Initialize Theme Studio config & live cross-window listener
   useEffect(() => {
@@ -586,6 +608,8 @@ export function App(): React.JSX.Element {
           </motion.div>
         )}
       </AnimatePresence>
+
+      <OnboardingModal open={onboardingOpen} onClose={() => setOnboardingOpen(false)} />
 
       {/* Stacked Toast Notifications */}
       <div className="pointer-events-none fixed right-5 bottom-[104px] z-50 flex flex-col items-end gap-2">

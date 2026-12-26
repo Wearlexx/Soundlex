@@ -1004,6 +1004,139 @@ function SettingsView(): React.JSX.Element {
     lastError: null
   })
   const [isSavingDiscord, setIsSavingDiscord] = useState(false)
+  const [copyingDiag, setCopyingDiag] = useState(false)
+  const [importingBackup, setImportingBackup] = useState(false)
+  const backupInputRef = useRef<HTMLInputElement | null>(null)
+  const createPlaylist = useAppStore((s) => s.createPlaylist)
+  const addTrackToPlaylist = useAppStore((s) => s.addTrackToPlaylist)
+  const playlists = useAppStore((s) => s.playlists)
+  const importUrl = useImportStore((s) => s.importUrl)
+
+  const handleCopyDiagnostics = async (): Promise<void> => {
+    setCopyingDiag(true)
+    try {
+      const cloudRes = await checkCloudHealth(true).catch(() => ({
+        online: false,
+        latencyMs: undefined as number | undefined,
+        region: 'DE',
+        version: undefined as string | undefined
+      }))
+      const depsSummary = Object.entries(dependencies ?? {})
+        .map(([name, d]) => `${name}: ${d?.installed ? d.version || 'ok' : 'missing'}`)
+        .join(', ')
+      const lines = [
+        `Soundlex Diagnostics`,
+        `Version: ${appInfo?.version ?? '1.0.0'}`,
+        `Platform: ${navigator.platform || 'unknown'} | Screen: ${window.screen.width}x${window.screen.height} @ ${window.devicePixelRatio || 1}x`,
+        `Window: ${window.innerWidth}x${window.innerHeight}`,
+        `Cloud DE: ${isCloudApiEnabled() ? 'enabled' : 'disabled'} | status=${cloudRes.online ? 'online' : 'offline'}${cloudRes.latencyMs !== undefined ? ` (${cloudRes.latencyMs}ms)` : ''} | v=${cloudRes.version ?? '—'}`,
+        `Local Backend: ${backendOnline ? 'online' : 'offline'}`,
+        `Dependencies: ${depsSummary || 'unknown'}`,
+        `Library: ${tracks.length} tracks (${localTracksCount} local), ${playlists.length} playlists`,
+        `Analyzed: LUFS ${analyzedCount}/${localTracksCount}, Waveform ${waveformCount}/${localTracksCount}`,
+        `Discord RPC: enabled=${discordStatus.enabled}, connected=${discordStatus.connected}`,
+        `Timestamp: ${new Date().toISOString()}`
+      ]
+      await navigator.clipboard.writeText(lines.join('\n'))
+      showToast('Диагностика скопирована в буфер обмена', 'success')
+    } catch {
+      showToast('Не удалось скопировать диагностику', 'error')
+    } finally {
+      setCopyingDiag(false)
+    }
+  }
+
+  const handleImportBackupFile = async (e: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    setImportingBackup(true)
+    try {
+      const text = await file.text()
+      const lower = file.name.toLowerCase()
+      let playlistName = file.name.replace(/\.(json|m3u8?)$/i, '').trim() || 'Импортированный плейлист'
+      let entries: Array<{ title: string; artist: string; source_url?: string | null }> = []
+
+      if (lower.endsWith('.json')) {
+        const parsed = JSON.parse(text) as {
+          name?: string
+          tracks?: Array<{ title?: string; artist?: string; source_url?: string | null }>
+        }
+        if (parsed.name && parsed.name.trim()) playlistName = parsed.name.trim()
+        entries = (parsed.tracks ?? [])
+          .filter((t) => t && (t.title || t.source_url))
+          .map((t) => ({
+            title: String(t.title || '').trim(),
+            artist: String(t.artist || '').trim(),
+            source_url: t.source_url ?? null
+          }))
+      } else {
+        const lines = text.split(/\r?\n/)
+        let pendingArtist = ''
+        let pendingTitle = ''
+        for (const rawLine of lines) {
+          const line = rawLine.trim()
+          if (!line) continue
+          if (line.startsWith('#PLAYLIST:')) {
+            playlistName = line.slice('#PLAYLIST:'.length).trim() || playlistName
+          } else if (line.startsWith('#EXTINF:')) {
+            const commaIdx = line.indexOf(',')
+            const meta = commaIdx >= 0 ? line.slice(commaIdx + 1).trim() : ''
+            const dashIdx = meta.indexOf(' - ')
+            if (dashIdx >= 0) {
+              pendingArtist = meta.slice(0, dashIdx).trim()
+              pendingTitle = meta.slice(dashIdx + 3).trim()
+            } else {
+              pendingArtist = ''
+              pendingTitle = meta
+            }
+          } else if (!line.startsWith('#')) {
+            const src = /^https?:\/\//i.test(line) ? line : null
+            entries.push({
+              title: pendingTitle || line,
+              artist: pendingArtist,
+              source_url: src
+            })
+            pendingArtist = ''
+            pendingTitle = ''
+          }
+        }
+      }
+
+      if (entries.length === 0) {
+        showToast('В файле не найдено треков для импорта', 'info')
+        return
+      }
+
+      const norm = (s: string): string => s.toLowerCase().replace(/ё/g, 'е').trim()
+      const created = await createPlaylist(playlistName)
+      let matched = 0
+      let queued = 0
+      for (const entry of entries) {
+        const found = tracks.find(
+          (t) =>
+            norm(t.title) === norm(entry.title) &&
+            (!entry.artist || norm(t.artist) === norm(entry.artist))
+        )
+        if (found) {
+          await addTrackToPlaylist(created.id, found.id)
+          matched++
+        } else if (entry.source_url && /^https?:\/\//i.test(entry.source_url)) {
+          void importUrl(entry.source_url).catch(() => {})
+          queued++
+        }
+      }
+      showToast(
+        `Плейлист «${created.name}» создан: добавлено ${matched}` +
+          (queued > 0 ? `, в загрузке ${queued}` : ''),
+        'success'
+      )
+    } catch {
+      showToast('Не удалось разобрать файл плейлиста (.json / .m3u)', 'error')
+    } finally {
+      setImportingBackup(false)
+    }
+  }
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({
     state: 'idle',
     currentVersion: appInfo?.version ?? '0.3.0',
@@ -2038,6 +2171,63 @@ function SettingsView(): React.JSX.Element {
         </div>
       </div>
 
+      {/* Backup & Playlist Import */}
+      <div className="glass-card rounded-2xl p-5">
+        <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
+          <Upload className="h-4 w-4 text-emerald-300" />
+          Бэкап и импорт плейлистов
+        </div>
+        <p className="mb-3 text-xs text-zinc-400">
+          Экспортируйте любой плейлист в формате <span className="font-mono text-zinc-200">.json</span> или <span className="font-mono text-zinc-200">.m3u</span> прямо на странице плейлиста, либо восстановите сохранённый список здесь.
+        </p>
+        <input
+          ref={backupInputRef}
+          type="file"
+          accept=".json,.m3u,.m3u8"
+          className="hidden"
+          onChange={(e) => void handleImportBackupFile(e)}
+        />
+        <button
+          type="button"
+          disabled={importingBackup}
+          onClick={() => backupInputRef.current?.click()}
+          className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/[0.07] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/[0.14] disabled:opacity-50"
+        >
+          {importingBackup ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+          <span>{importingBackup ? 'Импортируем…' : 'Импортировать плейлист (.json / .m3u)'}</span>
+        </button>
+      </div>
+
+      {/* Diagnostics & Support */}
+      <div className="glass-card rounded-2xl p-5">
+        <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
+          <Shield className="h-4 w-4 text-violet-300" />
+          Диагностика и поддержка
+        </div>
+        <p className="mb-3 text-xs text-zinc-400">
+          Скопируйте сводку состояния приложения (версия, экран, статус Cloud DE и локального бэкенда без токенов и паролей) или повторно откройте мастер первого запуска.
+        </p>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            disabled={copyingDiag}
+            onClick={() => void handleCopyDiagnostics()}
+            className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/[0.07] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/[0.14] disabled:opacity-50"
+          >
+            {copyingDiag ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Copy className="h-3.5 w-3.5" />}
+            <span>{copyingDiag ? 'Собираем…' : 'Скопировать диагностику'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new Event('soundlex:open-onboarding'))}
+            className="inline-flex items-center gap-2 rounded-xl border border-violet-400/25 bg-violet-500/12 px-4 py-2 text-xs font-semibold text-violet-100 transition-colors hover:bg-violet-500/22"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>Мастер первого запуска</span>
+          </button>
+        </div>
+      </div>
+
       {/* Hotkeys */}
       <div className="glass-card rounded-2xl p-5">
         <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
@@ -2090,6 +2280,58 @@ function SettingsView(): React.JSX.Element {
         </div>
       </div>
     </div>
+  )
+}
+
+function sanitizeFileName(name: string): string {
+  return (name || 'playlist').replace(/[<>:"/\\|?*]+/g, '_').trim().slice(0, 64) || 'playlist'
+}
+
+function triggerTextDownload(content: string, filename: string, mime: string): void {
+  const blob = new Blob([content], { type: mime })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function exportPlaylistAsJson(name: string, items: Track[]): void {
+  const payload = {
+    app: 'Soundlex',
+    version: 1,
+    name,
+    exportedAt: new Date().toISOString(),
+    tracks: items.map((t) => ({
+      title: t.title,
+      artist: t.artist,
+      album: t.album,
+      duration: t.duration,
+      source_url: t.source_url ?? null,
+      file_path: t.file_path ?? null
+    }))
+  }
+  triggerTextDownload(
+    JSON.stringify(payload, null, 2),
+    `${sanitizeFileName(name)}.json`,
+    'application/json;charset=utf-8'
+  )
+}
+
+function exportPlaylistAsM3u(name: string, items: Track[]): void {
+  const lines = ['#EXTM3U', `#PLAYLIST:${name}`]
+  for (const t of items) {
+    const dur = Math.round(Number(t.duration) || -1)
+    lines.push(`#EXTINF:${dur},${t.artist || 'Unknown Artist'} - ${t.title || 'Untitled'}`)
+    lines.push(t.file_path || t.source_url || `${t.artist} - ${t.title}`)
+  }
+  triggerTextDownload(
+    lines.join('\r\n'),
+    `${sanitizeFileName(name)}.m3u`,
+    'audio/x-mpegurl;charset=utf-8'
   )
 }
 
@@ -2724,6 +2966,29 @@ export function MainContent(): React.JSX.Element {
                         </span>
                       </button>
                     </>
+                  )}
+
+                  {playlistTracks.length > 0 && selectedPlaylist && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => exportPlaylistAsJson(selectedPlaylist.name, playlistTracks)}
+                        title="Экспортировать плейлист в JSON"
+                        className="flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.05] px-3 py-2 text-[11px] font-semibold text-zinc-200 transition-colors hover:bg-white/[0.12]"
+                      >
+                        <Download className="h-3 w-3" />
+                        <span>JSON</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => exportPlaylistAsM3u(selectedPlaylist.name, playlistTracks)}
+                        title="Экспортировать плейлист в M3U"
+                        className="flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.05] px-3 py-2 text-[11px] font-semibold text-zinc-200 transition-colors hover:bg-white/[0.12]"
+                      >
+                        <Download className="h-3 w-3" />
+                        <span>M3U</span>
+                      </button>
+                    </div>
                   )}
 
                   {playlistTracks.length > 0 && (

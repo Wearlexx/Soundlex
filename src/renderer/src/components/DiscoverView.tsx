@@ -93,11 +93,15 @@ function PlaylistMosaicCover({
 function DiscoverPlaylistCard({
   playlist,
   onOpen,
-  onPlay
+  onPlay,
+  onRefresh,
+  isRefreshing
 }: {
   playlist: DiscoverPlaylist
   onOpen: (pl: DiscoverPlaylist) => void
   onPlay: (pl: DiscoverPlaylist) => void
+  onRefresh?: (pl: DiscoverPlaylist) => void
+  isRefreshing?: boolean
 }): React.JSX.Element {
   const durLabel = formatTotalDuration(playlist.total_duration)
 
@@ -125,6 +129,22 @@ function DiscoverPlaylistCard({
           <span className="pointer-events-none absolute top-2 left-2 rounded-full border border-white/15 bg-black/60 px-2 py-0.5 text-[9px] font-semibold tracking-wide text-zinc-100 backdrop-blur-md">
             {playlist.tag}
           </span>
+        )}
+        {onRefresh && (
+          <button
+            type="button"
+            disabled={isRefreshing}
+            onClick={(e) => {
+              e.stopPropagation()
+              onRefresh(playlist)
+            }}
+            title="Подобрать другие треки"
+            className={`absolute top-2 right-2 flex h-7 w-7 items-center justify-center rounded-full border border-white/20 bg-black/65 text-zinc-100 backdrop-blur-md transition-all hover:scale-105 hover:bg-black/85 disabled:opacity-70 ${
+              isRefreshing ? 'opacity-100' : 'opacity-80 sm:opacity-0 sm:group-hover:opacity-100'
+            }`}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+          </button>
         )}
       </div>
 
@@ -322,6 +342,8 @@ export function DiscoverView(): React.JSX.Element {
 
   const mixes = useDiscoverStore((s) => s.mixes)
   const mixesLoading = useDiscoverStore((s) => s.mixesLoading)
+  const refreshingMixIds = useDiscoverStore((s) => s.refreshingMixIds)
+  const refreshMix = useDiscoverStore((s) => s.refreshMix)
 
   const selectedPlaylist = useDiscoverStore((s) => s.selectedPlaylist)
   const selectedPlaylistLoading = useDiscoverStore((s) => s.selectedPlaylistLoading)
@@ -434,6 +456,23 @@ export function DiscoverView(): React.JSX.Element {
                   )}
                   <span>{isSaving ? 'Сохраняем…' : 'Сохранить плейлист'}</span>
                 </button>
+
+                {!selectedPlaylist.owner_uid && (
+                  <button
+                    type="button"
+                    disabled={Boolean(refreshingMixIds[selectedPlaylist.id])}
+                    onClick={() => void refreshMix(selectedPlaylist)}
+                    title="Подобрать другие треки для этого плейлиста"
+                    className="flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] px-4 py-2.5 text-xs font-semibold text-zinc-100 transition-colors hover:bg-white/[0.14] disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${refreshingMixIds[selectedPlaylist.id] ? 'animate-spin' : ''}`}
+                    />
+                    <span>
+                      {refreshingMixIds[selectedPlaylist.id] ? 'Подбираем…' : 'Другие треки'}
+                    </span>
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -764,6 +803,8 @@ export function DiscoverView(): React.JSX.Element {
                     playlist={pl}
                     onOpen={(p) => void openPlaylist(p)}
                     onPlay={(p) => void playPlaylist(p)}
+                    onRefresh={(p) => void refreshMix(p)}
+                    isRefreshing={Boolean(refreshingMixIds[pl.id])}
                   />
                 ))}
               </div>

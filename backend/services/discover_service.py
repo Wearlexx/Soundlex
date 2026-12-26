@@ -1290,6 +1290,195 @@ def get_recommended_playlists(
     return ordered
 
 
+_REFRESH_QUERY_VARIANTS: dict[str, list[str]] = {
+    "mix-slowed-lofi": [
+        "lofi slowed chill",
+        "slowed reverb lofi beats",
+        "chillwave ambient slowed",
+        "night lofi hip hop",
+    ],
+    "mix-phonk-energy": [
+        "phonk drift",
+        "brazilian phonk bass",
+        "aggressive phonk gym",
+        "memphis phonk mix",
+    ],
+    "mix-mode-slowed": [
+        "slowed reverb atmospheric",
+        "slowed down reverb hits",
+        "dreamy slowed reverb",
+        "dark slowed reverb",
+    ],
+    "mix-mode-nightcore": [
+        "nightcore remix energetic",
+        "nightcore rock pop",
+        "nightcore edm sped up",
+        "sped up reverb hits",
+    ],
+    "mix-time-morning": [
+        "morning upbeat indie pop",
+        "feel good morning hits",
+        "energetic pop morning",
+    ],
+    "mix-time-day": [
+        "focus electronic chill",
+        "instrumental study beats",
+        "deep focus ambient",
+    ],
+    "mix-time-evening": [
+        "evening atmospheric indie r&b",
+        "sunset chill rnb",
+        "melodic evening indie",
+    ],
+    "mix-time-night": [
+        "night drive slowed ambient",
+        "late night synthwave",
+        "dark atmospheric electronic",
+    ],
+}
+
+
+def refresh_single_mix(
+    mix_id: str,
+    title: str = "",
+    tag: str = "Микс",
+    kind: str = "mood",
+    exclude_keys: list[str] | None = None,
+    disliked_keys: list[str] | None = None,
+    disliked_artists: list[str] | None = None,
+    proxy: str | None = None,
+    yandex_token: str | None = None,
+) -> dict[str, Any]:
+    """Rebuild a single recommended playlist with fresh tracks avoiding exclude_keys."""
+    mid = (mix_id or "").strip()
+    excl = {str(k).strip() for k in (exclude_keys or []) if str(k).strip()}
+    lib_keys = _get_library_keys()
+    candidates: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def _add_many(items: list[dict[str, Any]]) -> None:
+        for t in items:
+            if not isinstance(t, dict):
+                continue
+            k = str(t.get("key") or "")
+            if not k or k in seen:
+                continue
+            seen.add(k)
+            candidates.append(t)
+
+    if mid.startswith("mix-artist-"):
+        artist = ""
+        if "•" in title:
+            artist = title.split("•", 1)[1].strip()
+        if not artist:
+            artist = title.strip()
+        # Try Yandex similar/artist tracks first, then Deezer variants
+        try:
+            _add_many(_search_yandex(f"{artist} mix", limit=24, proxy=proxy, yandex_token=yandex_token))
+        except Exception:
+            pass
+        try:
+            pl = _build_artist_mix(artist, "", 1, proxy=proxy, yandex_token=yandex_token)
+            if pl:
+                _add_many(pl.get("tracks") or [])
+        except Exception:
+            pass
+        for q_variant in (f"{artist} type beat", f"{artist} similar", artist):
+            if len(candidates) >= 36:
+                break
+            try:
+                _add_many(_search_deezer(q_variant, limit=25, proxy=proxy))
+            except Exception:
+                continue
+
+    elif mid == "mix-discovery":
+        try:
+            wave = get_recommendations(
+                mood="personal",
+                limit=40,
+                proxy=proxy,
+                yandex_token=yandex_token,
+                force_refresh=True,
+                disliked_keys=disliked_keys,
+                disliked_artists=disliked_artists,
+            )
+            _add_many(wave.get("tracks") or [])
+        except Exception:
+            pass
+        if len(candidates) < 28:
+            try:
+                _add_many(get_charts(region="global", limit=40, proxy=proxy))
+            except Exception:
+                pass
+        if len(candidates) < 28:
+            try:
+                _add_many(get_charts(region="ru", limit=40, proxy=proxy))
+            except Exception:
+                pass
+
+    elif mid == "mix-chart-ru":
+        try:
+            _add_many(get_charts(region="ru", limit=40, proxy=proxy))
+        except Exception:
+            pass
+        try:
+            _add_many(_search_deezer("russian hits 2025", limit=25, proxy=proxy))
+        except Exception:
+            pass
+
+    elif mid == "mix-chart-global":
+        try:
+            _add_many(get_charts(region="global", limit=40, proxy=proxy))
+        except Exception:
+            pass
+        try:
+            _add_many(_search_deezer("top global hits", limit=25, proxy=proxy))
+        except Exception:
+            pass
+
+    else:
+        variants = list(_REFRESH_QUERY_VARIANTS.get(mid) or [])
+        if not variants:
+            fallback_q = title.replace("•", " ").strip() or "chill mix"
+            variants = [fallback_q, f"{fallback_q} remix", f"{fallback_q} playlist"]
+        random.shuffle(variants)
+        for q_variant in variants[:2]:
+            try:
+                ym = _search_yandex(q_variant, limit=24, proxy=proxy, yandex_token=yandex_token)
+                _add_many(ym)
+            except Exception:
+                pass
+            try:
+                dz = _search_deezer(q_variant, limit=24, proxy=proxy)
+                _add_many(dz)
+            except Exception:
+                pass
+            if len(candidates) >= 36:
+                break
+
+    filtered = _filter_disliked(candidates, disliked_keys, disliked_artists)
+    fresh = [t for t in filtered if str(t.get("key") or "") not in excl]
+    overlap = [t for t in filtered if str(t.get("key") or "") in excl]
+
+    random.shuffle(fresh)
+    random.shuffle(overlap)
+
+    picked = fresh[:20]
+    if len(picked) < 8:
+        picked.extend(overlap[: max(0, 16 - len(picked))])
+    if not picked:
+        picked = filtered[:20]
+
+    marked = _mark_in_library(picked, lib_keys)
+    return _build_playlist_obj(
+        pid=mid or "mix-refreshed",
+        title=title or "Обновлённый микс",
+        tag=tag or "Микс",
+        kind=kind or "mood",
+        tracks=marked,
+    )
+
+
 def _extract_ym_playlist_covers(cover_obj: Any) -> list[str]:
     covers: list[str] = []
     if not isinstance(cover_obj, dict):

@@ -198,6 +198,7 @@ interface DiscoverState {
 
   mixes: DiscoverPlaylist[]
   mixesLoading: boolean
+  refreshingMixIds: Record<string, boolean>
 
   selectedPlaylist: DiscoverPlaylist | null
   selectedPlaylistLoading: boolean
@@ -213,6 +214,7 @@ interface DiscoverState {
   loadCharts: (region?: 'ru' | 'global') => Promise<void>
   loadWave: (mood?: string, forceRefresh?: boolean) => Promise<void>
   loadMixes: (forceRefresh?: boolean) => Promise<void>
+  refreshMix: (pl: DiscoverPlaylist) => Promise<void>
   openPlaylist: (pl: DiscoverPlaylist) => Promise<void>
   closePlaylist: () => void
   playPlaylist: (pl: DiscoverPlaylist) => Promise<void>
@@ -265,6 +267,7 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
 
   mixes: [],
   mixesLoading: false,
+  refreshingMixIds: {},
 
   selectedPlaylist: null,
   selectedPlaylistLoading: false,
@@ -499,6 +502,57 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
       if (myReqId === mixesReqId) {
         set({ mixesLoading: false })
       }
+    }
+  },
+
+  refreshMix: async (pl) => {
+    if (get().refreshingMixIds[pl.id]) return
+    set((s) => ({ refreshingMixIds: { ...s.refreshingMixIds, [pl.id]: true } }))
+    try {
+      const { baseUrl: base, isCloud } = await getOnlineBase()
+      if (isCloud !== get().cloudOnline) set({ cloudOnline: isCloud })
+      const excludeKeys = (pl.tracks ?? []).map((t) => t.key).filter(Boolean)
+      const res = await fetch(`${base}/api/discover/refresh-mix`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mix_id: pl.id,
+          title: pl.title,
+          tag: pl.tag ?? 'Микс',
+          kind: pl.kind ?? 'mood',
+          exclude_keys: excludeKeys,
+          disliked_keys: get().dislikedKeys,
+          disliked_artists: get().dislikedArtists
+        })
+      })
+      if (!res.ok) throw new Error('Не удалось подобрать другие треки')
+      const data = (await res.json()) as { playlist?: DiscoverPlaylist }
+      const updated = data.playlist
+      if (!updated || !updated.tracks || updated.tracks.length === 0) {
+        useAppStore.getState().showToast('Не удалось подобрать другие треки', 'info')
+        return
+      }
+      set((s) => ({
+        mixes: s.mixes.map((m) => (m.id === pl.id ? { ...updated, id: pl.id } : m)),
+        selectedPlaylist:
+          s.selectedPlaylist && s.selectedPlaylist.id === pl.id
+            ? { ...updated, id: pl.id }
+            : s.selectedPlaylist
+      }))
+      useAppStore.getState().showToast(`Подобраны новые треки для «${pl.title}»`, 'success')
+    } catch (err) {
+      useAppStore
+        .getState()
+        .showToast(
+          err instanceof Error ? err.message : 'Ошибка обновления подборки',
+          'error'
+        )
+    } finally {
+      set((s) => {
+        const next = { ...s.refreshingMixIds }
+        delete next[pl.id]
+        return { refreshingMixIds: next }
+      })
     }
   },
 

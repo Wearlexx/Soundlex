@@ -268,6 +268,8 @@ let lastPositionSyncAt = 0
 let lastNonZeroVolume = readStoredVolume() > 0 ? readStoredVolume() : 0.75
 let previewNoticeShown = false
 const discoverOrigin = new Map<number, string>()
+const discoverDirectUrl = new Map<number, string>()
+const discoverCacheFallback = new Set<number>()
 const discoverRetried = new Set<number>()
 
 // --- Real-time Listening Analytics Tracker (main window only) ---
@@ -556,19 +558,22 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
             )
         })
       }
-      const resolvedUrl = `${base}${data.stream_url}`
+      const rawResolvedUrl = `${base}${data.stream_url}`
+      discoverDirectUrl.set(track.id, rawResolvedUrl)
+      const cacheKey = Math.abs(track.id)
+      const cachedUrl = `${localBase}/api/discover/cached-stream?key=${cacheKey}&url=${encodeURIComponent(rawResolvedUrl)}`
       const resolvedDuration = track.duration > 0 ? track.duration : data.duration || 0
       set((s) => ({
         currentTrack: s.currentTrack
-          ? { ...s.currentTrack, source_url: resolvedUrl, duration: resolvedDuration }
+          ? { ...s.currentTrack, source_url: cachedUrl, duration: resolvedDuration }
           : null,
         duration: resolvedDuration,
         isCurrentTrackPreview: Boolean(data.is_preview),
         queue: s.queue.map((q) =>
-          q.id === track.id ? { ...q, source_url: resolvedUrl, duration: resolvedDuration } : q
+          q.id === track.id ? { ...q, source_url: cachedUrl, duration: resolvedDuration } : q
         )
       }))
-      void audioEngine.transitionTo(resolvedUrl, {
+      void audioEngine.transitionTo(cachedUrl, {
         autoPlay,
         fadeDurationSec: autoPlay ? fadeDurationSec : 0,
         lufs: track.lufs ?? null
@@ -625,6 +630,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     const audioUrl = getTrackAudioUrl(track)
     if (audioUrl && audioUrl.startsWith('discover://')) {
       discoverOrigin.set(track.id, audioUrl)
+      discoverCacheFallback.delete(track.id)
       discoverRetried.delete(track.id)
       void resolveDiscover(track, audioUrl, autoPlay, fadeDurationSec, false)
     } else {
@@ -800,6 +806,23 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       onError: (_message) => {
         const current = get().currentTrack
         if (current) {
+          const directUrl = discoverDirectUrl.get(current.id)
+          if (
+            directUrl &&
+            current.source_url?.includes('/api/discover/cached-stream') &&
+            !discoverCacheFallback.has(current.id)
+          ) {
+            discoverCacheFallback.add(current.id)
+            set((s) => ({
+              currentTrack: s.currentTrack ? { ...s.currentTrack, source_url: directUrl } : null
+            }))
+            void audioEngine.transitionTo(directUrl, {
+              autoPlay: true,
+              fadeDurationSec: 0,
+              lufs: current.lufs ?? null
+            })
+            return
+          }
           const origin = discoverOrigin.get(current.id)
           if (origin && !discoverRetried.has(current.id)) {
             discoverRetried.add(current.id)

@@ -178,6 +178,54 @@ let reactionSeq = 1
 let lastHostSyncedTrackId: number | null = null
 let lastHostItemIdByTrackId = new Map<number, number>()
 let hostSyncPaused = false
+let prevGuestEffect: {
+  preset: 'normal' | 'slowed' | 'nightcore' | 'custom'
+  speed: number
+  reverb: number
+} | null = null
+
+const STANDARD_ROOM_PRESETS = {
+  normal: { speed: 1.0, reverb: 0 },
+  slowed: { speed: 0.85, reverb: 35 },
+  nightcore: { speed: 1.22, reverb: 5 }
+} as const
+
+function applyEffectToPlayer(
+  player: ReturnType<typeof usePlayerStore.getState>,
+  speedRaw: number,
+  reverbRaw: number,
+  presetRaw?: string | null
+): void {
+  const speed = Math.round(Math.max(0.7, Math.min(1.4, Number(speedRaw) || 1.0)) * 100) / 100
+  const reverb = Math.round(Math.max(0, Math.min(80, Number(reverbRaw) || 0)))
+  if (
+    Math.abs(player.audioEffect.speed - speed) <= 0.005 &&
+    Math.abs(player.audioEffect.reverb - reverb) <= 0.5
+  ) {
+    return
+  }
+  const candidate =
+    presetRaw === 'normal' || presetRaw === 'slowed' || presetRaw === 'nightcore'
+      ? presetRaw
+      : null
+  if (
+    candidate &&
+    Math.abs(speed - STANDARD_ROOM_PRESETS[candidate].speed) <= 0.005 &&
+    Math.abs(reverb - STANDARD_ROOM_PRESETS[candidate].reverb) <= 0.5
+  ) {
+    player.setEffectPreset(candidate)
+  } else {
+    player.setEffectParams({ speed, reverb })
+  }
+}
+
+function restoreGuestEffect(): void {
+  if (!prevGuestEffect) return
+  const saved = prevGuestEffect
+  prevGuestEffect = null
+  const player = usePlayerStore.getState()
+  applyEffectToPlayer(player, saved.speed, saved.reverb, saved.preset)
+}
 
 function clearRoomTimers(): void {
   if (pingTimer) {
@@ -238,21 +286,8 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
     const player = usePlayerStore.getState()
     const item = queue.find((q) => q.item_id === pb.current_item_id) ?? null
 
-    // Mirror speed/reverb preset smoothly
-    const targetPreset =
-      pb.preset === 'slowed' || pb.preset === 'nightcore' || pb.preset === 'normal'
-        ? pb.preset
-        : 'custom'
-    if (
-      Math.abs(player.audioEffect.speed - pb.speed) > 0.01 ||
-      Math.abs(player.audioEffect.reverb - pb.reverb) > 0.5
-    ) {
-      if (targetPreset === 'normal' || targetPreset === 'slowed' || targetPreset === 'nightcore') {
-        player.setEffectPreset(targetPreset)
-      } else {
-        player.setEffectParams({ speed: pb.speed, reverb: pb.reverb })
-      }
-    }
+    // Mirror exact speed/reverb/preset from host (including Slowed + Reverb, Nightcore, or custom)
+    applyEffectToPlayer(player, pb.speed, pb.reverb, pb.preset)
 
     if (!item) {
       if (player.isPlaying) player.pause()
@@ -275,10 +310,17 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
     if (player.currentTrack?.id !== synTrack.id) {
       const idx = synQueue.findIndex((t) => t.id === synTrack.id)
       player.playQueue(synQueue, Math.max(0, idx), `Комната ${get().roomCode ?? ''}`)
+      // Re-apply effect right after playQueue starts loading the new track
+      setTimeout(() => {
+        if (get().mode === 'guest') {
+          applyEffectToPlayer(usePlayerStore.getState(), pb.speed, pb.reverb, pb.preset)
+        }
+      }, 60)
       if (targetPos > 0.6) {
         setTimeout(() => {
           if (get().mode === 'guest') {
             usePlayerStore.getState().seek(targetPos)
+            applyEffectToPlayer(usePlayerStore.getState(), pb.speed, pb.reverb, pb.preset)
             if (!pb.is_playing) usePlayerStore.getState().pause()
           }
         }, 250)
@@ -482,8 +524,10 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
           )
         } else if (mtype === 'room_closed') {
           useAppStore.getState().showToast('Хост закрыл комнату', 'info')
+          const wasGuest = get().mode === 'guest'
           clearRoomTimers()
           closeRoomSocket()
+          if (wasGuest) restoreGuestEffect()
           set({
             mode: 'idle',
             roomBaseUrl: null,
@@ -712,6 +756,14 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
         }
         const snap = (await res.json()) as RoomStateSnapshot
         clearRoomTimers()
+        if (!prevGuestEffect) {
+          const eff = usePlayerStore.getState().audioEffect
+          prevGuestEffect = {
+            preset: eff.preset,
+            speed: eff.speed,
+            reverb: eff.reverb
+          }
+        }
         set({
           mode: 'guest',
           nickname: nick,
@@ -753,6 +805,7 @@ export const useRoomStore = create<RoomStoreState>((set, get) => {
       }
       lastHostItemIdByTrackId = new Map()
       lastHostSyncedTrackId = null
+      if (mode === 'guest') restoreGuestEffect()
       set({
         mode: 'idle',
         roomBaseUrl: null,

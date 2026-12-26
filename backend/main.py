@@ -26,7 +26,7 @@ import httpx
 from pydantic import BaseModel
 
 from pathlib import Path
-from config import DB_PATH, DEFAULT_PORT, ensure_dirs, load_settings, save_settings
+from config import DB_PATH, DEFAULT_PORT, USER_DATA_DIR, ensure_dirs, load_settings, save_settings
 from database import get_track, init_db
 from models import (
     DependenciesStatus,
@@ -1652,6 +1652,7 @@ from services.discover_service import (
     get_stream_entry as discover_get_stream_entry,
     get_taste_profile as discover_get_taste_profile,
     invalidate_stream as discover_invalidate_stream,
+    refresh_single_mix as discover_refresh_mix,
     resolve_stream as discover_resolve_stream,
     search_discover as discover_search_tracks,
     search_discover_playlists as discover_search_playlists,
@@ -1673,6 +1674,16 @@ class DiscoverMixesRequest(BaseModel):
     seeds: list[list[str]] = []
     dominant_mode: str | None = None
     time_bucket: str | None = None
+    disliked_keys: list[str] = []
+    disliked_artists: list[str] = []
+
+
+class DiscoverRefreshMixRequest(BaseModel):
+    mix_id: str
+    title: str = ""
+    tag: str = "Микс"
+    kind: str = "mood"
+    exclude_keys: list[str] = []
     disliked_keys: list[str] = []
     disliked_artists: list[str] = []
 
@@ -1785,6 +1796,27 @@ async def api_discover_mixes_post(payload: DiscoverMixesRequest) -> dict:
             disliked_artists=payload.disliked_artists,
         )
         return {"playlists": playlists}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=format_user_error(exc)) from exc
+
+
+@app.post("/api/discover/refresh-mix")
+async def api_discover_refresh_mix(payload: DiscoverRefreshMixRequest) -> dict:
+    settings = load_settings()
+    try:
+        playlist = await asyncio.to_thread(
+            discover_refresh_mix,
+            mix_id=payload.mix_id,
+            title=payload.title,
+            tag=payload.tag,
+            kind=payload.kind,
+            exclude_keys=payload.exclude_keys,
+            disliked_keys=payload.disliked_keys,
+            disliked_artists=payload.disliked_artists,
+            proxy=settings.get("proxy") or None,
+            yandex_token=settings.get("yandex_token") or None,
+        )
+        return {"playlist": playlist}
     except Exception as exc:
         raise HTTPException(status_code=502, detail=format_user_error(exc)) from exc
 
@@ -1937,6 +1969,176 @@ async def api_discover_stream_proxy(stream_id: str, request: Request) -> Streami
 
     return StreamingResponse(
         _iter_bytes(),
+        status_code=upstream_resp.status_code,
+        headers=resp_headers,
+    )
+
+
+# --- Local Disk Stream Cache (LRU <= 500 MB) ---
+_STREAM_DISK_CACHE_DIR = USER_DATA_DIR / "stream_cache"
+_STREAM_DISK_CACHE_MAX_BYTES = 500 * 1024 * 1024
+_STREAM_DISK_LOCK = threading.Lock()
+_STREAM_BG_INFLIGHT: set[str] = set()
+
+
+def _safe_cache_key(raw_key: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9_-]", "", str(raw_key or ""))[:48]
+    return cleaned or "track"
+
+
+def _prune_stream_cache() -> None:
+    try:
+        _STREAM_DISK_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        files = [p for p in _STREAM_DISK_CACHE_DIR.glob("*.audio") if p.is_file()]
+        total = sum(p.stat().st_size for p in files)
+        if total <= _STREAM_DISK_CACHE_MAX_BYTES:
+            return
+        files.sort(key=lambda p: p.stat().st_mtime)
+        for f in files:
+            if total <= _STREAM_DISK_CACHE_MAX_BYTES:
+                break
+            try:
+                sz = f.stat().st_size
+                f.unlink()
+                meta_f = f.with_suffix(".meta")
+                if meta_f.exists():
+                    meta_f.unlink()
+                total -= sz
+            except OSError:
+                pass
+    except Exception:
+        pass
+
+
+def _bg_cache_stream(key: str, url: str) -> None:
+    safe_key = _safe_cache_key(key)
+    target = _STREAM_DISK_CACHE_DIR / f"{safe_key}.audio"
+    tmp_path = _STREAM_DISK_CACHE_DIR / f"{safe_key}.tmp"
+    meta_path = _STREAM_DISK_CACHE_DIR / f"{safe_key}.meta"
+    try:
+        _STREAM_DISK_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        if target.exists() and target.stat().st_size > 16 * 1024:
+            return
+        with httpx.Client(
+            follow_redirects=True,
+            timeout=httpx.Timeout(45.0, connect=10.0),
+        ) as client:
+            with client.stream("GET", url) as resp:
+                if resp.status_code >= 400:
+                    return
+                ctype = (resp.headers.get("content-type") or "audio/mpeg").split(";")[0].strip()
+                written = 0
+                max_single = 40 * 1024 * 1024
+                with tmp_path.open("wb") as fh:
+                    for chunk in resp.iter_bytes(chunk_size=65536):
+                        if not chunk:
+                            continue
+                        written += len(chunk)
+                        if written > max_single:
+                            fh.close()
+                            tmp_path.unlink(missing_ok=True)
+                            return
+                        fh.write(chunk)
+                if written < 16 * 1024:
+                    tmp_path.unlink(missing_ok=True)
+                    return
+                tmp_path.replace(target)
+                meta_path.write_text(ctype, encoding="utf-8")
+                _prune_stream_cache()
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+    finally:
+        with _STREAM_DISK_LOCK:
+            _STREAM_BG_INFLIGHT.discard(safe_key)
+
+
+@app.get("/api/discover/cached-stream")
+async def api_discover_cached_stream(key: str, url: str, request: Request) -> StreamingResponse:
+    safe_key = _safe_cache_key(key)
+    target = _STREAM_DISK_CACHE_DIR / f"{safe_key}.audio"
+    meta_path = _STREAM_DISK_CACHE_DIR / f"{safe_key}.meta"
+
+    if target.exists() and target.stat().st_size > 16 * 1024:
+        try:
+            now = time.time()
+            import os as _os
+            _os.utime(target, (now, now))
+        except OSError:
+            pass
+        media_type = "audio/mpeg"
+        if meta_path.exists():
+            try:
+                saved_ct = meta_path.read_text(encoding="utf-8").strip()
+                if saved_ct:
+                    media_type = saved_ct
+            except OSError:
+                pass
+        resp = _serve_file_with_range(target, request, media_type=media_type)
+        resp.headers["X-Soundlex-Cache"] = "HIT"
+        return resp
+
+    clean_url = (url or "").strip()
+    if not clean_url.startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="Некорректный URL потока")
+
+    # Kick off background full-track disk caching
+    with _STREAM_DISK_LOCK:
+        if safe_key not in _STREAM_BG_INFLIGHT:
+            _STREAM_BG_INFLIGHT.add(safe_key)
+            threading.Thread(
+                target=_bg_cache_stream,
+                args=(safe_key, clean_url),
+                daemon=True,
+            ).start()
+
+    upstream_headers: dict[str, str] = {}
+    range_hdr = request.headers.get("range")
+    if range_hdr:
+        upstream_headers["Range"] = range_hdr
+
+    client = httpx.AsyncClient(
+        follow_redirects=True,
+        timeout=httpx.Timeout(30.0, connect=10.0),
+    )
+    req = client.build_request("GET", clean_url, headers=upstream_headers)
+    try:
+        upstream_resp = await client.send(req, stream=True)
+    except Exception as exc:
+        await client.aclose()
+        raise HTTPException(status_code=502, detail=f"Ошибка кеш-прокси потока: {exc}") from exc
+
+    if upstream_resp.status_code >= 400:
+        status_code = upstream_resp.status_code
+        await upstream_resp.aclose()
+        await client.aclose()
+        raise HTTPException(status_code=status_code, detail="Поток недоступен")
+
+    resp_headers: dict[str, str] = {
+        "Accept-Ranges": "bytes",
+        "Access-Control-Allow-Origin": "*",
+        "Cache-Control": "no-store",
+        "X-Soundlex-Cache": "MISS",
+    }
+    for h_name in ("content-type", "content-length", "content-range"):
+        val = upstream_resp.headers.get(h_name)
+        if val:
+            resp_headers[h_name.title()] = val
+    if "Content-Type" not in resp_headers:
+        resp_headers["Content-Type"] = "audio/mpeg"
+
+    async def _iter_proxy():
+        try:
+            async for chunk in upstream_resp.aiter_bytes(chunk_size=65536):
+                yield chunk
+        finally:
+            await upstream_resp.aclose()
+            await client.aclose()
+
+    return StreamingResponse(
+        _iter_proxy(),
         status_code=upstream_resp.status_code,
         headers=resp_headers,
     )
