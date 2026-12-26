@@ -29,6 +29,12 @@ const TELEGRAM_BOT_USERNAME = (Deno.env.get('TELEGRAM_BOT_USERNAME') ?? '')
   .trim()
   .replace(/^@+/, '')
 const TELEGRAM_WEBHOOK_SECRET = (Deno.env.get('TELEGRAM_WEBHOOK_SECRET') ?? '').trim()
+const ANDROID_APK_URL = (
+  Deno.env.get('ANDROID_APK_URL') ??
+  'https://github.com/Wearlexx/Soundlex-Android/releases/latest/download/Soundlex-Android.apk'
+).trim()
+const ANDROID_RELEASES_URL = 'https://github.com/Wearlexx/Soundlex-Android/releases'
+const WINDOWS_RELEASE_URL = 'https://github.com/Wearlexx/Soundlex/releases/latest'
 const YANDEX_CLIENT_ID = (Deno.env.get('YANDEX_CLIENT_ID') ?? '').trim()
 const YANDEX_CLIENT_SECRET = (Deno.env.get('YANDEX_CLIENT_SECRET') ?? '').trim()
 const VK_CLIENT_ID = (Deno.env.get('VK_CLIENT_ID') ?? '').trim()
@@ -122,7 +128,11 @@ async function getBearerUserId(req: Request): Promise<string | null> {
   return data.user.id
 }
 
-async function sendTelegramMessage(chatId: number | string, text: string): Promise<void> {
+async function sendTelegramMessage(
+  chatId: number | string,
+  text: string,
+  replyMarkup?: Record<string, unknown>
+): Promise<void> {
   if (!TELEGRAM_BOT_TOKEN) return
   try {
     await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
@@ -132,12 +142,71 @@ async function sendTelegramMessage(chatId: number | string, text: string): Promi
         chat_id: chatId,
         text,
         parse_mode: 'HTML',
-        disable_web_page_preview: true
+        disable_web_page_preview: true,
+        ...(replyMarkup ? { reply_markup: replyMarkup } : {})
       })
     })
   } catch {
     // Ignore notification failures
   }
+}
+
+async function answerTelegramCallback(callbackId: string, text?: string): Promise<void> {
+  if (!TELEGRAM_BOT_TOKEN || !callbackId) return
+  try {
+    await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/answerCallbackQuery`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ callback_query_id: callbackId, ...(text ? { text } : {}) })
+    })
+  } catch {
+    // Ignore
+  }
+}
+
+async function sendTelegramApk(chatId: number | string): Promise<void> {
+  if (!TELEGRAM_BOT_TOKEN) return
+  const caption =
+    '📱 <b>Soundlex для Android (v1.0.0)</b>\n\n' +
+    'Нажми на файл ниже, чтобы скачать и установить APK.\n' +
+    '• Cloud DE (работает без VPN)\n' +
+    '• Slowed + Reverb, Nightcore и 5-полосный EQ\n' +
+    '• Моя волна, миксы, чарты, тексты и комнаты\n\n' +
+    '<i>Если Android спросит разрешение — разреши установку из Telegram.</i>'
+
+  try {
+    const resp = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        document: ANDROID_APK_URL,
+        caption,
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: '🌐 Открыть релизы на GitHub', url: ANDROID_RELEASES_URL }]
+          ]
+        }
+      })
+    })
+    const data = await resp.json().catch(() => ({ ok: false }))
+    if (resp.ok && data?.ok) return
+  } catch {
+    // Fallback below
+  }
+
+  await sendTelegramMessage(
+    chatId,
+    '📱 <b>Soundlex для Android (v1.0.0)</b>\n\n' +
+      'Не удалось прикрепить APK напрямую (возможно, сборка ещё завершается или файл слишком большой для прямой отправки). Скачай установочный файл по кнопке ниже:',
+    {
+      inline_keyboard: [
+        [{ text: '⬇️ Скачать Soundlex-Android.apk', url: ANDROID_APK_URL }],
+        [{ text: '🌐 Все релизы Android', url: ANDROID_RELEASES_URL }]
+      ]
+    }
+  )
 }
 
 function getCallbackUrl(req: Request, pathSuffix: string): string {
@@ -386,6 +455,20 @@ Deno.serve(async (req: Request) => {
     }
 
     const update = await req.json().catch(() => null)
+
+    // Handle inline button click for Android APK download
+    const callback = update?.callback_query
+    if (callback?.id && callback?.message?.chat?.id) {
+      const cbData = typeof callback.data === 'string' ? callback.data : ''
+      if (cbData === 'get_apk') {
+        await answerTelegramCallback(callback.id, 'Отправляю APK Soundlex...')
+        await sendTelegramApk(callback.message.chat.id)
+      } else {
+        await answerTelegramCallback(callback.id)
+      }
+      return jsonResponse({ ok: true })
+    }
+
     const message = update?.message
     const text = typeof message?.text === 'string' ? message.text.trim() : ''
     const from = message?.from
@@ -395,11 +478,24 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ ok: true })
     }
 
+    if (/^\/(apk|android)(@\w+)?$/i.test(text)) {
+      await sendTelegramApk(chatId)
+      return jsonResponse({ ok: true })
+    }
+
     const match = text.match(/^\/start\s+auth_([A-Za-z0-9_-]{8,80})$/)
     if (!match) {
       await sendTelegramMessage(
         chatId,
-        '👋 Привет! Я бот авторизации <b>Soundlex</b>.\n\nЧтобы войти или привязать аккаунт, нажми кнопку <b>Telegram</b> внутри приложения Soundlex.'
+        '👋 Привет! Я официальный бот <b>Soundlex</b>.\n\n' +
+          '• Чтобы войти или привязать аккаунт — нажми <b>Telegram</b> в приложении Soundlex.\n' +
+          '• Чтобы установить Soundlex на телефон — нажми кнопку ниже или отправь команду /apk.',
+        {
+          inline_keyboard: [
+            [{ text: '📱 Установить Soundlex на Android (.apk)', callback_data: 'get_apk' }],
+            [{ text: '💻 Скачать для Windows (v1.0.0)', url: WINDOWS_RELEASE_URL }]
+          ]
+        }
       )
       return jsonResponse({ ok: true })
     }
