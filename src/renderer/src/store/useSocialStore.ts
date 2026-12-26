@@ -24,6 +24,7 @@ import { useAppStore } from '@renderer/store/useAppStore'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
 import { useRoomStore } from '@renderer/store/useRoomStore'
 import { toMediaUrl } from '@renderer/utils/format'
+import { syncLibraryWithCloud as runCloudLibrarySync } from '@renderer/services/cloudSync'
 
 function mapAuthErrorRu(raw: string): string {
   const lower = raw.toLowerCase()
@@ -149,6 +150,8 @@ interface SocialState {
   activeChatFriendId: string | null
   pendingRoomInvite: PendingRoomInvite | null
   chatLoading: boolean
+  syncingLibrary: boolean
+  lastLibrarySyncAt: string | null
 
   init: () => Promise<void>
   clearAuthError: () => void
@@ -196,6 +199,7 @@ interface SocialState {
   sendRoomInviteToFriend: (friendId: string) => Promise<boolean>
   sendTrackCardInChat: (friendId: string, track: Track) => Promise<boolean>
   dismissRoomInvite: () => void
+  syncLibraryWithCloud: (quiet?: boolean) => Promise<void>
 }
 
 let realtimeChannel: RealtimeChannel | null = null
@@ -458,6 +462,9 @@ export const useSocialStore = create<SocialState>((set, get) => {
     await get().refreshLinkedIdentities()
     await get().refreshDmSummary()
     bindRealtimeAndPresence(uid)
+    setTimeout(() => {
+      void get().syncLibraryWithCloud(true)
+    }, 1500)
   }
 
   const runCustomTelegramFlow = async (mode: 'login' | 'link'): Promise<boolean> => {
@@ -1603,6 +1610,30 @@ export const useSocialStore = create<SocialState>((set, get) => {
         useAppStore.getState().showToast(`Трек «${track.title}» отправлен в чат!`, 'success')
       }
       return ok
+    },
+
+    syncingLibrary: false,
+    lastLibrarySyncAt: null,
+    syncLibraryWithCloud: async (quiet = false) => {
+      if (get().syncingLibrary) return
+      set({ syncingLibrary: true })
+      const res = await runCloudLibrarySync()
+      set({
+        syncingLibrary: false,
+        ...(res.ok && res.updatedAt ? { lastLibrarySyncAt: res.updatedAt } : {})
+      })
+      if (!quiet) {
+        if (res.ok) {
+          useAppStore
+            .getState()
+            .showToast(
+              `Синхронизировано с телефоном: ${res.favoritesCount ?? 0} избр., ${res.playlistsCount ?? 0} плейлистов`,
+              'success'
+            )
+        } else if (res.reason !== 'not_logged_in') {
+          useAppStore.getState().showToast('Не удалось синхронизировать с облаком', 'error')
+        }
+      }
     }
   }
 })

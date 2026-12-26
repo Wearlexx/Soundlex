@@ -114,6 +114,25 @@ def _norm_lrc(s: str) -> str:
     return " ".join((s or "").lower().replace("ё", "е").strip().split())
 
 
+_VARIANT_KEYWORDS = (
+    "remix",
+    "live",
+    "acoustic",
+    "instrumental",
+    "karaoke",
+    "cover",
+    "sped up",
+    "slowed",
+    "nightcore",
+    "demo",
+    "radio edit",
+)
+
+
+def _tokenize_lrc(s: str) -> list[str]:
+    return [tok for tok in re.split(r"[^a-zA-Zа-яА-ЯёЁ0-9]+", s) if len(tok) >= 2]
+
+
 def _score_lrclib_item(
     item: dict[str, Any],
     clean_title: str,
@@ -128,9 +147,9 @@ def _score_lrclib_item(
     plain = item.get("plainLyrics")
 
     if isinstance(synced, str) and synced.strip():
-        score += 60.0
+        score += 45.0
     elif isinstance(plain, str) and plain.strip():
-        score += 15.0
+        score += 18.0
     else:
         return -100.0
 
@@ -143,39 +162,70 @@ def _score_lrclib_item(
 
     # Strict artist gate: never return another artist's lyrics
     if a_low:
-        a_tokens = [tok for tok in re.split(r"[^a-zA-Zа-яА-ЯёЁ0-9]+", a_low) if len(tok) >= 2]
+        a_tokens = _tokenize_lrc(a_low)
         if cand_artist == a_low:
-            score += 32.0
+            score += 35.0
         elif a_low in cand_artist or (cand_artist and cand_artist in a_low):
-            score += 20.0
-        else:
-            overlap = [tok for tok in a_tokens if tok in cand_artist]
-            if not overlap:
+            score += 22.0
+        elif a_tokens:
+            overlap = sum(1 for tok in a_tokens if tok in cand_artist)
+            overlap_ratio = overlap / len(a_tokens)
+            if overlap_ratio < 0.5:
                 return -100.0
-            score += 6.0 * min(3, len(overlap))
+            score += 16.0 * overlap_ratio
+        else:
+            return -100.0
 
     # Strict title gate
-    t_tokens = [tok for tok in re.split(r"[^a-zA-Zа-яА-ЯёЁ0-9]+", t_low) if len(tok) >= 2]
+    t_tokens = _tokenize_lrc(t_low)
+    cand_tokens = _tokenize_lrc(cand_title)
+    cand_token_set = set(cand_tokens)
     if t_low and cand_title == t_low:
-        score += 35.0
-    elif t_low and (t_low in cand_title or (cand_title and cand_title in t_low)):
-        score += 22.0
+        score += 40.0
+    elif (
+        t_low
+        and cand_title
+        and (t_low in cand_title or cand_title in t_low)
+        and (
+            min(len(t_low), len(cand_title)) >= 4
+            or min(len(t_low), len(cand_title)) / max(1, max(len(t_low), len(cand_title))) >= 0.5
+        )
+    ):
+        score += 24.0
     elif t_tokens:
-        matched = sum(1 for tok in t_tokens if tok in cand_title)
-        if matched == 0:
+        if len(t_tokens) == 1:
+            if t_tokens[0] not in cand_token_set:
+                return -100.0
+            matched = 1
+        else:
+            matched = sum(1 for tok in t_tokens if tok in cand_token_set or tok in cand_title)
+        coverage = matched / len(t_tokens)
+        if coverage < 0.6:
             return -100.0
-        score += 4.5 * min(6, matched)
+        cand_coverage = matched / max(1, len(cand_tokens))
+        score += 28.0 * coverage * (0.5 + 0.5 * cand_coverage)
+    else:
+        return -100.0
 
-    if duration > 0 and cand_dur > 0:
+    # Penalize remix/live/karaoke/etc. mismatch when not requested in title
+    for kw in _VARIANT_KEYWORDS:
+        if kw in cand_title and kw not in t_low:
+            score -= 28.0
+            break
+
+    # Strict duration gate
+    if duration > 20 and cand_dur > 0:
         diff = abs(cand_dur - duration)
         if diff <= 3:
-            score += 18.0
+            score += 24.0
         elif diff <= 8:
-            score += 10.0
-        elif diff <= 20:
-            score += 4.0
-        elif diff > 35:
-            score -= 45.0
+            score += 14.0
+        elif diff <= 15:
+            score += 5.0
+        elif diff > 45:
+            return -100.0
+        elif diff > 25:
+            score -= 65.0
 
     return score
 
@@ -286,11 +336,13 @@ def find_lyrics(
 
     clean_t = _clean_text(title)
     clean_a = _clean_artist(artist)
-    # Handle titles formatted as "Artist - Title" when artist is generic
+    # Handle titles formatted as "Artist - Title" when artist is generic or duplicated
     if not clean_a and " - " in clean_t:
         parts = clean_t.split(" - ", 1)
         clean_a = _clean_artist(parts[0])
         clean_t = _clean_text(parts[1])
+    elif clean_a and clean_t.lower().startswith(f"{clean_a.lower()} - "):
+        clean_t = _clean_text(clean_t[len(clean_a) + 3 :])
 
     if not clean_t:
         return {"found": False, "synced": False, "lines": [], "message": "Недостаточно данных для поиска текста"}
@@ -370,11 +422,11 @@ def find_lyrics(
         reverse=True,
     )
     best_score, best = scored[0]
-    if best_score < 40.0:
-        return {"found": False, "synced": False, "lines": [], "message": "Официальный текст песни не найден"}
-
     best_lrc = best.get("syncedLyrics") if isinstance(best.get("syncedLyrics"), str) else None
     best_plain = best.get("plainLyrics") if isinstance(best.get("plainLyrics"), str) else None
+    min_score = 65.0 if (best_lrc and best_lrc.strip()) else 42.0
+    if best_score < min_score:
+        return {"found": False, "synced": False, "lines": [], "message": "Официальный текст песни не найден"}
     best_id = best.get("id") if isinstance(best.get("id"), int) else None
 
     if track_id:

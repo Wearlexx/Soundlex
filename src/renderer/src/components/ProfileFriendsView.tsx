@@ -18,6 +18,7 @@ import {
   Pencil,
   Play,
   Radio,
+  RefreshCw,
   Search,
   Send,
   Sparkles,
@@ -232,6 +233,8 @@ export function ProfileFriendsView(): React.JSX.Element {
   const sendDirectMessage = useSocialStore((s) => s.sendDirectMessage)
   const sendRoomInviteToFriend = useSocialStore((s) => s.sendRoomInviteToFriend)
   const sendTrackCardInChat = useSocialStore((s) => s.sendTrackCardInChat)
+  const syncingLibrary = useSocialStore((s) => s.syncingLibrary)
+  const syncLibraryWithCloud = useSocialStore((s) => s.syncLibraryWithCloud)
 
   const showToast = useAppStore((s) => s.showToast)
   const setActiveView = useAppStore((s) => s.setActiveView)
@@ -602,6 +605,16 @@ export function ProfileFriendsView(): React.JSX.Element {
           }}
         >
           <div className="absolute top-3.5 right-4 flex items-center gap-2">
+            <button
+              type="button"
+              disabled={syncingLibrary}
+              onClick={() => void syncLibraryWithCloud(false)}
+              title="Синхронизировать избранное, плейлисты и рекомендации с Android"
+              className="flex items-center gap-1.5 rounded-xl border border-violet-400/30 bg-violet-500/20 px-3 py-1.5 text-xs font-medium text-violet-100 backdrop-blur-md transition-colors hover:bg-violet-500/35 disabled:opacity-60"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncingLibrary ? 'animate-spin' : ''}`} />
+              <span>{syncingLibrary ? 'Синхр…' : 'Синхр. с телефоном'}</span>
+            </button>
             <button
               type="button"
               onClick={() => setEditingProfile((p) => !p)}
