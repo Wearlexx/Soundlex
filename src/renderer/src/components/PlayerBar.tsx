@@ -69,14 +69,14 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
       : 'Зациклить фрагмент (A-B Looper)'
 
   return (
-    <div className="relative z-20 shrink-0 px-3 pt-1 pb-2.5">
+    <div className="relative z-20 shrink-0 px-3 pt-1.5 pb-3">
       <footer
-        className="ambient-transition relative grid h-[78px] grid-cols-[minmax(170px,1fr)_minmax(280px,1.55fr)_minmax(200px,1fr)] items-center gap-3 overflow-visible rounded-2xl border border-white/[0.09] px-3.5 backdrop-blur-2xl lg:gap-4 lg:px-4"
+        className="ambient-transition relative flex h-[92px] items-center justify-between gap-5 overflow-visible rounded-2xl border border-white/[0.1] px-5 py-2.5 backdrop-blur-2xl"
         style={{
           background:
-            'radial-gradient(ellipse 36% 140% at 8% 50%, rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.14), transparent 72%), rgba(10, 11, 17, 0.86)',
+            'radial-gradient(ellipse 36% 140% at 8% 50%, rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.14), transparent 72%), rgba(10, 11, 17, 0.88)',
           boxShadow:
-            '0 -8px 34px -20px rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.4), 0 14px 36px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.07)'
+            '0 -8px 34px -20px rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.4), 0 14px 36px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08)'
         }}
       >
         {/* Subtle luminous top hairline following dominant cover/theme color */}
@@ -90,12 +90,12 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
         />
 
         {/* LEFT: Now playing info with ambient cover halo */}
-        <div className="flex min-w-0 items-center gap-2.5 lg:gap-3">
+        <div className="flex w-[210px] min-w-0 shrink-0 items-center gap-3 xl:w-[260px]">
           <button
             type="button"
             onClick={() => void window.api.screensaver.open()}
             title="Открыть Ambient Screensaver (Alt+S)"
-            className="ambient-transition group relative h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-white/[0.06] ring-1 ring-white/12 transition-transform hover:scale-105"
+            className="ambient-transition group relative h-[54px] w-[54px] shrink-0 overflow-hidden rounded-xl bg-white/[0.06] ring-1 ring-white/12 transition-transform hover:scale-105"
             style={
               isPlaying
                 ? {
@@ -175,7 +175,7 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
         </div>
 
         {/* CENTER: Dead-center Transport controls + A-B Looper + SoundCloud Waveform */}
-        <div className="mx-auto flex w-full max-w-[540px] min-w-0 flex-col items-center gap-1">
+        <div className="mx-auto flex w-full max-w-[520px] min-w-[260px] flex-1 flex-col items-center justify-center gap-2">
           <div className="flex items-center gap-2.5 lg:gap-3">
             <button
               type="button"
@@ -214,7 +214,7 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
               disabled={!currentTrack}
               title={isPlaying ? 'Пауза' : 'Воспроизвести'}
               aria-label={isPlaying ? 'Пауза' : 'Воспроизвести'}
-              className="ambient-transition flex h-10 w-10 items-center justify-center rounded-full bg-white text-black transition-transform hover:scale-105 active:scale-95 disabled:opacity-40"
+              className="ambient-transition flex h-9 w-9 items-center justify-center rounded-full bg-white text-black transition-transform hover:scale-105 active:scale-95 disabled:opacity-40"
               style={{
                 boxShadow: isPlaying
                   ? '0 0 22px -2px rgba(var(--ambient-r), var(--ambient-g), var(--ambient-b), 0.7), 0 4px 14px rgba(0,0,0,0.4)'
@@ -310,7 +310,7 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
         </div>
 
         {/* RIGHT: Clean Effects + Sleep + inline Volume + Ghost Stage/Queue Actions */}
-        <div className="flex min-w-0 items-center justify-end gap-1 lg:gap-1.5">
+        <div className="flex shrink-0 items-center justify-end gap-1.5">
           <AudioEffectsControl />
           <div className="hidden items-center xl:flex">
             <SleepTimerControl />
@@ -334,7 +334,7 @@ export function PlayerBar({ queueOpen = false, onToggleQueue }: PlayerBarProps):
               )}
             </button>
 
-            <div className="relative flex h-4 w-16 items-center lg:w-20">
+            <div className="relative flex h-4 w-20 items-center">
               <div className="h-1 w-full overflow-hidden rounded-full bg-white/15">
                 <div
                   className="ambient-transition h-full rounded-full"

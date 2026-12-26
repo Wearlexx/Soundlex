@@ -134,8 +134,8 @@ export function AudioEffectsControl(): React.JSX.Element {
 
   return (
     <div ref={containerRef} className="relative flex shrink-0 items-center gap-1.5">
-      {/* Compact mode segmented control */}
-      <div className="hidden items-center gap-0.5 rounded-full border border-white/[0.07] bg-white/[0.03] p-0.5 xl:flex">
+      {/* Full 3-button segmented control on ultra-wide screens (2xl+) */}
+      <div className="hidden items-center gap-0.5 rounded-full border border-white/[0.07] bg-white/[0.03] p-0.5 2xl:flex">
         {PRESETS.map((p) => {
           const isActive = audioEffect.preset === p.id
           return (
@@ -155,6 +155,51 @@ export function AudioEffectsControl(): React.JSX.Element {
           )
         })}
       </div>
+
+      {/* Compact single cycle pill below 2xl so center controls never overlap */}
+      <button
+        type="button"
+        onClick={() => {
+          const next =
+            audioEffect.preset === 'normal'
+              ? 'slowed'
+              : audioEffect.preset === 'slowed'
+                ? 'nightcore'
+                : 'normal'
+          setEffectPreset(next)
+        }}
+        title="Переключить режим (Normal → Slowed → Nightcore)"
+        className={`flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[11px] font-semibold transition-all duration-200 2xl:hidden ${
+          audioEffect.preset === 'slowed'
+            ? 'border-violet-400/50 bg-violet-500/20 text-violet-100'
+            : audioEffect.preset === 'nightcore'
+              ? 'border-pink-400/50 bg-pink-500/20 text-pink-100'
+              : audioEffect.preset === 'custom'
+                ? 'border-amber-400/45 bg-amber-500/15 text-amber-100'
+                : 'border-white/[0.08] bg-white/[0.04] text-zinc-300 hover:bg-white/[0.09] hover:text-white'
+        }`}
+      >
+        <span
+          className={`h-1.5 w-1.5 rounded-full ${
+            audioEffect.preset === 'slowed'
+              ? 'bg-violet-400'
+              : audioEffect.preset === 'nightcore'
+                ? 'bg-pink-400'
+                : audioEffect.preset === 'custom'
+                  ? 'bg-amber-400'
+                  : 'bg-zinc-400'
+          }`}
+        />
+        <span>
+          {audioEffect.preset === 'slowed'
+            ? 'Slowed'
+            : audioEffect.preset === 'nightcore'
+              ? 'Nightcore'
+              : audioEffect.preset === 'custom'
+                ? 'Custom'
+                : 'Normal'}
+        </span>
+      </button>
 
       {/* Fine-tuning / Equalizer popover trigger */}
       <button
