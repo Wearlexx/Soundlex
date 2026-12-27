@@ -228,6 +228,8 @@ const api: ElectronAPI = {
       ipcRenderer.invoke('playlists:add-track', playlistId, trackId),
     removeTrack: (playlistId, trackId) =>
       ipcRenderer.invoke('playlists:remove-track', playlistId, trackId),
+    reorderTracks: (playlistId, orderedTrackIds) =>
+      ipcRenderer.invoke('playlists:reorder-tracks', playlistId, orderedTrackIds),
     setAutoSync: (playlistId, autoSync) =>
       ipcRenderer.invoke('playlists:set-auto-sync', playlistId, autoSync)
   },

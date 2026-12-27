@@ -14,6 +14,7 @@ import {
   getWrappedAnalytics,
   recordPlayHistory,
   removeTrackFromPlaylist,
+  reorderPlaylistTracks,
   searchTracks,
   setPlaylistAutoSync,
   toggleTrackFavorite,
@@ -592,6 +593,15 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): void
     'playlists:remove-track',
     (_event, playlistId: number, trackId: number): void => {
       removeTrackFromPlaylist(Number(playlistId), Number(trackId))
+    }
+  )
+
+  ipcMain.handle(
+    'playlists:reorder-tracks',
+    (_event, playlistId: number, orderedTrackIds: number[]): Track[] => {
+      const safeIds = Array.isArray(orderedTrackIds) ? orderedTrackIds.map(Number) : []
+      reorderPlaylistTracks(Number(playlistId), safeIds)
+      return getPlaylistTracks(Number(playlistId))
     }
   )
 

@@ -97,6 +97,7 @@ function TrackTable({
   const showToast = useAppStore((s) => s.showToast)
   const addTrackToPlaylist = useAppStore((s) => s.addTrackToPlaylist)
   const removeTrackFromPlaylist = useAppStore((s) => s.removeTrackFromPlaylist)
+  const reorderPlaylistTracks = useAppStore((s) => s.reorderPlaylistTracks)
   const openShareModal = useRoomStore((s) => s.openShareModal)
   const addLocalTrackToRoom = useRoomStore((s) => s.addLocalTrackToRoom)
   const roomMode = useRoomStore((s) => s.mode)
@@ -117,6 +118,21 @@ function TrackTable({
     x: number
     y: number
   } | null>(null)
+  const [draggedTrackId, setDraggedTrackId] = useState<number | null>(null)
+  const [dragOverTrackId, setDragOverTrackId] = useState<number | null>(null)
+
+  const canReorder = isPlaylistView && playlistId !== null && items.length > 1
+
+  const moveTrackInPlaylist = (fromIdx: number, toIdx: number): void => {
+    if (!canReorder || playlistId === null) return
+    if (fromIdx < 0 || toIdx < 0 || fromIdx >= items.length || toIdx >= items.length) return
+    if (fromIdx === toIdx) return
+    const nextIds = items.map((t) => t.id)
+    const [moved] = nextIds.splice(fromIdx, 1)
+    if (moved === undefined) return
+    nextIds.splice(toIdx, 0, moved)
+    void reorderPlaylistTracks(playlistId, nextIds)
+  }
 
   const virtualizer = useVirtualizer({
     count: items.length,
@@ -176,6 +192,41 @@ function TrackTable({
             return (
               <div
                 key={track.id}
+                draggable={canReorder}
+                onDragStart={(e) => {
+                  if (!canReorder) return
+                  setDraggedTrackId(track.id)
+                  e.dataTransfer.effectAllowed = 'move'
+                  e.dataTransfer.setData('text/plain', String(track.id))
+                }}
+                onDragOver={(e) => {
+                  if (!canReorder || draggedTrackId === null || draggedTrackId === track.id) return
+                  e.preventDefault()
+                  e.dataTransfer.dropEffect = 'move'
+                  if (dragOverTrackId !== track.id) {
+                    setDragOverTrackId(track.id)
+                  }
+                }}
+                onDragLeave={() => {
+                  if (dragOverTrackId === track.id) {
+                    setDragOverTrackId(null)
+                  }
+                }}
+                onDrop={(e) => {
+                  if (!canReorder) return
+                  e.preventDefault()
+                  const fromId = draggedTrackId ?? Number(e.dataTransfer.getData('text/plain'))
+                  setDraggedTrackId(null)
+                  setDragOverTrackId(null)
+                  const fromIdx = items.findIndex((t) => t.id === fromId)
+                  if (fromIdx !== -1 && fromIdx !== idx) {
+                    moveTrackInPlaylist(fromIdx, idx)
+                  }
+                }}
+                onDragEnd={() => {
+                  setDraggedTrackId(null)
+                  setDragOverTrackId(null)
+                }}
                 onDoubleClick={() => playTrack(track, items, contextLabel)}
                 onContextMenu={(e) => {
                   e.preventDefault()
@@ -183,10 +234,14 @@ function TrackTable({
                   setContextMenu({
                     track,
                     x: Math.min(window.innerWidth - 220, e.clientX),
-                    y: Math.min(window.innerHeight - 280, e.clientY)
+                    y: Math.min(window.innerHeight - 340, e.clientY)
                   })
                 }}
-                className="group absolute top-0 left-0 grid w-full grid-cols-[44px_minmax(0,2fr)_minmax(0,1.2fr)_64px_192px] items-center gap-3 border-b border-white/[0.035] px-4 transition-colors hover:bg-white/[0.05]"
+                className={`group absolute top-0 left-0 grid w-full grid-cols-[44px_minmax(0,2fr)_minmax(0,1.2fr)_64px_192px] items-center gap-3 border-b border-white/[0.035] px-4 transition-colors hover:bg-white/[0.05] ${
+                  canReorder ? 'cursor-grab active:cursor-grabbing' : ''
+                } ${draggedTrackId === track.id ? 'opacity-45' : ''} ${
+                  dragOverTrackId === track.id ? 'border-t-2 border-t-violet-400 bg-violet-500/10' : ''
+                }`}
                 style={{
                   height: `${vRow.size}px`,
                   transform: `translateY(${vRow.start}px)`,
@@ -401,14 +456,46 @@ function TrackTable({
                   )}
 
                   {isPlaylistView && playlistId !== null ? (
-                    <button
-                      type="button"
-                      onClick={() => void removeTrackFromPlaylist(playlistId, track.id)}
-                      title="Убрать из плейлиста"
-                      className="rounded-md p-1.5 text-zinc-400 opacity-0 transition-all hover:bg-red-500/20 hover:text-red-400 group-hover:opacity-100"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
+                    <>
+                      {canReorder && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              moveTrackInPlaylist(idx, idx - 1)
+                            }}
+                            title="Переместить выше"
+                            aria-label="Переместить выше"
+                            className="rounded-md p-1 text-zinc-400 opacity-0 transition-all hover:bg-white/10 hover:text-white disabled:opacity-20 disabled:hover:bg-transparent group-hover:opacity-100"
+                          >
+                            <ChevronUp className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === items.length - 1}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              moveTrackInPlaylist(idx, idx + 1)
+                            }}
+                            title="Переместить ниже"
+                            aria-label="Переместить ниже"
+                            className="rounded-md p-1 text-zinc-400 opacity-0 transition-all hover:bg-white/10 hover:text-white disabled:opacity-20 disabled:hover:bg-transparent group-hover:opacity-100"
+                          >
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void removeTrackFromPlaylist(playlistId, track.id)}
+                        title="Убрать из плейлиста"
+                        className="rounded-md p-1.5 text-zinc-400 opacity-0 transition-all hover:bg-red-500/20 hover:text-red-400 group-hover:opacity-100"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </>
                   ) : (
                     <button
                       type="button"
@@ -567,17 +654,52 @@ function TrackTable({
           )}
           <div className="my-1 border-t border-white/[0.07]" />
           {isPlaylistView && playlistId !== null ? (
-            <button
-              type="button"
-              onClick={() => {
-                void removeTrackFromPlaylist(playlistId, contextMenu.track.id)
-                setContextMenu(null)
-              }}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-red-400 transition-colors hover:bg-red-500/15"
-            >
-              <X className="h-3.5 w-3.5" />
-              <span>Убрать из плейлиста</span>
-            </button>
+            <>
+              {canReorder && (
+                <>
+                  <button
+                    type="button"
+                    disabled={items.findIndex((t) => t.id === contextMenu.track.id) <= 0}
+                    onClick={() => {
+                      const fromIdx = items.findIndex((t) => t.id === contextMenu.track.id)
+                      moveTrackInPlaylist(fromIdx, 0)
+                      setContextMenu(null)
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-zinc-200 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40 disabled:hover:bg-transparent"
+                  >
+                    <ChevronUp className="h-3.5 w-3.5 text-violet-400" />
+                    <span>Переместить в начало</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      items.findIndex((t) => t.id === contextMenu.track.id) === items.length - 1
+                    }
+                    onClick={() => {
+                      const fromIdx = items.findIndex((t) => t.id === contextMenu.track.id)
+                      moveTrackInPlaylist(fromIdx, items.length - 1)
+                      setContextMenu(null)
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-zinc-200 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40 disabled:hover:bg-transparent"
+                  >
+                    <ChevronDown className="h-3.5 w-3.5 text-violet-400" />
+                    <span>Переместить в конец</span>
+                  </button>
+                  <div className="my-1 border-t border-white/[0.07]" />
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  void removeTrackFromPlaylist(playlistId, contextMenu.track.id)
+                  setContextMenu(null)
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-red-400 transition-colors hover:bg-red-500/15"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>Убрать из плейлиста</span>
+              </button>
+            </>
           ) : (
             <button
               type="button"

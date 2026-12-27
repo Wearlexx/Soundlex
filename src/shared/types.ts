@@ -621,6 +621,7 @@ export interface ElectronAPI {
     getTracks: (playlistId: number) => Promise<Track[]>
     addTrack: (playlistId: number, trackId: number) => Promise<void>
     removeTrack: (playlistId: number, trackId: number) => Promise<void>
+    reorderTracks: (playlistId: number, orderedTrackIds: number[]) => Promise<Track[]>
     setAutoSync: (playlistId: number, autoSync: boolean) => Promise<Playlist>
   }
   analytics: {

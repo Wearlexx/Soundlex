@@ -70,6 +70,7 @@ interface AppState {
   openSmartPlaylist: (kind: SmartPlaylistKind) => Promise<void>
   addTrackToPlaylist: (playlistId: number, trackId: number) => Promise<void>
   removeTrackFromPlaylist: (playlistId: number, trackId: number) => Promise<void>
+  reorderPlaylistTracks: (playlistId: number, orderedTrackIds: number[]) => Promise<void>
   setPlaylistAutoSync: (playlistId: number, autoSync: boolean) => Promise<void>
   setSearchQuery: (query: string) => Promise<void>
   setIsMaximized: (maximized: boolean) => void
@@ -457,6 +458,32 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (get().selectedPlaylistId === playlistId) {
       const playlistTracks = await window.api.playlists.getTracks(playlistId)
       set({ playlistTracks })
+    }
+  },
+
+  reorderPlaylistTracks: async (playlistId, orderedTrackIds) => {
+    if (get().selectedPlaylistId === playlistId) {
+      const current = get().playlistTracks
+      const byId = new Map(current.map((t) => [t.id, t]))
+      const seen = new Set<number>()
+      const reordered: Track[] = []
+      for (const id of orderedTrackIds) {
+        const track = byId.get(id)
+        if (track && !seen.has(id)) {
+          seen.add(id)
+          reordered.push(track)
+        }
+      }
+      for (const track of current) {
+        if (!seen.has(track.id)) {
+          reordered.push(track)
+        }
+      }
+      set({ playlistTracks: reordered })
+    }
+    const updated = await window.api.playlists.reorderTracks(playlistId, orderedTrackIds)
+    if (get().selectedPlaylistId === playlistId) {
+      set({ playlistTracks: updated })
     }
   },
 

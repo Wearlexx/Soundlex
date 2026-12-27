@@ -577,6 +577,41 @@ export function removeTrackFromPlaylist(playlistId: number, trackId: number): vo
     .run(playlistId, trackId)
 }
 
+export function reorderPlaylistTracks(playlistId: number, orderedTrackIds: number[]): void {
+  const database = ensureDb()
+  const existing = database
+    .prepare(
+      `SELECT track_id FROM playlist_tracks
+       WHERE playlist_id = ?
+       ORDER BY position ASC, track_id ASC`
+    )
+    .all(playlistId) as Array<{ track_id: number }>
+  const existingSet = new Set(existing.map((r) => r.track_id))
+  const finalOrder: number[] = []
+  const seen = new Set<number>()
+  for (const id of orderedTrackIds) {
+    const n = Number(id)
+    if (existingSet.has(n) && !seen.has(n)) {
+      seen.add(n)
+      finalOrder.push(n)
+    }
+  }
+  for (const row of existing) {
+    if (!seen.has(row.track_id)) {
+      finalOrder.push(row.track_id)
+    }
+  }
+  const stmt = database.prepare(
+    `UPDATE playlist_tracks SET position = ? WHERE playlist_id = ? AND track_id = ?`
+  )
+  const tx = database.transaction((ids: number[]) => {
+    ids.forEach((trackId, idx) => {
+      stmt.run(idx, playlistId, trackId)
+    })
+  })
+  tx(finalOrder)
+}
+
 function normalizeEffectMode(mode: string | undefined | null): AnalyticsEffectMode {
   if (mode === 'Slowed + Reverb') return 'Slowed + Reverb'
   if (mode === 'Nightcore') return 'Nightcore'
