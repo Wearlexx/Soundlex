@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -27,8 +28,13 @@ _NOISE_PATTERNS = [
     r"\[\s*official\s*(music\s*)?(video|audio|lyric\s*video|lyrics|visualizer|mv)\s*\]",
     r"\(\s*(feat\.?|ft\.?)\s*[^)]+\)",
     r"\[\s*(feat\.?|ft\.?)\s*[^\]]+\]",
-    r"\(\s*(hd|hq|4k|8d|audio|lyrics|lyric|explicit|clean|remastered|remaster|sped\s*up)\s*\)",
-    r"\[\s*(hd|hq|4k|8d|audio|lyrics|lyric|explicit|clean|remastered|remaster|sped\s*up)\s*\]",
+    r"\(\s*(hd|hq|4k|8d|audio|audio\s*only|music\s*video|lyrics|lyric|explicit|clean|remastered|remaster|sped\s*up|full)\s*\)",
+    r"\[\s*(hd|hq|4k|8d|audio|audio\s*only|music\s*video|lyrics|lyric|explicit|clean|remastered|remaster|sped\s*up|full)\s*\]",
+    r"\(\s*prod\.?\s*(?:by\s+)?[^)]+\)",
+    r"\[\s*prod\.?\s*(?:by\s+)?[^\]]+\]",
+    r"\bprod\.?\s*(?:by\s+)?[a-zA-Zа-яА-Я0-9_.-]+",
+    r"\b(?:feat\.?|ft\.?)\s+[^(\[|–—-]+$",
+    r"\|.*$",
     r"\bslowed\s*\+\s*reverb\b",
     r"\bslowed\b",
     r"\bnightcore\b",
@@ -213,19 +219,28 @@ def _score_lrclib_item(
             score -= 28.0
             break
 
-    # Strict duration gate
+    # Strict duration gate (relaxed when exact title + strong artist match, since YouTube/SC intros add 20-45s)
+    exact_title = bool(t_low and cand_title == t_low)
+    strong_artist = bool(
+        a_low and (cand_artist == a_low or a_low in cand_artist or (cand_artist and cand_artist in a_low))
+    )
     if duration > 20 and cand_dur > 0:
         diff = abs(cand_dur - duration)
-        if diff <= 3:
-            score += 24.0
-        elif diff <= 8:
+        if diff <= 4:
+            score += 22.0
+        elif diff <= 10:
             score += 14.0
-        elif diff <= 15:
-            score += 5.0
+        elif diff <= 20:
+            score += 6.0
+        elif exact_title and strong_artist:
+            if diff > 60:
+                score -= 25.0
+            elif diff > 30:
+                score -= 12.0
         elif diff > 45:
             return -100.0
         elif diff > 25:
-            score -= 65.0
+            score -= 50.0
 
     return score
 
@@ -336,13 +351,16 @@ def find_lyrics(
 
     clean_t = _clean_text(title)
     clean_a = _clean_artist(artist)
-    # Handle titles formatted as "Artist - Title" when artist is generic or duplicated
-    if not clean_a and " - " in clean_t:
-        parts = clean_t.split(" - ", 1)
-        clean_a = _clean_artist(parts[0])
-        clean_t = _clean_text(parts[1])
-    elif clean_a and clean_t.lower().startswith(f"{clean_a.lower()} - "):
-        clean_t = _clean_text(clean_t[len(clean_a) + 3 :])
+    # Handle titles formatted as "Artist - Title" / "Artist — Title" when artist is generic or duplicated
+    for sep in (" - ", " — ", " – "):
+        if not clean_a and sep in clean_t:
+            parts = clean_t.split(sep, 1)
+            clean_a = _clean_artist(parts[0])
+            clean_t = _clean_text(parts[1])
+            break
+        elif clean_a and clean_t.lower().startswith(f"{clean_a.lower()}{sep}"):
+            clean_t = _clean_text(clean_t[len(clean_a) + len(sep) :])
+            break
 
     if not clean_t:
         return {"found": False, "synced": False, "lines": [], "message": "Недостаточно данных для поиска текста"}
@@ -410,22 +428,100 @@ def find_lyrics(
                 if any(isinstance(c.get("syncedLyrics"), str) and c["syncedLyrics"].strip() for c in candidates):
                     break
 
-    if not candidates:
-        return {"found": False, "synced": False, "lines": [], "message": "Текст песни не найден"}
+    def _fetch_lyrics_ovh() -> dict[str, Any] | None:
+        if not clean_a or not clean_t:
+            return None
+        try:
+            url = f"https://api.lyrics.ovh/v1/{quote(clean_a)}/{quote(clean_t)}"
+            with httpx.Client(proxy=proxy, timeout=httpx.Timeout(3.5, connect=2.5), follow_redirects=True) as ovh:
+                r = ovh.get(url)
+                if r.status_code == 200:
+                    data = r.json()
+                    txt = data.get("lyrics")
+                    if isinstance(txt, str) and txt.strip():
+                        return _build_response(
+                            lrc_text=None,
+                            plain_text=txt.strip(),
+                            source="lyrics.ovh",
+                            matched_title=clean_t,
+                            matched_artist=clean_a,
+                        )
+        except Exception:
+            return None
+        return None
 
-    scored = sorted(
-        (
-            (_score_lrclib_item(c, clean_t, clean_a, float(duration or 0)), c)
-            for c in candidates
-        ),
-        key=lambda pair: pair[0],
-        reverse=True,
-    )
-    best_score, best = scored[0]
-    best_lrc = best.get("syncedLyrics") if isinstance(best.get("syncedLyrics"), str) else None
-    best_plain = best.get("plainLyrics") if isinstance(best.get("plainLyrics"), str) else None
-    min_score = 65.0 if (best_lrc and best_lrc.strip()) else 42.0
-    if best_score < min_score:
+    scored: list[tuple[float, dict[str, Any]]] = []
+    if candidates:
+        scored = sorted(
+            (
+                (_score_lrclib_item(c, clean_t, clean_a, float(duration or 0)), c)
+                for c in candidates
+            ),
+            key=lambda pair: pair[0],
+            reverse=True,
+        )
+
+    best_score = scored[0][0] if scored else -100.0
+    best = scored[0][1] if scored else None
+    best_lrc = best.get("syncedLyrics") if (best and isinstance(best.get("syncedLyrics"), str)) else None
+    best_plain = best.get("plainLyrics") if (best and isinstance(best.get("plainLyrics"), str)) else None
+    min_score = 52.0 if (best_lrc and best_lrc.strip()) else 34.0
+
+    # Extra fallback: track-only LRCLIB search when artist may be a YouTube/SoundCloud uploader name
+    if (not best or best_score < min_score) and clean_t:
+        extra_cands: list[dict[str, Any]] = []
+        try:
+            with httpx.Client(
+                proxy=proxy,
+                timeout=httpx.Timeout(6.0, connect=4.0),
+                headers={"User-Agent": _USER_AGENT},
+                follow_redirects=True,
+            ) as client:
+                r = client.get(f"{_LRCLIB_BASE}/search", params={"track_name": clean_t})
+                if r.status_code == 200 and isinstance(r.json(), list):
+                    for entry in r.json():
+                        if isinstance(entry, dict):
+                            eid = entry.get("id")
+                            if isinstance(eid, int) and (eid in exclude_set or eid in seen_ids):
+                                continue
+                            extra_cands.append(entry)
+        except Exception:
+            pass
+
+        if extra_cands:
+            extra_scored = sorted(
+                (
+                    (_score_lrclib_item(c, clean_t, clean_a, float(duration or 0)), c)
+                    for c in extra_cands
+                ),
+                key=lambda pair: pair[0],
+                reverse=True,
+            )
+            if extra_scored and extra_scored[0][0] >= 34.0:
+                best_score, best = extra_scored[0]
+            elif duration and duration > 20:
+                # Exact title + duration within 10s fallback (ignoring mismatched uploader artist)
+                t_low = _norm_lrc(clean_t)
+                dur_matches = [
+                    c for c in extra_cands
+                    if _norm_lrc(str(c.get("trackName") or c.get("name") or "")) == t_low
+                    and float(c.get("duration") or 0) > 0
+                    and abs(float(c.get("duration") or 0) - float(duration)) <= 10
+                    and (c.get("syncedLyrics") or c.get("plainLyrics"))
+                ]
+                if dur_matches:
+                    dur_matches.sort(key=lambda c: (0 if c.get("syncedLyrics") else 1, abs(float(c.get("duration") or 0) - float(duration))))
+                    best = dur_matches[0]
+                    best_score = 55.0
+
+    best_lrc = best.get("syncedLyrics") if (best and isinstance(best.get("syncedLyrics"), str)) else None
+    best_plain = best.get("plainLyrics") if (best and isinstance(best.get("plainLyrics"), str)) else None
+    min_score = 52.0 if (best_lrc and best_lrc.strip()) else 34.0
+
+    if not best or best_score < min_score:
+        ovh_res = _fetch_lyrics_ovh()
+        if ovh_res:
+            return ovh_res
         return {"found": False, "synced": False, "lines": [], "message": "Официальный текст песни не найден"}
     best_id = best.get("id") if isinstance(best.get("id"), int) else None
 

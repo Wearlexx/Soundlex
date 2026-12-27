@@ -101,6 +101,7 @@ class AudioEngine {
   private eqGains: number[] = [0, 0, 0, 0, 0]
   private dryGainNode: GainNode | null = null
   private convolverNode: ConvolverNode | null = null
+  private convolverConnected = false
   private wetGainNode: GainNode | null = null
   private compressorNode: DynamicsCompressorNode | null = null
   private spatialPannerNode: StereoPannerNode | null = null
@@ -382,7 +383,7 @@ class AudioEngine {
     if (!AudioCtxCtor) return
 
     try {
-      const ctx = new AudioCtxCtor()
+      const ctx = new AudioCtxCtor({ latencyHint: 'playback' })
       const effectsBus = ctx.createGain()
       const dryGain = ctx.createGain()
       const convolver = ctx.createConvolver()
@@ -458,7 +459,6 @@ class AudioEngine {
       effectsBus.connect(dryGain)
       dryGain.connect(compressor)
 
-      effectsBus.connect(convolver)
       convolver.connect(wetGain)
       wetGain.connect(compressor)
 
@@ -472,6 +472,7 @@ class AudioEngine {
       this.effectsBusNode = effectsBus
       this.dryGainNode = dryGain
       this.convolverNode = convolver
+      this.convolverConnected = false
       this.wetGainNode = wetGain
       this.compressorNode = compressor
       this.spatialPannerNode = spatialPanner
@@ -500,8 +501,26 @@ class AudioEngine {
   private applyReverbMix(immediate = false): void {
     if (!this.audioCtx || !this.dryGainNode || !this.wetGainNode) return
     const mix = Math.max(0, Math.min(0.8, this.reverbPercent / 100))
-    const targetWet = mix <= 0.001 ? 0.0 : mix * 0.58
-    const targetDry = mix <= 0.001 ? 1.0 : Math.sqrt(Math.max(0.45, 1.0 - Math.pow(mix * 0.7, 2)))
+    const needsReverb = mix > 0.001
+    if (this.effectsBusNode && this.convolverNode) {
+      if (needsReverb && !this.convolverConnected) {
+        try {
+          this.effectsBusNode.connect(this.convolverNode)
+          this.convolverConnected = true
+        } catch {
+          // Ignore
+        }
+      } else if (!needsReverb && this.convolverConnected) {
+        try {
+          this.effectsBusNode.disconnect(this.convolverNode)
+          this.convolverConnected = false
+        } catch {
+          // Ignore
+        }
+      }
+    }
+    const targetWet = !needsReverb ? 0.0 : mix * 0.58
+    const targetDry = !needsReverb ? 1.0 : Math.sqrt(Math.max(0.45, 1.0 - Math.pow(mix * 0.7, 2)))
 
     if (immediate) {
       this.dryGainNode.gain.value = targetDry

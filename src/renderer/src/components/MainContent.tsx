@@ -3048,7 +3048,18 @@ export function MainContent(): React.JSX.Element {
                 renderEmptyState(true)
               ) : (
                 <TrackTable
-                  items={playlistTracks}
+                  items={
+                    searchQuery.trim()
+                      ? playlistTracks.filter((tr) => {
+                          const q = searchQuery.trim().toLowerCase()
+                          return (
+                            (tr.title || '').toLowerCase().includes(q) ||
+                            (tr.artist || '').toLowerCase().includes(q) ||
+                            (tr.album || '').toLowerCase().includes(q)
+                          )
+                        })
+                      : playlistTracks
+                  }
                   isPlaylistView={true}
                   playlistId={selectedPlaylistId}
                   fullHeight
