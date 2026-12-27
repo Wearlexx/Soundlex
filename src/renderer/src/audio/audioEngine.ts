@@ -111,6 +111,7 @@ class AudioEngine {
   private analyser: AnalyserNode | null = null
   private bassBuffer: Uint8Array<ArrayBuffer> | null = null
   private callbacks: AudioEngineCallbacks = {}
+  private lastTimeEmitAt = 0
 
   private volume = 0.75
   private masterFadeFactor = 1.0
@@ -237,7 +238,11 @@ class AudioEngine {
       if (audio.seeking || (slot.isSeeking && performance.now() < slot.seekLockUntil)) {
         return
       }
-      this.callbacks.onTimeUpdate?.(audio.currentTime || 0)
+      const now = performance.now()
+      if (now - this.lastTimeEmitAt >= 200) {
+        this.lastTimeEmitAt = now
+        this.callbacks.onTimeUpdate?.(audio.currentTime || 0)
+      }
       this.checkAutoCrossfade()
     })
 

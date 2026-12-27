@@ -61,6 +61,13 @@ export function App(): React.JSX.Element {
 
   // First-run onboarding modal & replay trigger from Settings
   useEffect(() => {
+    try {
+      if (localStorage.getItem('soundlex.perfMode') === '1') {
+        document.documentElement.dataset.perf = 'true'
+      }
+    } catch {
+      // Ignore
+    }
     const isSecondary =
       typeof window !== 'undefined' &&
       (window.location.search.includes('mode=widget') ||

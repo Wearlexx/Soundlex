@@ -2094,6 +2094,47 @@ function SettingsView(): React.JSX.Element {
 
       {/* Autostart & Game Hotkeys */}
       <div className="glass-card space-y-3.5 rounded-2xl p-5">
+        <div className="flex items-center justify-between gap-3 rounded-xl bg-white/[0.03] px-3.5 py-2.5">
+          <div>
+            <div className="text-xs font-medium text-zinc-100">Режим быстродействия</div>
+            <div className="text-[11px] text-zinc-500">
+              Отключает размытие, анимации фона и лишние эффекты для плавной работы на слабых ПК.
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={document.documentElement.dataset.perf === 'true'}
+            onClick={(e) => {
+              const next = document.documentElement.dataset.perf !== 'true'
+              if (next) document.documentElement.dataset.perf = 'true'
+              else delete document.documentElement.dataset.perf
+              try {
+                localStorage.setItem('soundlex.perfMode', next ? '1' : '0')
+              } catch {
+                // Ignore
+              }
+              e.currentTarget.setAttribute('aria-checked', String(next))
+              e.currentTarget.classList.toggle('bg-emerald-500', next)
+              e.currentTarget.classList.toggle('bg-white/15', !next)
+              const dot = e.currentTarget.firstElementChild as HTMLElement | null
+              if (dot) {
+                dot.classList.toggle('translate-x-4', next)
+                dot.classList.toggle('translate-x-0', !next)
+              }
+            }}
+            className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+              document.documentElement.dataset.perf === 'true' ? 'bg-emerald-500' : 'bg-white/15'
+            }`}
+          >
+            <span
+              className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                document.documentElement.dataset.perf === 'true' ? 'translate-x-4' : 'translate-x-0'
+              }`}
+            />
+          </button>
+        </div>
+
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-300">
             <Power className="h-5 w-5" />

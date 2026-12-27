@@ -66,6 +66,26 @@ function isAbortError(err: unknown): boolean {
   )
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = 15000
+): Promise<Response> {
+  const ctrl = new AbortController()
+  const onExtAbort = (): void => ctrl.abort()
+  if (init.signal) {
+    if (init.signal.aborted) ctrl.abort()
+    else init.signal.addEventListener('abort', onExtAbort, { once: true })
+  }
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal })
+  } finally {
+    clearTimeout(timer)
+    if (init.signal) init.signal.removeEventListener('abort', onExtAbort)
+  }
+}
+
 let searchAbort: AbortController | null = null
 let searchReqId = 0
 let plSearchAbort: AbortController | null = null
@@ -339,9 +359,10 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
     try {
       const { baseUrl: base, isCloud } = await getOnlineBase()
       set({ cloudOnline: isCloud })
-      const res = await fetch(
+      const res = await fetchWithTimeout(
         `${base}/api/discover/search?q=${encodeURIComponent(q)}&source=${encodeURIComponent(source)}&limit=24`,
-        { signal: ctrl.signal }
+        { signal: ctrl.signal },
+        14000
       )
       if (myReqId !== searchReqId) return
       if (!res.ok) {
@@ -412,7 +433,7 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
     try {
       const { baseUrl: base, isCloud } = await getOnlineBase()
       set({ cloudOnline: isCloud })
-      const res = await fetch(`${base}/api/discover/charts?region=${region}&limit=30`)
+      const res = await fetchWithTimeout(`${base}/api/discover/charts?region=${region}&limit=30`, {}, 14000)
       if (!res.ok) throw new Error('Не удалось загрузить чарт')
       const data = (await res.json()) as { tracks?: DiscoverTrack[] }
       if (get().chartRegion === region) {
@@ -443,7 +464,7 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
       const { baseUrl: base, isCloud } = await getOnlineBase()
       set({ cloudOnline: isCloud })
       const taste = await fetchLocalTasteProfile()
-      const res = await fetch(`${base}/api/discover/recommendations`, {
+      const res = await fetchWithTimeout(`${base}/api/discover/recommendations`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -455,7 +476,7 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
           disliked_artists: get().dislikedArtists
         }),
         signal: ctrl.signal
-      })
+      }, 16000)
       if (myReqId !== waveReqId) return
       if (!res.ok) throw new Error('Не удалось загрузить рекомендации')
       const data = (await res.json()) as { tracks?: DiscoverTrack[]; based_on?: string[] }
@@ -478,7 +499,7 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
       const { baseUrl: base, isCloud } = await getOnlineBase()
       set({ cloudOnline: isCloud })
       const taste = await fetchLocalTasteProfile()
-      const res = await fetch(`${base}/api/discover/mixes`, {
+      const res = await fetchWithTimeout(`${base}/api/discover/mixes`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -490,7 +511,7 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
           disliked_keys: get().dislikedKeys,
           disliked_artists: get().dislikedArtists
         })
-      })
+      }, 16000)
       if (myReqId !== mixesReqId) return
       if (!res.ok) throw new Error('Не удалось загрузить миксы')
       const data = (await res.json()) as { playlists?: DiscoverPlaylist[] }
@@ -512,7 +533,7 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
       const { baseUrl: base, isCloud } = await getOnlineBase()
       if (isCloud !== get().cloudOnline) set({ cloudOnline: isCloud })
       const excludeKeys = (pl.tracks ?? []).map((t) => t.key).filter(Boolean)
-      const res = await fetch(`${base}/api/discover/refresh-mix`, {
+      const res = await fetchWithTimeout(`${base}/api/discover/refresh-mix`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -524,7 +545,7 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
           disliked_keys: get().dislikedKeys,
           disliked_artists: get().dislikedArtists
         })
-      })
+      }, 16000)
       if (!res.ok) throw new Error('Не удалось подобрать другие треки')
       const data = (await res.json()) as { playlist?: DiscoverPlaylist }
       const updated = data.playlist

@@ -526,17 +526,26 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
           ? await window.api.backend.getUrl()
           : 'http://127.0.0.1:18473'
       const { baseUrl: base } = await getOnlineApiBase(localBase)
-      const res = await fetch(`${base}/api/discover/resolve-stream`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: meta.title || track.title,
-          artist: meta.artist || track.artist,
-          source_url: meta.source_url ?? null,
-          ym_id: meta.ym_id ?? null,
-          force_refresh: force
+      const ctrl = new AbortController()
+      const timer = setTimeout(() => ctrl.abort(), 20000)
+      let res: Response
+      try {
+        res = await fetch(`${base}/api/discover/resolve-stream`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: ctrl.signal,
+          body: JSON.stringify({
+            title: meta.title || track.title,
+            artist: meta.artist || track.artist,
+            source_url: meta.source_url ?? null,
+            ym_id: meta.ym_id ?? null,
+            expected_duration: Number(track.duration || 0),
+            force_refresh: force
+          })
         })
-      })
+      } finally {
+        clearTimeout(timer)
+      }
       if (!res.ok) {
         const err = (await res.json().catch(() => ({}))) as { detail?: string }
         throw new Error(err.detail || 'Поток недоступен')
@@ -660,16 +669,22 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
               ? await window.api.backend.getUrl()
               : 'http://127.0.0.1:18473'
           const { baseUrl: base } = await getOnlineApiBase(localBase)
+          const pCtrl = new AbortController()
+          const pTimer = setTimeout(() => pCtrl.abort(), 10000)
           void fetch(`${base}/api/discover/prefetch`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            signal: pCtrl.signal,
             body: JSON.stringify({
               title: nextMeta.title || next.track.title,
               artist: nextMeta.artist || next.track.artist,
               source_url: nextMeta.source_url ?? null,
-              ym_id: nextMeta.ym_id ?? null
+              ym_id: nextMeta.ym_id ?? null,
+              expected_duration: Number(next.track.duration || 0)
             })
-          }).catch(() => {})
+          })
+            .catch(() => {})
+            .finally(() => clearTimeout(pTimer))
         })()
       } catch {
         // Non-fatal
