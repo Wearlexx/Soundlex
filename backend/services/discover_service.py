@@ -526,6 +526,44 @@ def get_charts(region: str = "ru", limit: int = 30, proxy: str | None = None) ->
         except Exception:
             items = []
 
+    if reg == "ru" and not items:
+        try:
+            with httpx.Client(
+                follow_redirects=True,
+                timeout=httpx.Timeout(6.5, connect=3.5),
+                proxy=(proxy or "").strip() or None,
+            ) as client:
+                for q_pl in ("Хиты России", "Русский Топ", "Russian Hits"):
+                    sr = client.get(
+                        "https://api.deezer.com/search/playlist",
+                        params={"q": q_pl, "limit": 5},
+                    )
+                    if sr.status_code != 200:
+                        continue
+                    pl_list = sr.json().get("data") or []
+                    for pl_row in pl_list:
+                        pid = str(pl_row.get("id") or "")
+                        if not pid:
+                            continue
+                        tr_r = client.get(
+                            f"https://api.deezer.com/playlist/{pid}/tracks",
+                            params={"limit": 40},
+                        )
+                        if tr_r.status_code != 200:
+                            continue
+                        for row in tr_r.json().get("data") or []:
+                            norm = _normalize_deezer_track(row, default_album="Топ чарт РФ")
+                            if norm:
+                                items.append(norm)
+                            if len(items) >= 50:
+                                break
+                        if len(items) >= 15:
+                            break
+                    if len(items) >= 15:
+                        break
+        except Exception:
+            items = []
+
     if reg == "global" or not items:
         try:
             with httpx.Client(
@@ -537,26 +575,9 @@ def get_charts(region: str = "ru", limit: int = 30, proxy: str | None = None) ->
                 r.raise_for_status()
                 data = r.json().get("data") or []
             for row in data:
-                title = str(row.get("title") or "").strip()
-                artist = str((row.get("artist") or {}).get("name") or "").strip()
-                if not title or not artist:
-                    continue
-                album_obj = row.get("album") or {}
-                cover = album_obj.get("cover_xl") or album_obj.get("cover_big") or album_obj.get("cover_medium")
-                tid = str(row.get("id") or "")
-                items.append({
-                    "key": _make_track_key("deezer", artist, title, tid or None),
-                    "title": title,
-                    "artist": artist,
-                    "album": str(album_obj.get("title") or "Топ чарт Мир").strip(),
-                    "duration": float(row.get("duration") or 0.0),
-                    "cover_url": cover if isinstance(cover, str) and cover.startswith("http") else None,
-                    "source": "deezer",
-                    "ym_id": None,
-                    "download_url": f"ytsearch1:{artist} - {title} audio",
-                    "stream_query": f"{artist} - {title}",
-                    "in_library": False,
-                })
+                norm = _normalize_deezer_track(row, default_album="Топ чарт Мир")
+                if norm:
+                    items.append(norm)
         except Exception:
             pass
 
@@ -980,6 +1001,208 @@ def _build_playlist_obj(
     }
 
 
+def _normalize_deezer_track(row: dict[str, Any], default_album: str = "Single") -> dict[str, Any] | None:
+    if not isinstance(row, dict):
+        return None
+    title = str(row.get("title") or "").strip()
+    artist_obj = row.get("artist")
+    artist = str((artist_obj.get("name") if isinstance(artist_obj, dict) else artist_obj) or "").strip()
+    if not title or not artist:
+        return None
+    album_obj = row.get("album") if isinstance(row.get("album"), dict) else {}
+    cover = album_obj.get("cover_xl") or album_obj.get("cover_big") or album_obj.get("cover_medium")
+    tid = str(row.get("id") or "")
+    return {
+        "key": _make_track_key("deezer", artist, title, tid or None),
+        "title": title,
+        "artist": artist,
+        "album": str(album_obj.get("title") or default_album).strip(),
+        "duration": float(row.get("duration") or 0.0),
+        "cover_url": cover if isinstance(cover, str) and cover.startswith("http") else None,
+        "source": "deezer",
+        "ym_id": None,
+        "download_url": f"ytsearch1:{artist} - {title} audio",
+        "stream_query": f"{artist} - {title}",
+        "in_library": False,
+    }
+
+
+def _interleave_diverse(
+    tracks: list[dict[str, Any]],
+    *,
+    max_per_artist: int = 2,
+    limit: int = 22,
+    exclude_keys: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    excl = exclude_keys or set()
+    seen_keys: set[str] = set()
+    seen_sig: set[str] = set()
+    buckets: dict[str, list[dict[str, Any]]] = {}
+    bucket_order: list[str] = []
+
+    for t in tracks:
+        if not isinstance(t, dict):
+            continue
+        k = str(t.get("key") or "")
+        artist = str(t.get("artist") or "").strip()
+        title = str(t.get("title") or "").strip()
+        if not k or not title or k in excl or k in seen_keys:
+            continue
+        a_norm = artist.split(",")[0].strip().lower().replace("ё", "е")
+        sig = f"{a_norm}|{title.lower().replace('ё', 'е')}"
+        if sig in seen_sig:
+            continue
+        seen_keys.add(k)
+        seen_sig.add(sig)
+        if a_norm not in buckets:
+            buckets[a_norm] = []
+            bucket_order.append(a_norm)
+        if len(buckets[a_norm]) < max_per_artist:
+            buckets[a_norm].append(t)
+
+    out: list[dict[str, Any]] = []
+    round_idx = 0
+    while len(out) < limit:
+        added = False
+        for a_norm in bucket_order:
+            b = buckets[a_norm]
+            if round_idx < len(b):
+                out.append(b[round_idx])
+                added = True
+                if len(out) >= limit:
+                    break
+        if not added:
+            break
+        round_idx += 1
+    return out
+
+
+def _deezer_find_artist_id(client: httpx.Client, artist: str) -> str | None:
+    clean = (artist or "").split(",")[0].strip()
+    if not clean:
+        return None
+    r = client.get("https://api.deezer.com/search/artist", params={"q": clean, "limit": 6})
+    if r.status_code != 200:
+        return None
+    rows = r.json().get("data") or []
+    if not rows:
+        return None
+    target_low = clean.lower().replace("ё", "е")
+    exact = [a for a in rows if str(a.get("name") or "").strip().lower().replace("ё", "е") == target_low]
+    pool = exact if exact else rows
+    best = max(pool, key=lambda a: int(a.get("nb_fan") or 0))
+    aid = str(best.get("id") or "").strip()
+    return aid or None
+
+
+def _deezer_artist_radio(
+    artist: str,
+    limit: int = 28,
+    proxy: str | None = None,
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    try:
+        with httpx.Client(
+            follow_redirects=True,
+            timeout=httpx.Timeout(6.5, connect=3.5),
+            proxy=(proxy or "").strip() or None,
+        ) as client:
+            aid = _deezer_find_artist_id(client, artist)
+            if not aid:
+                return []
+            # 1) Seed artist top 5 tracks
+            top_r = client.get(f"https://api.deezer.com/artist/{aid}/top", params={"limit": 5})
+            if top_r.status_code == 200:
+                for row in top_r.json().get("data") or []:
+                    norm = _normalize_deezer_track(row, default_album=f"Микс • {artist}")
+                    if norm:
+                        out.append(norm)
+            # 2) Deezer collaborative-filtering Artist Radio
+            rad_r = client.get(f"https://api.deezer.com/artist/{aid}/radio", params={"limit": 30})
+            if rad_r.status_code == 200:
+                for row in rad_r.json().get("data") or []:
+                    norm = _normalize_deezer_track(row, default_album=f"Микс • {artist}")
+                    if norm:
+                        out.append(norm)
+            # 3) If radio is sparse, supplement from /related artists' top tracks
+            if len(out) < 16:
+                rel_r = client.get(f"https://api.deezer.com/artist/{aid}/related", params={"limit": 6})
+                if rel_r.status_code == 200:
+                    for rel in (rel_r.json().get("data") or [])[:5]:
+                        rid = str(rel.get("id") or "")
+                        if not rid:
+                            continue
+                        rt = client.get(f"https://api.deezer.com/artist/{rid}/top", params={"limit": 4})
+                        if rt.status_code == 200:
+                            for row in rt.json().get("data") or []:
+                                norm = _normalize_deezer_track(row, default_album=f"Микс • {artist}")
+                                if norm:
+                                    out.append(norm)
+    except Exception:
+        return out
+    return out[:limit + 12]
+
+
+def _deezer_related_discovery(
+    artists: list[str],
+    limit: int = 26,
+    proxy: str | None = None,
+    exclude_keys: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    clean_seeds = [a.split(",")[0].strip() for a in artists if a and a.strip()][:4]
+    if not clean_seeds:
+        return []
+    rel_scores: dict[str, tuple[int, int, str]] = {}  # id -> (overlap_count, nb_fan, name)
+    seed_ids: set[str] = set()
+    try:
+        with httpx.Client(
+            follow_redirects=True,
+            timeout=httpx.Timeout(6.5, connect=3.5),
+            proxy=(proxy or "").strip() or None,
+        ) as client:
+            for seed_a in clean_seeds:
+                aid = _deezer_find_artist_id(client, seed_a)
+                if not aid:
+                    continue
+                seed_ids.add(aid)
+                rel_r = client.get(f"https://api.deezer.com/artist/{aid}/related", params={"limit": 10})
+                if rel_r.status_code != 200:
+                    continue
+                for rel in rel_r.json().get("data") or []:
+                    rid = str(rel.get("id") or "").strip()
+                    if not rid or rid in seed_ids:
+                        continue
+                    prev = rel_scores.get(rid)
+                    fans = int(rel.get("nb_fan") or 0)
+                    rname = str(rel.get("name") or "")
+                    if prev:
+                        rel_scores[rid] = (prev[0] + 1, max(prev[1], fans), prev[2] or rname)
+                    else:
+                        rel_scores[rid] = (1, fans, rname)
+
+            ranked = sorted(
+                ((rid, cnt, fans) for rid, (cnt, fans, _) in rel_scores.items() if rid not in seed_ids),
+                key=lambda x: (x[1], x[2]),
+                reverse=True,
+            )[:8]
+            raw_tracks: list[dict[str, Any]] = []
+            for rid, _, _ in ranked:
+                tr_r = client.get(f"https://api.deezer.com/artist/{rid}/top", params={"limit": 4})
+                if tr_r.status_code == 200:
+                    for row in tr_r.json().get("data") or []:
+                        norm = _normalize_deezer_track(row, default_album="Открытия недели")
+                        if norm:
+                            raw_tracks.append(norm)
+            return _interleave_diverse(
+                raw_tracks,
+                max_per_artist=2,
+                limit=limit,
+                exclude_keys=exclude_keys,
+            )
+    except Exception:
+        return []
+
+
 def _build_artist_mix(
     artist: str,
     sample_title: str,
@@ -987,25 +1210,32 @@ def _build_artist_mix(
     proxy: str | None = None,
     yandex_token: str | None = None,
 ) -> dict[str, Any] | None:
+    pool_tracks: list[dict[str, Any]] = []
     try:
+        # 1) Deezer Artist Radio (Spotify Daily Mix style: seed + similar artists)
+        dz_radio = _deezer_artist_radio(artist, limit=30, proxy=proxy)
+        pool_tracks.extend(dz_radio)
+    except Exception:
+        pass
+
+    try:
+        # 2) Yandex artist tracks + similar tracks (crucial for CIS/Russian artists)
         artist_tracks: list[dict[str, Any]] = []
         similar_tracks: list[dict[str, Any]] = []
         with _make_client(proxy=proxy, yandex_token=yandex_token, timeout=6.0) as client:
-            # 1) Artist top tracks
             ar = client.get(f"{YM_API_BASE}/search", params={"type": "artist", "text": artist, "page": 0})
             if ar.status_code == 200:
                 a_results = ar.json().get("result", {}).get("artists", {}).get("results") or []
                 if a_results:
                     aid = str(a_results[0].get("id") or "")
                     if aid:
-                        tr_r = client.get(f"{YM_API_BASE}/artists/{aid}/tracks", params={"page-size": 10})
+                        tr_r = client.get(f"{YM_API_BASE}/artists/{aid}/tracks", params={"page-size": 6})
                         if tr_r.status_code == 200:
                             for raw in tr_r.json().get("result", {}).get("tracks") or []:
                                 norm = _normalize_ym_track(raw, default_album=f"Микс • {artist}")
                                 if norm:
                                     artist_tracks.append(norm)
 
-            # 2) Similar tracks from sample title (or first artist track)
             query_text = f"{artist} {sample_title}".strip()
             sr = client.get(f"{YM_API_BASE}/search", params={"type": "track", "text": query_text, "page": 0})
             if sr.status_code == 200:
@@ -1020,57 +1250,28 @@ def _build_artist_mix(
                                 if norm:
                                     similar_tracks.append(norm)
 
-        # Interleave & deduplicate up to 20 tracks
-        combined: list[dict[str, Any]] = []
-        seen: set[str] = set()
-        max_len = max(len(artist_tracks), len(similar_tracks))
-        for i in range(max_len):
-            for bucket in (artist_tracks, similar_tracks):
-                if i < len(bucket):
-                    t = bucket[i]
-                    if t["key"] not in seen:
-                        seen.add(t["key"])
-                        combined.append(t)
-                        if len(combined) >= 20:
-                            break
-            if len(combined) >= 20:
-                break
-
-        if len(combined) < 4:
-            try:
-                dz_tracks = _search_deezer(artist, limit=20, proxy=proxy)
-                for t in dz_tracks:
-                    if t["key"] not in seen:
-                        seen.add(t["key"])
-                        combined.append(t)
-                        if len(combined) >= 20:
-                            break
-            except Exception:
-                pass
-
-        if len(combined) < 4:
-            return None
-        return _build_playlist_obj(
-            pid=f"mix-artist-{idx}",
-            title=f"Микс дня #{idx} • {artist}",
-            tag="Персональный микс",
-            kind="mix",
-            tracks=combined,
-        )
+        pool_tracks.extend(similar_tracks)
+        pool_tracks.extend(artist_tracks)
     except Exception:
+        pass
+
+    combined = _interleave_diverse(pool_tracks, max_per_artist=3, limit=22)
+    if len(combined) < 4:
         try:
-            dz_tracks = _search_deezer(artist, limit=20, proxy=proxy)
-            if len(dz_tracks) >= 4:
-                return _build_playlist_obj(
-                    pid=f"mix-artist-{idx}",
-                    title=f"Микс дня #{idx} • {artist}",
-                    tag="Персональный микс",
-                    kind="mix",
-                    tracks=dz_tracks,
-                )
+            dz_fallback = _search_deezer(artist, limit=20, proxy=proxy)
+            combined = _interleave_diverse(dz_fallback, max_per_artist=3, limit=22)
         except Exception:
             pass
+
+    if len(combined) < 4:
         return None
+    return _build_playlist_obj(
+        pid=f"mix-artist-{idx}",
+        title=f"Daily Mix #{idx} • {artist}",
+        tag="Daily Mix",
+        kind="mix",
+        tracks=combined,
+    )
 
 
 def _build_mood_mix(
@@ -1149,33 +1350,89 @@ def get_recommended_playlists(
     results_map: dict[str, dict[str, Any]] = {}
 
     def _task_discovery() -> dict[str, Any] | None:
-        wave = get_recommendations(
-            mood="personal",
-            limit=30,
+        seed_artists = [a for a, _ in artist_pairs]
+        fresh: list[dict[str, Any]] = []
+        # 1) Collaborative related-artist intersection (Spotify Discover Weekly style)
+        related = _deezer_related_discovery(
+            seed_artists,
+            limit=24,
             proxy=proxy,
-            yandex_token=yandex_token,
-            seeds=seeds,
-            disliked_keys=disliked_keys,
-            disliked_artists=disliked_artists,
+            exclude_keys=lib_keys | set(disliked_keys or []),
         )
-        fresh = [t for t in (wave.get("tracks") or []) if not t.get("in_library")]
+        fresh.extend(related)
+        # 2) Yandex personal wave for CIS discovery
+        try:
+            wave = get_recommendations(
+                mood="personal",
+                limit=26,
+                proxy=proxy,
+                yandex_token=yandex_token,
+                seeds=seeds,
+                disliked_keys=disliked_keys,
+                disliked_artists=disliked_artists,
+            )
+            fresh.extend(t for t in (wave.get("tracks") or []) if not t.get("in_library"))
+        except Exception:
+            pass
         if len(fresh) < 8:
-            seen = {t["key"] for t in fresh}
-            for c in _filter_disliked(get_charts(region="ru", limit=30, proxy=proxy), disliked_keys, disliked_artists):
-                if not c.get("in_library") and c["key"] not in seen:
-                    seen.add(c["key"])
-                    fresh.append(c)
-                if len(fresh) >= 20:
-                    break
-        if len(fresh) < 4:
+            try:
+                fresh.extend(
+                    c
+                    for c in _filter_disliked(
+                        get_charts(region="ru", limit=30, proxy=proxy),
+                        disliked_keys,
+                        disliked_artists,
+                    )
+                    if not c.get("in_library")
+                )
+            except Exception:
+                pass
+        diverse = _interleave_diverse(
+            _filter_disliked(fresh, disliked_keys, disliked_artists),
+            max_per_artist=2,
+            limit=22,
+            exclude_keys=lib_keys,
+        )
+        if len(diverse) < 4:
             return None
         return _build_playlist_obj(
             pid="mix-discovery",
-            title="Открытия для тебя",
-            subtitle_override="Похожие треки, которых ещё нет в медиатеке",
-            tag="Открытия",
+            title="Открытия недели",
+            subtitle_override="Новые похожие артисты, которых ещё нет в медиатеке",
+            tag="Discover Weekly",
             kind="mix",
-            tracks=fresh[:20],
+            tracks=diverse,
+        )
+
+    def _task_soundcloud_station() -> dict[str, Any] | None:
+        anchor = artist_pairs[0][0] if artist_pairs else "indie electronic"
+        mode_tag = (
+            "slowed" if eff_mode == "Slowed + Reverb"
+            else "nightcore" if eff_mode == "Nightcore"
+            else "chill"
+        )
+        raw: list[dict[str, Any]] = []
+        for q in (f"{anchor} {mode_tag}", f"{anchor} remix"):
+            try:
+                raw.extend(_search_deezer(q, limit=18, proxy=proxy))
+            except Exception:
+                continue
+        if len(raw) < 8:
+            raw.extend(_deezer_artist_radio(anchor, limit=20, proxy=proxy))
+        diverse = _interleave_diverse(
+            _filter_disliked(raw, disliked_keys, disliked_artists),
+            max_per_artist=2,
+            limit=20,
+        )
+        if len(diverse) < 4:
+            return None
+        return _build_playlist_obj(
+            pid="mix-soundcloud-vibe",
+            title="Свежее по вкусу",
+            subtitle_override=f"SoundCloud-вайб на основе {anchor}",
+            tag="Станция",
+            kind="mix",
+            tracks=diverse,
         )
 
     def _task_chart(region: str, pid: str, title: str, subtitle: str) -> dict[str, Any] | None:
@@ -1197,6 +1454,7 @@ def get_recommended_playlists(
             key = f"01_artist_{idx}"
             futs[pool.submit(_build_artist_mix, artist, sample_title, idx, proxy, yandex_token)] = key
         futs[pool.submit(_task_discovery)] = "02_discovery"
+        futs[pool.submit(_task_soundcloud_station)] = "02_station"
 
         if eff_bucket in _TIME_BUCKET_MIX:
             tb_title, tb_sub, tb_query = _TIME_BUCKET_MIX[eff_bucket]
@@ -1281,8 +1539,16 @@ def get_recommended_playlists(
                 continue
 
     ordered = [results_map[k] for k in sorted(results_map.keys())]
+    used_personal_keys: set[str] = set()
     for pl in ordered:
-        pl["tracks"] = _mark_in_library(pl.get("tracks") or [], lib_keys)
+        raw_tr = pl.get("tracks") or []
+        if pl.get("kind") == "mix" and raw_tr:
+            deduped = [t for t in raw_tr if t.get("key") not in used_personal_keys]
+            if len(deduped) >= 8:
+                raw_tr = deduped
+            used_personal_keys.update(str(t.get("key") or "") for t in raw_tr if t.get("key"))
+        pl["tracks"] = _mark_in_library(raw_tr, lib_keys)
+        pl["track_count"] = len(pl["tracks"])
 
     if ordered and not has_overrides:
         with _CACHE_LOCK:
@@ -1372,18 +1638,19 @@ def refresh_single_mix(
             artist = title.split("•", 1)[1].strip()
         if not artist:
             artist = title.strip()
-        # Try Yandex similar/artist tracks first, then Deezer variants
+        try:
+            _add_many(_deezer_artist_radio(artist, limit=32, proxy=proxy))
+        except Exception:
+            pass
+        try:
+            _add_many(_deezer_related_discovery([artist], limit=24, proxy=proxy, exclude_keys=excl))
+        except Exception:
+            pass
         try:
             _add_many(_search_yandex(f"{artist} mix", limit=24, proxy=proxy, yandex_token=yandex_token))
         except Exception:
             pass
-        try:
-            pl = _build_artist_mix(artist, "", 1, proxy=proxy, yandex_token=yandex_token)
-            if pl:
-                _add_many(pl.get("tracks") or [])
-        except Exception:
-            pass
-        for q_variant in (f"{artist} type beat", f"{artist} similar", artist):
+        for q_variant in (f"{artist} similar", f"{artist} type beat", artist):
             if len(candidates) >= 36:
                 break
             try:
@@ -1392,6 +1659,12 @@ def refresh_single_mix(
                 continue
 
     elif mid == "mix-discovery":
+        try:
+            top_a = [a for a, _ in _get_user_top_artists(limit=4)]
+            if top_a:
+                _add_many(_deezer_related_discovery(top_a, limit=32, proxy=proxy, exclude_keys=excl))
+        except Exception:
+            pass
         try:
             wave = get_recommendations(
                 mood="personal",
