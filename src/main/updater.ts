@@ -4,6 +4,7 @@ import type { UpdateStatus } from '@shared/types'
 import { stopPythonBackend } from './backend'
 import { destroyScreensaverWindow } from './screensaver'
 import { destroyWidgetWindow } from './widget'
+import { getSystemSettings } from './systemSettings'
 
 const STARTUP_CHECK_DELAY_MS = 6000
 const PERIODIC_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000 // 6 hours
@@ -73,12 +74,19 @@ function emitStatus(next: UpdateStatus): void {
   }
 }
 
+export function setAutoDownloadEnabled(enabled: boolean): void {
+  const flag = Boolean(enabled)
+  autoUpdater.autoDownload = flag
+  autoUpdater.autoInstallOnAppQuit = flag
+}
+
 function attachListeners(): void {
   if (listenersAttached) return
   listenersAttached = true
 
-  autoUpdater.autoDownload = false
-  autoUpdater.autoInstallOnAppQuit = true
+  const sys = getSystemSettings()
+  autoUpdater.autoDownload = sys.autoUpdateEnabled
+  autoUpdater.autoInstallOnAppQuit = sys.autoUpdateEnabled
   autoUpdater.allowPrerelease = false
   autoUpdater.setFeedURL({ provider: 'generic', url: CLOUD_UPDATES_URL })
 

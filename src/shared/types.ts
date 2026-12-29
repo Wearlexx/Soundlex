@@ -39,6 +39,7 @@ export interface SystemSettings {
   autostartEnabled: boolean
   autostartHidden: boolean
   gameHotkeysEnabled: boolean
+  autoUpdateEnabled: boolean
 }
 
 export interface CreateTrackInput {

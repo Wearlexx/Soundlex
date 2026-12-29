@@ -4,11 +4,13 @@ import path from 'path'
 import type { SystemSettings } from '@shared/types'
 import { dispatchPlayerCommand } from './ipc'
 import { toggleScreensaverWindow } from './screensaver'
+import { setAutoDownloadEnabled } from './updater'
 
 const DEFAULT_SETTINGS: SystemSettings = {
   autostartEnabled: false,
   autostartHidden: true,
-  gameHotkeysEnabled: true
+  gameHotkeysEnabled: true,
+  autoUpdateEnabled: true
 }
 
 let currentSettings: SystemSettings = { ...DEFAULT_SETTINGS }
@@ -35,7 +37,11 @@ function loadSettings(): SystemSettings {
       gameHotkeysEnabled:
         typeof raw.gameHotkeysEnabled === 'boolean'
           ? raw.gameHotkeysEnabled
-          : DEFAULT_SETTINGS.gameHotkeysEnabled
+          : DEFAULT_SETTINGS.gameHotkeysEnabled,
+      autoUpdateEnabled:
+        typeof raw.autoUpdateEnabled === 'boolean'
+          ? raw.autoUpdateEnabled
+          : DEFAULT_SETTINGS.autoUpdateEnabled
     }
   } catch {
     return { ...DEFAULT_SETTINGS }
@@ -135,10 +141,15 @@ export function updateSystemSettings(patch: Partial<SystemSettings>): SystemSett
     gameHotkeysEnabled:
       typeof patch.gameHotkeysEnabled === 'boolean'
         ? patch.gameHotkeysEnabled
-        : currentSettings.gameHotkeysEnabled
+        : currentSettings.gameHotkeysEnabled,
+    autoUpdateEnabled:
+      typeof patch.autoUpdateEnabled === 'boolean'
+        ? patch.autoUpdateEnabled
+        : currentSettings.autoUpdateEnabled
   }
   saveSettings(currentSettings)
   applyLoginItemSettings(currentSettings)
   applyGlobalHotkeys(currentSettings)
+  setAutoDownloadEnabled(currentSettings.autoUpdateEnabled)
   return { ...currentSettings }
 }

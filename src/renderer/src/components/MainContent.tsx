@@ -1271,7 +1271,8 @@ function SettingsView(): React.JSX.Element {
   const [sysSettings, setSysSettings] = useState<SystemSettings>({
     autostartEnabled: false,
     autostartHidden: true,
-    gameHotkeysEnabled: true
+    gameHotkeysEnabled: true,
+    autoUpdateEnabled: true
   })
   const [obsTheme, setObsTheme] = useState<'glass' | 'minimal' | 'compact'>('glass')
   const [obsHidePaused, setObsHidePaused] = useState(false)
@@ -2069,6 +2070,32 @@ function SettingsView(): React.JSX.Element {
             </button>
           )}
         </div>
+      </div>
+
+      {/* Background Auto-Update Toggle */}
+      <div className="glass-card flex items-center justify-between rounded-2xl p-5">
+        <div>
+          <div className="text-sm font-semibold text-white">Автообновление в фоне</div>
+          <div className="mt-0.5 text-xs text-zinc-400">
+            Автоматически скачивать новые версии через Cloud DE и устанавливать при выходе.
+          </div>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={sysSettings.autoUpdateEnabled}
+          aria-label="Автообновление в фоне"
+          onClick={() => void updateSysSetting({ autoUpdateEnabled: !sysSettings.autoUpdateEnabled })}
+          className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+            sysSettings.autoUpdateEnabled ? 'bg-emerald-500' : 'bg-white/15'
+          }`}
+        >
+          <span
+            className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+              sysSettings.autoUpdateEnabled ? 'translate-x-5' : 'translate-x-0'
+            }`}
+          />
+        </button>
       </div>
 
       {/* Taskbar Mini-Widget Toggle */}
