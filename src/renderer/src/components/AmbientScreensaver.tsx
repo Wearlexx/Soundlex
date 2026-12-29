@@ -1279,6 +1279,10 @@ export function AmbientScreensaver(): React.JSX.Element {
             onNextVariant={handleNextLyricsVariant}
             onSeek={(time) => window.api.playerSync.sendCommand({ type: 'seek', time })}
             onClose={() => setShowKaraoke(false)}
+            vocalRemoval={state.vocalRemoval ?? 0}
+            onVocalRemovalChange={(amount) =>
+              window.api.playerSync.sendCommand({ type: 'setVocalRemoval', amount })
+            }
           />
         ) : carouselSlots.length === 0 ? (
           <div className="rounded-3xl border border-dashed border-white/15 bg-black/30 px-10 py-12 text-center backdrop-blur-xl">

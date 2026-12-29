@@ -481,26 +481,38 @@ class AudioEngine {
       invertR.gain.value = -1
       const sideHighpass = ctx.createBiquadFilter()
       sideHighpass.type = 'highpass'
-      sideHighpass.frequency.value = 180
+      sideHighpass.frequency.value = 150
       sideHighpass.Q.value = 0.7
+      const sideVocalNotch = ctx.createBiquadFilter()
+      sideVocalNotch.type = 'peaking'
+      sideVocalNotch.frequency.value = 1100
+      sideVocalNotch.Q.value = 0.7
+      sideVocalNotch.gain.value = -5
       const sideBoost = ctx.createGain()
-      sideBoost.gain.value = 1.25
+      sideBoost.gain.value = 1.45
+      const sideInvert = ctx.createGain()
+      sideInvert.gain.value = -1
+      const sideMerger = ctx.createChannelMerger(2)
 
-      // Preserved mono bass (< 220 Hz) keeps kick drum and bassline full during karaoke
+      // Preserved mono sub-bass (< 140 Hz) keeps kick drum and bassline without baritone vocal bleed
       const bassLowpass = ctx.createBiquadFilter()
       bassLowpass.type = 'lowpass'
-      bassLowpass.frequency.value = 220
+      bassLowpass.frequency.value = 140
       bassLowpass.Q.value = 0.7
       const bassGain = ctx.createGain()
-      bassGain.gain.value = 0.85
+      bassGain.gain.value = 0.9
 
       effectsBus.connect(splitter)
       splitter.connect(sideSum, 0)
       splitter.connect(invertR, 1)
       invertR.connect(sideSum)
       sideSum.connect(sideHighpass)
-      sideHighpass.connect(sideBoost)
-      sideBoost.connect(vocalMinusGain)
+      sideHighpass.connect(sideVocalNotch)
+      sideVocalNotch.connect(sideBoost)
+      sideBoost.connect(sideMerger, 0, 0)
+      sideBoost.connect(sideInvert)
+      sideInvert.connect(sideMerger, 0, 1)
+      sideMerger.connect(vocalMinusGain)
 
       effectsBus.connect(bassLowpass)
       bassLowpass.connect(bassGain)

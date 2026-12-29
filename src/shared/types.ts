@@ -174,6 +174,7 @@ export interface PlayerSyncState {
   eqBands?: number[]
   eqPreset?: string
   spatial8D?: boolean
+  vocalRemoval?: number
 }
 
 export type PlayerCommand =
@@ -195,6 +196,7 @@ export type PlayerCommand =
   | { type: 'setEqPreset'; presetId: string }
   | { type: 'resetEq' }
   | { type: 'toggleSpatial8D' }
+  | { type: 'setVocalRemoval'; amount: number }
   | { type: 'openScreensaver' }
   | { type: 'openScreensaverWithVideo' }
   | { type: 'openScreensaverWithKaraoke' }

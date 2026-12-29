@@ -20,6 +20,8 @@ interface KaraokeOverlayProps {
   onNextVariant: () => void
   onSeek: (time: number) => void
   onClose: () => void
+  vocalRemoval?: number
+  onVocalRemovalChange?: (amount: number) => void
 }
 
 export function KaraokeOverlay({
@@ -36,12 +38,16 @@ export function KaraokeOverlay({
   onSyncOffsetChange,
   onNextVariant,
   onSeek,
-  onClose
+  onClose,
+  vocalRemoval: vocalRemovalProp,
+  onVocalRemovalChange
 }: KaraokeOverlayProps): React.JSX.Element {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const lineRefs = useRef<Map<number, HTMLButtonElement>>(new Map())
-  const vocalRemoval = usePlayerStore((s) => s.vocalRemoval)
-  const setVocalRemoval = usePlayerStore((s) => s.setVocalRemoval)
+  const storeVocalRemoval = usePlayerStore((s) => s.vocalRemoval)
+  const storeSetVocalRemoval = usePlayerStore((s) => s.setVocalRemoval)
+  const vocalRemoval = vocalRemovalProp ?? storeVocalRemoval
+  const setVocalRemoval = onVocalRemovalChange ?? storeSetVocalRemoval
 
   const anchorTimeRef = useRef(currentTime)
   const anchorWallRef = useRef(performance.now())
