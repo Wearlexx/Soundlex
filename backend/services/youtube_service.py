@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shutil
 import tempfile
 import time
@@ -153,6 +154,161 @@ def inspect_youtube(url: str, proxy: str | None = None) -> dict[str, Any]:
     }
 
 
+_NON_MUSIC_TERMS = (
+    "обзор", "реакция", "реакции", "разбор", "интервью", "подкаст", "стрим",
+    "прохождение", "история создания", "смысл песни", "перевод песни", "урок",
+    "аккорды", "на гитаре", "на пианино", "тир лист", "влог", "трейлер",
+    "подборка", "мнение", "критика", "review", "reaction", "reacts to",
+    "explained", "breakdown", "interview", "podcast", "vlog", "trailer",
+    "gameplay", "walkthrough", "tutorial", "lesson", "how to play", "chords",
+    "guitar tab", "piano tutorial", "unboxing", "tier list", "ranking",
+    "commentary", "behind the scenes", "making of", "documentary", "essay",
+    "analysis", "parody", "reaction video",
+)
+
+_BAD_AUDIO_TERMS = (
+    "full album", "1 hour", "2 hours", "compilation", "megamix", "mashup mix",
+    "playlist", "сборник", "плейлист", "альбом целиком", "1 час", "nonstop",
+)
+
+_VERSION_PENALTY_TERMS = (
+    "remix", "slowed", "nightcore", "sped up", "speed up", "cover",
+    "karaoke", "instrumental", "acoustic", "live", "8d", "bass boosted",
+    "reverb",
+)
+
+
+def _score_audio_candidate(
+    entry: dict[str, Any], artist: str, title: str, expected_duration: float
+) -> float:
+    cand_title = str(entry.get("title") or "").lower()
+    cand_uploader = str(entry.get("uploader") or entry.get("channel") or "").lower()
+    cand_dur = float(entry.get("duration") or 0.0)
+    req_low = f"{artist} {title}".lower()
+
+    for term in _NON_MUSIC_TERMS:
+        if term in cand_title and term not in req_low:
+            return -999.0
+
+    if expected_duration > 15.0 and cand_dur > 0.0:
+        if cand_dur > max(expected_duration * 1.45, expected_duration + 45.0):
+            return -999.0
+        if cand_dur < expected_duration * 0.55:
+            return -999.0
+    elif cand_dur > 540.0 and "mix" not in req_low and "hour" not in req_low and "live" not in req_low:
+        return -999.0
+
+    score = 0.0
+    t_low = (title or "").strip().lower()
+    t_tokens = [w for w in re.split(r"[^a-zа-яё0-9]+", t_low) if len(w) >= 2]
+    a_tokens = [w for w in re.split(r"[^a-zа-яё0-9]+", (artist or "").lower()) if len(w) >= 2]
+    title_hits = 0
+    for w in t_tokens:
+        if w in cand_title:
+            score += 20.0
+            title_hits += 1
+    if t_tokens and title_hits == 0:
+        return -999.0
+    if len(t_tokens) >= 2 and (title_hits / len(t_tokens)) < 0.5:
+        score -= 70.0
+    if t_low and len(t_low) >= 3 and t_low in cand_title:
+        score += 30.0
+
+    artist_hits = 0
+    for w in a_tokens:
+        if w in cand_title or w in cand_uploader:
+            score += 18.0
+            artist_hits += 1
+    if a_tokens and artist_hits == 0:
+        score -= 60.0
+
+    if "official audio" in cand_title:
+        score += 18.0
+    elif "official" in cand_title:
+        score += 10.0
+    if cand_uploader.endswith("- topic") or "vevo" in cand_uploader:
+        score += 35.0
+    elif "topic" in cand_uploader:
+        score += 15.0
+    if artist and (artist.lower() in cand_uploader):
+        score += 20.0
+
+    for term in _VERSION_PENALTY_TERMS:
+        if term in cand_title and term not in req_low:
+            score -= 22.0
+    for term in _BAD_AUDIO_TERMS:
+        if term in cand_title and term.strip() not in req_low:
+            score -= 80.0
+
+    if expected_duration > 15.0 and cand_dur > 0.0:
+        diff = abs(cand_dur - expected_duration)
+        if diff <= 8.0:
+            score += 65.0
+        elif diff <= 18.0:
+            score += 45.0
+        elif diff <= 35.0:
+            score += 20.0
+    return score
+
+
+def pick_best_youtube_url(
+    query: str,
+    artist: str = "",
+    title: str = "",
+    expected_duration: float = 0.0,
+    proxy: str | None = None,
+) -> str | None:
+    clean_q = (query or "").strip()
+    if not clean_q:
+        return None
+    a = (artist or "").strip()
+    t = (title or "").strip()
+    if not t and " - " in clean_q:
+        parts = clean_q.split(" - ", 1)
+        if not a:
+            a = parts[0].strip()
+        t = re.sub(r"\s+(?:official\s+)?audio$", "", parts[1], flags=re.IGNORECASE).strip()
+    elif not t:
+        t = re.sub(r"\s+(?:official\s+)?audio$", "", clean_q, flags=re.IGNORECASE).strip()
+
+    searches = [f"ytsearch6:{clean_q}"]
+    sc_q = f"{a} {t}".strip()
+    if sc_q:
+        searches.append(f"scsearch4:{sc_q}")
+
+    for spec in searches:
+        try:
+            opts = _base_ydl_opts(proxy)
+            opts.update({
+                "quiet": True,
+                "no_warnings": True,
+                "skip_download": True,
+                "extract_flat": "in_playlist",
+                "socket_timeout": 10,
+                "retries": 1,
+            })
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(spec, download=False)
+            entries = [e for e in ((info or {}).get("entries") or []) if isinstance(e, dict)]
+            ranked: list[tuple[float, str]] = []
+            for e in entries:
+                sc = _score_audio_candidate(e, a, t, expected_duration)
+                if sc < 15.0:
+                    continue
+                raw_u = str(e.get("webpage_url") or e.get("url") or "").strip()
+                vid = str(e.get("id") or "").strip()
+                if not raw_u.startswith("http") and re.match(r"^[A-Za-z0-9_-]{11}$", vid):
+                    raw_u = f"https://www.youtube.com/watch?v={vid}"
+                if raw_u.startswith("http"):
+                    ranked.append((sc, raw_u))
+            if ranked:
+                ranked.sort(key=lambda x: x[0], reverse=True)
+                return ranked[0][1]
+        except Exception:
+            continue
+    return None
+
+
 def download_youtube_track(
     url: str,
     music_dir: str,
@@ -164,7 +320,25 @@ def download_youtube_track(
     override_album: str | None = None,
     override_cover_url: str | None = None,
     crop_cover_square: bool = True,
+    expected_duration: float = 0.0,
 ) -> dict[str, Any]:
+    if url.lower().startswith(("ytsearch", "scsearch")):
+        q_part = url.split(":", 1)[1].strip() if ":" in url else url
+        if progress_cb:
+            progress_cb("Подбор точного трека...", 3.0)
+        best_url = pick_best_youtube_url(
+            q_part,
+            artist=override_artist or "",
+            title=override_title or "",
+            expected_duration=float(expected_duration or 0.0),
+            proxy=proxy,
+        )
+        if not best_url:
+            raise RuntimeError(
+                f"Не удалось найти точный аудио-трек для «{override_artist or ''} - {override_title or q_part}»"
+            )
+        url = best_url
+
     out_dir = Path(music_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     tmp_dir = Path(tempfile.mkdtemp(prefix="sw-yt-"))

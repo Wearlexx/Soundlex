@@ -162,6 +162,7 @@ class DownloadQueueManager:
                 override_album=track_meta.get("album"),
                 override_cover_url=track_meta.get("thumbnail"),
                 crop_cover_square=True,
+                expected_duration=float(track_meta.get("duration") or 0.0),
             )
         elif platform == "soundcloud":
             result = download_soundcloud_track(

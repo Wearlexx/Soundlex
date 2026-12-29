@@ -1879,15 +1879,24 @@ def resolve_stream(
                     _mark_host_cooldown(host, clean_proxy)
                 resolved = None
 
-    # 3. Search YouTube (skipped immediately if YouTube is in ISP cooldown without proxy)
+    # 3. Search YouTube with strict non-music/duration filtering (skipped in ISP cooldown)
     query = f"{artist} - {title}".strip(" -")
     if not resolved and query and not _is_host_in_cooldown("youtube", clean_proxy):
         try:
-            cand = _extract_direct_with_ytdlp(f"ytsearch1:{query} audio", proxy=clean_proxy)
-            if cand and _is_url_reachable(cand["url"], cand["headers"], proxy=clean_proxy):
-                resolved = cand
-            elif not clean_proxy:
-                _mark_host_cooldown("youtube", clean_proxy)
+            from services.youtube_service import pick_best_youtube_url
+
+            best_yt = pick_best_youtube_url(
+                f"{query} official audio",
+                artist=artist,
+                title=title,
+                proxy=clean_proxy,
+            )
+            if best_yt:
+                cand = _extract_direct_with_ytdlp(best_yt, proxy=clean_proxy)
+                if cand and _is_url_reachable(cand["url"], cand["headers"], proxy=clean_proxy):
+                    resolved = cand
+                elif not clean_proxy:
+                    _mark_host_cooldown("youtube", clean_proxy)
         except Exception:
             if not clean_proxy:
                 _mark_host_cooldown("youtube", clean_proxy)
