@@ -750,7 +750,7 @@ def get_taste_profile() -> dict[str, Any]:
             return profile
         conn = sqlite3.connect(str(DB_PATH), timeout=2.0)
         try:
-            # Aggregate play_history stats per track
+            # Aggregate play_history stats per track with 14-day half-life time decay & time-of-day affinity
             ph_rows = conn.execute(
                 """
                 SELECT
@@ -758,6 +758,7 @@ def get_taste_profile() -> dict[str, Any]:
                     ph.seconds_listened,
                     ph.effect_mode,
                     ph.was_repeated,
+                    ph.played_at,
                     COALESCE(t.duration, 0) AS duration
                 FROM play_history ph
                 LEFT JOIN tracks t ON t.id = ph.track_id
@@ -765,15 +766,43 @@ def get_taste_profile() -> dict[str, Any]:
             ).fetchall()
 
             track_scores: dict[int, float] = {}
+            time_track_scores: dict[int, float] = {}
             mode_seconds: dict[str, float] = {}
             skip_count = 0
             repeat_count = 0
+            now_dt = time.time()
 
-            for tid, sec_raw, mode_raw, was_rep, dur_raw in ph_rows:
+            def _bucket_from_hour(hour: int) -> str:
+                if 6 <= hour < 12:
+                    return "morning"
+                if 12 <= hour < 18:
+                    return "day"
+                if 18 <= hour < 23:
+                    return "evening"
+                return "night"
+
+            for tid, sec_raw, mode_raw, was_rep, played_at_raw, dur_raw in ph_rows:
                 sec = float(sec_raw or 0.0)
                 dur = float(dur_raw or 0.0)
                 mode = str(mode_raw or "Normal").strip() or "Normal"
-                mode_seconds[mode] = mode_seconds.get(mode, 0.0) + max(0.0, sec)
+
+                decay = 1.0
+                same_bucket = False
+                if played_at_raw:
+                    try:
+                        from datetime import datetime, timezone
+                        p_str = str(played_at_raw).strip().replace("Z", "+00:00")
+                        p_dt = datetime.fromisoformat(p_str)
+                        if p_dt.tzinfo is None:
+                            p_dt = p_dt.replace(tzinfo=timezone.utc)
+                        age_days = max(0.0, (now_dt - p_dt.timestamp()) / 86400.0)
+                        decay = max(0.18, 0.5 ** (age_days / 14.0))
+                        local_hour = p_dt.astimezone().hour
+                        same_bucket = _bucket_from_hour(local_hour) == time_bucket
+                    except Exception:
+                        decay = 1.0
+
+                mode_seconds[mode] = mode_seconds.get(mode, 0.0) + max(0.0, sec) * decay
 
                 delta = 0.0
                 if (dur > 0 and sec >= 0.75 * dur) or sec >= 90.0:
@@ -789,7 +818,10 @@ def get_taste_profile() -> dict[str, Any]:
                     repeat_count += 1
 
                 t_id = int(tid)
-                track_scores[t_id] = track_scores.get(t_id, 0.0) + delta
+                weighted = delta * decay * (1.35 if same_bucket else 1.0)
+                track_scores[t_id] = track_scores.get(t_id, 0.0) + weighted
+                if same_bucket and delta > 0:
+                    time_track_scores[t_id] = time_track_scores.get(t_id, 0.0) + delta * decay
 
             total_mode_sec = sum(mode_seconds.values())
             dominant_mode = "Normal"
@@ -816,12 +848,14 @@ def get_taste_profile() -> dict[str, Any]:
 
             scored_tracks: list[tuple[float, str, str]] = []
             artist_scores: dict[str, tuple[float, str, str]] = {}
+            time_artist_scores: dict[str, tuple[float, str, str]] = {}
             for tid, artist_raw, title_raw, is_fav in tracks_rows:
                 a = str(artist_raw or "").strip()
                 ti = str(title_raw or "").strip()
                 if not a or not ti:
                     continue
-                sc = track_scores.get(int(tid), 0.0) + (6.0 if int(is_fav or 0) else 0.0)
+                t_id = int(tid)
+                sc = track_scores.get(t_id, 0.0) + (6.0 if int(is_fav or 0) else 0.0)
                 scored_tracks.append((sc, a, ti))
                 akey = _norm_text(a)
                 prev = artist_scores.get(akey)
@@ -830,18 +864,28 @@ def get_taste_profile() -> dict[str, Any]:
                     artist_scores[akey] = (prev[0] + max(0.2, sc), prev[1], best_ti)
                 else:
                     artist_scores[akey] = (max(0.2, sc), a, ti)
+                tsc = time_track_scores.get(t_id, 0.0)
+                if tsc > 0:
+                    tp = time_artist_scores.get(akey)
+                    if tp:
+                        time_artist_scores[akey] = (tp[0] + tsc, tp[1], ti if tsc >= tp[0] else tp[2])
+                    else:
+                        time_artist_scores[akey] = (tsc, a, ti)
 
             scored_tracks.sort(key=lambda x: x[0], reverse=True)
-            pos_seeds = [[a, ti] for sc, a, ti in scored_tracks if sc > 0][:4]
+            pos_seeds = [[a, ti] for sc, a, ti in scored_tracks if sc > 0][:6]
             if not pos_seeds:
-                pos_seeds = [[a, ti] for _, a, ti in scored_tracks[:4]]
+                pos_seeds = [[a, ti] for _, a, ti in scored_tracks[:6]]
 
             top_artists_sorted = sorted(artist_scores.values(), key=lambda x: x[0], reverse=True)
-            top_artists = [[a, ti] for _, a, ti in top_artists_sorted[:4]]
+            top_artists = [[a, ti] for _, a, ti in top_artists_sorted[:6]]
+            time_artists_sorted = sorted(time_artist_scores.values(), key=lambda x: x[0], reverse=True)
+            time_bucket_artists = [[a, ti] for _, a, ti in time_artists_sorted[:4]]
 
             profile.update({
                 "seeds": pos_seeds,
                 "top_artists": top_artists,
+                "time_bucket_artists": time_bucket_artists,
                 "dominant_mode": dominant_mode,
                 "skip_count": skip_count,
                 "repeat_count": repeat_count,
@@ -1023,8 +1067,234 @@ def _normalize_deezer_track(row: dict[str, Any], default_album: str = "Single") 
         "ym_id": None,
         "download_url": f"ytsearch1:{artist} - {title} audio",
         "stream_query": f"{artist} - {title}",
+        "bpm": float(row.get("bpm") or 0.0),
+        "rank": int(row.get("rank") or 0),
         "in_library": False,
     }
+
+
+def _order_by_bpm_flow(tracks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Arrange tracks into a smooth warm-up -> peak -> chill BPM arc without repeating artists."""
+    if len(tracks) < 5:
+        return tracks
+    with_bpm = [t for t in tracks if float(t.get("bpm") or 0.0) > 40.0]
+    if len(with_bpm) < max(4, int(len(tracks) * 0.4)):
+        return tracks
+    sorted_t = sorted(tracks, key=lambda t: float(t.get("bpm") or 105.0))
+    # Build gentle arc: even indices ascend (warm-up -> peak), odd indices descend (peak -> chill)
+    up = sorted_t[::2]
+    down = list(reversed(sorted_t[1::2]))
+    arc = up + down
+    # Softly avoid consecutive identical artist
+    out: list[dict[str, Any]] = []
+    pool = list(arc)
+    while pool:
+        last_a = str(out[-1].get("artist") or "").split(",")[0].strip().lower() if out else ""
+        pick_idx = 0
+        for i, cand in enumerate(pool):
+            ca = str(cand.get("artist") or "").split(",")[0].strip().lower()
+            if ca != last_a:
+                pick_idx = i
+                break
+        out.append(pool.pop(pick_idx))
+    return out
+
+
+def _cluster_seed_artists(
+    artist_pairs: list[tuple[str, str]],
+    proxy: str | None = None,
+) -> tuple[list[list[tuple[str, str]]], dict[str, dict[str, Any]], set[str]]:
+    """Cluster user's seed artists by Deezer related-artist graph overlap.
+
+    Returns:
+      - clusters: up to 3 cohesive taste clusters of (artist, sample_title)
+      - related_meta: map of related_artist_id -> {"id", "name", "nb_fan", "seed_hits"}
+      - seed_ids: set of resolved Deezer artist IDs for the seed artists
+    """
+    clean_pairs = [(a, t) for a, t in artist_pairs if a and a.strip()][:6]
+    if not clean_pairs:
+        return [], {}, set()
+
+    def _fetch_one(pair: tuple[str, str]) -> tuple[tuple[str, str], str | None, dict[str, dict[str, Any]]]:
+        artist_name = pair[0]
+        rel_map: dict[str, dict[str, Any]] = {}
+        try:
+            with httpx.Client(
+                follow_redirects=True,
+                timeout=httpx.Timeout(6.0, connect=3.5),
+                proxy=(proxy or "").strip() or None,
+            ) as client:
+                aid = _deezer_find_artist_id(client, artist_name)
+                if not aid:
+                    return pair, None, {}
+                rel_r = client.get(f"https://api.deezer.com/artist/{aid}/related", params={"limit": 15})
+                if rel_r.status_code == 200:
+                    for rel in rel_r.json().get("data") or []:
+                        rid = str(rel.get("id") or "").strip()
+                        if rid:
+                            rel_map[rid] = {
+                                "id": rid,
+                                "name": str(rel.get("name") or "").strip(),
+                                "nb_fan": int(rel.get("nb_fan") or 0),
+                            }
+                return pair, aid, rel_map
+        except Exception:
+            return pair, None, {}
+
+    fetched: list[tuple[tuple[str, str], str | None, dict[str, dict[str, Any]]]] = []
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        fetched = list(pool.map(_fetch_one, clean_pairs))
+
+    seed_ids: set[str] = set()
+    rel_sets: list[set[str]] = []
+    aid_list: list[str | None] = []
+    related_meta: dict[str, dict[str, Any]] = {}
+
+    for _, aid, rel_map in fetched:
+        aid_list.append(aid)
+        if aid:
+            seed_ids.add(aid)
+        rel_sets.append(set(rel_map.keys()))
+        for rid, info in rel_map.items():
+            prev = related_meta.get(rid)
+            if prev:
+                prev["seed_hits"] += 1
+                prev["nb_fan"] = max(prev["nb_fan"], info["nb_fan"])
+            else:
+                related_meta[rid] = {**info, "seed_hits": 1}
+
+    # Union-find clustering: merge if direct related OR >= 2 shared related artists
+    n = len(fetched)
+    parent = list(range(n))
+
+    def _find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def _union(a: int, b: int) -> None:
+        ra, rb = _find(a), _find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    for i in range(n):
+        for j in range(i + 1, n):
+            direct = (
+                (aid_list[i] and aid_list[i] in rel_sets[j])
+                or (aid_list[j] and aid_list[j] in rel_sets[i])
+            )
+            shared = len(rel_sets[i] & rel_sets[j])
+            if direct or shared >= 2:
+                _union(i, j)
+
+    groups: dict[int, list[tuple[str, str]]] = {}
+    for i in range(n):
+        root = _find(i)
+        groups.setdefault(root, []).append(fetched[i][0])
+
+    # Preserve input importance order across clusters
+    ordered_clusters = list(groups.values())
+    return ordered_clusters[:3], related_meta, seed_ids
+
+
+def _deezer_hidden_gems(
+    related_meta: dict[str, dict[str, Any]],
+    seed_ids: set[str],
+    limit: int = 20,
+    proxy: str | None = None,
+    exclude_keys: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Find underrated / niche related artists (SoundCloud-style Hidden Gems)."""
+    niche = [
+        info
+        for rid, info in related_meta.items()
+        if rid not in seed_ids and 300 <= int(info.get("nb_fan") or 0) <= 120_000
+    ]
+    if len(niche) < 4:
+        niche = [
+            info
+            for rid, info in related_meta.items()
+            if rid not in seed_ids and int(info.get("nb_fan") or 0) <= 250_000
+        ]
+    if not niche:
+        return []
+    # Prioritize artists connected to multiple user seeds, then smaller fanbases
+    niche.sort(key=lambda info: (-int(info.get("seed_hits") or 0), int(info.get("nb_fan") or 0)))
+    chosen = niche[:10]
+
+    raw_tracks: list[dict[str, Any]] = []
+    try:
+        with httpx.Client(
+            follow_redirects=True,
+            timeout=httpx.Timeout(6.5, connect=3.5),
+            proxy=(proxy or "").strip() or None,
+        ) as client:
+            for info in chosen:
+                rid = info["id"]
+                tr_r = client.get(f"https://api.deezer.com/artist/{rid}/top", params={"limit": 5})
+                if tr_r.status_code != 200:
+                    continue
+                rows = tr_r.json().get("data") or []
+                # Prefer less-mainstream tracks (lower rank) when available
+                rows_sorted = sorted(rows, key=lambda r: int(r.get("rank") or 0))
+                for row in rows_sorted[:4]:
+                    norm = _normalize_deezer_track(row, default_album="Hidden Gems")
+                    if norm:
+                        raw_tracks.append(norm)
+    except Exception:
+        pass
+
+    diverse = _interleave_diverse(
+        raw_tracks,
+        max_per_artist=2,
+        limit=limit,
+        exclude_keys=exclude_keys,
+    )
+    return _order_by_bpm_flow(diverse)
+
+
+def _build_cluster_mix(
+    cluster_pairs: list[tuple[str, str]],
+    idx: int,
+    proxy: str | None = None,
+    yandex_token: str | None = None,
+) -> dict[str, Any] | None:
+    if not cluster_pairs:
+        return None
+    if len(cluster_pairs) == 1:
+        a, t = cluster_pairs[0]
+        pl = _build_artist_mix(a, t, idx, proxy=proxy, yandex_token=yandex_token)
+        if pl and pl.get("tracks"):
+            pl["tracks"] = _order_by_bpm_flow(pl["tracks"])
+        return pl
+
+    pool_tracks: list[dict[str, Any]] = []
+    for artist, sample_title in cluster_pairs[:3]:
+        try:
+            pool_tracks.extend(_deezer_artist_radio(artist, limit=18, proxy=proxy))
+        except Exception:
+            pass
+        try:
+            sub = _build_artist_mix(artist, sample_title, idx, proxy=proxy, yandex_token=yandex_token)
+            if sub and sub.get("tracks"):
+                pool_tracks.extend(sub["tracks"][:10])
+        except Exception:
+            pass
+
+    combined = _interleave_diverse(pool_tracks, max_per_artist=2, limit=22)
+    if len(combined) < 4:
+        return None
+    combined = _order_by_bpm_flow(combined)
+    lead_names = [a for a, _ in cluster_pairs[:2]]
+    title_label = " & ".join(lead_names)
+    return _build_playlist_obj(
+        pid=f"mix-artist-{idx}",
+        title=f"Daily Mix #{idx} • {title_label}",
+        tag="Daily Mix",
+        kind="mix",
+        tracks=combined,
+    )
 
 
 def _interleave_diverse(
@@ -1335,22 +1605,28 @@ def get_recommended_playlists(
     local_taste = get_taste_profile() if not has_overrides else {}
     artist_pairs: list[tuple[str, str]] = []
     if top_artists:
-        for p in top_artists[:3]:
+        for p in top_artists[:6]:
             if len(p) >= 2 and p[0]:
                 artist_pairs.append((str(p[0]), str(p[1] or "")))
     if not artist_pairs:
-        for p in (local_taste.get("top_artists") or [])[:3]:
+        for p in (local_taste.get("top_artists") or [])[:6]:
             if len(p) >= 2 and p[0]:
                 artist_pairs.append((str(p[0]), str(p[1] or "")))
     if not artist_pairs:
-        artist_pairs = _get_user_top_artists(limit=3)
+        artist_pairs = _get_user_top_artists(limit=6)
 
     eff_mode = (dominant_mode or local_taste.get("dominant_mode") or "Normal").strip()
     eff_bucket = (time_bucket or local_taste.get("time_bucket") or _current_time_bucket()).strip()
     results_map: dict[str, dict[str, Any]] = {}
 
+    # Cluster user's top artists by Deezer related-artist graph (Spotify Daily Mix style)
+    # Also prefetches related_meta reused by Discover Weekly & Hidden Gems (zero extra API calls)
+    clusters, related_meta, seed_ids = _cluster_seed_artists(artist_pairs, proxy=proxy)
+    if not clusters and artist_pairs:
+        clusters = [[p] for p in artist_pairs[:3]]
+
     def _task_discovery() -> dict[str, Any] | None:
-        seed_artists = [a for a, _ in artist_pairs]
+        seed_artists = [a for a, _ in artist_pairs[:4]]
         fresh: list[dict[str, Any]] = []
         # 1) Collaborative related-artist intersection (Spotify Discover Weekly style)
         related = _deezer_related_discovery(
@@ -1387,11 +1663,13 @@ def get_recommended_playlists(
                 )
             except Exception:
                 pass
-        diverse = _interleave_diverse(
-            _filter_disliked(fresh, disliked_keys, disliked_artists),
-            max_per_artist=2,
-            limit=22,
-            exclude_keys=lib_keys,
+        diverse = _order_by_bpm_flow(
+            _interleave_diverse(
+                _filter_disliked(fresh, disliked_keys, disliked_artists),
+                max_per_artist=2,
+                limit=22,
+                exclude_keys=lib_keys,
+            )
         )
         if len(diverse) < 4:
             return None
@@ -1402,6 +1680,26 @@ def get_recommended_playlists(
             tag="Discover Weekly",
             kind="mix",
             tracks=diverse,
+        )
+
+    def _task_hidden_gems() -> dict[str, Any] | None:
+        gems = _deezer_hidden_gems(
+            related_meta,
+            seed_ids,
+            limit=20,
+            proxy=proxy,
+            exclude_keys=lib_keys | set(disliked_keys or []),
+        )
+        gems = _filter_disliked(gems, disliked_keys, disliked_artists)
+        if len(gems) < 4:
+            return None
+        return _build_playlist_obj(
+            pid="mix-hidden-gems",
+            title="Hidden Gems • Андеграунд",
+            subtitle_override="Редкие треки и локальные артисты под твой вкус",
+            tag="Андеграунд",
+            kind="mix",
+            tracks=gems,
         )
 
     def _task_soundcloud_station() -> dict[str, Any] | None:
@@ -1448,12 +1746,13 @@ def get_recommended_playlists(
             tracks=tr,
         )
 
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    with ThreadPoolExecutor(max_workers=7) as pool:
         futs: dict[Any, str] = {}
-        for idx, (artist, sample_title) in enumerate(artist_pairs, start=1):
+        for idx, cluster_pairs in enumerate(clusters, start=1):
             key = f"01_artist_{idx}"
-            futs[pool.submit(_build_artist_mix, artist, sample_title, idx, proxy, yandex_token)] = key
+            futs[pool.submit(_build_cluster_mix, cluster_pairs, idx, proxy, yandex_token)] = key
         futs[pool.submit(_task_discovery)] = "02_discovery"
+        futs[pool.submit(_task_hidden_gems)] = "02_hidden"
         futs[pool.submit(_task_soundcloud_station)] = "02_station"
 
         if eff_bucket in _TIME_BUCKET_MIX:
@@ -1688,6 +1987,21 @@ def refresh_single_mix(
                 _add_many(get_charts(region="ru", limit=40, proxy=proxy))
             except Exception:
                 pass
+
+    elif mid == "mix-hidden-gems":
+        try:
+            top_pairs = _get_user_top_artists(limit=6)
+            if top_pairs:
+                _, rel_meta, s_ids = _cluster_seed_artists(top_pairs, proxy=proxy)
+                _add_many(_deezer_hidden_gems(rel_meta, s_ids, limit=28, proxy=proxy, exclude_keys=excl))
+        except Exception:
+            pass
+        if len(candidates) < 12:
+            for q_variant in ("indie underground", "bedroom pop hidden gems", "russian indie post punk"):
+                try:
+                    _add_many(_search_deezer(q_variant, limit=18, proxy=proxy))
+                except Exception:
+                    continue
 
     elif mid == "mix-chart-ru":
         try:
