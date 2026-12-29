@@ -433,9 +433,9 @@ export function AudioEffectsControl(): React.JSX.Element {
                       }`}
                     >
                       {karaokeMode === 'loading'
-                        ? 'Поиск...'
+                        ? 'AI разделяет...'
                         : karaokeMode === 'instrumental'
-                          ? 'Инструментал'
+                          ? 'AI Минус'
                           : karaokeMode === 'dsp'
                             ? `DSP ${Math.round(vocalRemoval * 100)}%`
                             : 'Выкл'}

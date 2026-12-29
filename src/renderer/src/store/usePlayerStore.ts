@@ -1266,6 +1266,59 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       if (currentSrc) origMap[track.id] = currentSrc
       set({ karaokeMode: 'loading' })
 
+      // 1. Primary: TRUE local AI vocal separation (UVR-MDX-NET-Inst_HQ_3) on the exact current track!
+      try {
+        const { useImportStore } = await import('@renderer/store/useImportStore')
+        const { useAppStore } = await import('@renderer/store/useAppStore')
+        const bUrl = useImportStore.getState().backendUrl
+        if (useImportStore.getState().backendOnline && bUrl) {
+          useAppStore
+            .getState()
+            .showToast('AI отделяет вокал из трека (10–25 сек, первый раз скачается модель 64 МБ)...', 'info')
+          const aiRes = await fetch(`${bUrl}/api/karaoke/separate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              track_id: track.id > 0 ? track.id : null,
+              audio_url: currentSrc.startsWith('http') ? currentSrc : null,
+              title: track.title,
+              artist: track.artist || ''
+            })
+          })
+          if (get().currentTrack?.id !== track.id) return
+          if (aiRes.ok) {
+            const aiData = (await aiRes.json()) as {
+              found?: boolean
+              stream_url?: string
+              cached?: boolean
+              elapsed_sec?: number
+            }
+            if (aiData.found && aiData.stream_url) {
+              const fullAiUrl = aiData.stream_url.startsWith('http')
+                ? aiData.stream_url
+                : `${bUrl}${aiData.stream_url}`
+              const latestTime = get().currentTime
+              const latestPlaying = get().isPlaying
+              set({ vocalRemoval: 0, karaokeMode: 'instrumental' })
+              audioEngine.setVocalRemoval(0)
+              await audioEngine.swapSourceUrl(fullAiUrl, latestTime, latestPlaying)
+              useAppStore
+                .getState()
+                .showToast(
+                  aiData.cached
+                    ? 'AI-минус загружен из кэша!'
+                    : `AI-минус готов${aiData.elapsed_sec ? ` за ${aiData.elapsed_sec}с` : ''}!`,
+                  'success'
+                )
+              return
+            }
+          }
+        }
+      } catch {
+        // Fall through to Cloud DE instrumental search
+      }
+
+      // 2. Fallback: Cloud DE official instrumental search
       try {
         const res = await fetch('https://2-26-80-220.sslip.io/api/discover/resolve-instrumental', {
           method: 'POST',

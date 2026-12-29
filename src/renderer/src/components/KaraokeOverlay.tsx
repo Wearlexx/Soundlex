@@ -242,12 +242,12 @@ export function KaraokeOverlay({
           )}
           <span>
             {karaokeMode === 'loading'
-              ? 'Поиск минуса...'
+              ? 'AI разделяет...'
               : karaokeMode === 'instrumental'
-                ? 'Минус (Инстр.)'
+                ? 'AI Минус'
                 : karaokeMode === 'dsp'
                   ? 'Минус (DSP)'
-                  : 'Минус'}
+                  : 'AI Минус'}
           </span>
         </button>
         {karaokeMode === 'dsp' && (

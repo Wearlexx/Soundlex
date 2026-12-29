@@ -60,6 +60,11 @@ from services.tags_service import (
     search_itunes_covers,
     update_track_tags,
 )
+from services.karaoke_ai_service import (
+    get_cached_karaoke_path,
+    is_model_downloaded,
+    separate_instrumental,
+)
 from services.tunnel_service import tunnel_service
 from services.taskbar_monitor import (
     get_taskbar_state,
@@ -498,6 +503,47 @@ async def ai_enrich_batch_endpoint(limit: int = 25) -> dict:
         return result
     except Exception as exc:
         raise HTTPException(status_code=500, detail=format_user_error(exc)) from exc
+
+
+class KaraokeSeparateRequest(BaseModel):
+    track_id: int | None = None
+    audio_url: str | None = None
+    title: str = ""
+    artist: str = ""
+
+
+@app.get("/api/karaoke/status")
+async def api_karaoke_status() -> dict:
+    return {"model_ready": is_model_downloaded()}
+
+
+@app.post("/api/karaoke/separate")
+async def api_karaoke_separate(payload: KaraokeSeparateRequest) -> dict:
+    try:
+        result = await asyncio.to_thread(
+            separate_instrumental,
+            track_id=payload.track_id,
+            audio_url=payload.audio_url,
+            title=payload.title,
+            artist=payload.artist,
+        )
+        return {
+            "found": True,
+            "cache_key": result["cache_key"],
+            "stream_url": f"/api/karaoke/stream/{result['cache_key']}",
+            "cached": bool(result.get("cached", False)),
+            "elapsed_sec": result.get("elapsed_sec"),
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=format_user_error(exc)) from exc
+
+
+@app.get("/api/karaoke/stream/{cache_key}")
+async def api_karaoke_stream(cache_key: str) -> FileResponse:
+    fp = get_cached_karaoke_path(cache_key)
+    if not fp:
+        raise HTTPException(status_code=404, detail="Караоке-файл не найден")
+    return FileResponse(str(fp), media_type="audio/mpeg", headers={"Access-Control-Allow-Origin": "*"})
 
 
 _overlay_state: dict = {
