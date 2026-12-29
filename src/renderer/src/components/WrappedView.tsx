@@ -242,7 +242,7 @@ export function WrappedView(): React.JSX.Element {
     // Footer watermark
     ctx.fillStyle = 'rgba(255,255,255,0.45)'
     ctx.font = '700 30px "Segoe UI", sans-serif'
-    ctx.fillText('Soundlex • Музыка без границ', 84, H - 72)
+    ctx.fillText('Soundlex • Сделано Wearlex', 84, H - 72)
   }, [storyOpen, stats, period, dominantVibe])
 
   const handleDownloadStory = (): void => {

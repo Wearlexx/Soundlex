@@ -2479,6 +2479,25 @@ function SettingsView(): React.JSX.Element {
           </div>
         </div>
       </div>
+
+      {/* About / Authorship */}
+      <div className="glass-card flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4">
+        <div>
+          <div className="text-xs font-semibold text-white">Soundlex • Сделано Wearlex</div>
+          <div className="mt-0.5 text-[11px] text-zinc-500">
+            © 2026 Wearlex. Все права защищены.
+          </div>
+        </div>
+        <a
+          href="https://github.com/Wearlexx/Soundlex"
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-[11px] font-medium text-zinc-200 transition-colors hover:bg-white/[0.1] hover:text-white"
+        >
+          <span>GitHub</span>
+          <ExternalLink className="h-3 w-3" />
+        </a>
+      </div>
     </div>
   )
 }
