@@ -231,3 +231,188 @@ def update_track_tags(
         raise LookupError(f"Трек с id={track_id} не найден")
 
     return {"track": updated, "tags_written": tags_written}
+
+
+_PROD_NOISE_RE = re.compile(
+    r"(?:\s*[\(\[\{][^)\]\}]*(?:prod\.?\s*by|official\s*(?:music\s*)?video|official\s*audio|lyrics?|visualizer|hq|hd|4k|m/v|mv|audio|clip|premiere|премьера|клип|текст)[^)\]\}]*[\)\]\}]"
+    r"|\s+(?:prod\.?\s*by|produced\s+by)\s+[^|•–—]+"
+    r"|\s*[\|•].*$"
+    r"|\s+(?:official\s+music\s+video|official\s+video|official\s+audio|m/v)$)",
+    re.IGNORECASE,
+)
+_UPLOADER_NOISE_RE = re.compile(r"(?:\s*-\s*topic|\s+vevo|\s+official)$", re.IGNORECASE)
+
+
+def clean_track_text(title: str, artist: str) -> tuple[str, str]:
+    t = str(title or "").strip()
+    a = str(artist or "").strip()
+    a = _UPLOADER_NOISE_RE.sub("", a).strip()
+    if a.lower() in ("unknown artist", "unknown", "soundcloud", "youtube", "telegram", "url", ""):
+        a = ""
+    t = _PROD_NOISE_RE.sub("", t)
+    t = re.sub(r"\s{2,}", " ", t).strip(" -–—|:;,")
+    if not a:
+        for sep in (" - ", " — ", " – "):
+            if sep in t:
+                p0, p1 = t.split(sep, 1)
+                if p0.strip() and p1.strip():
+                    a, t = p0.strip(), p1.strip()
+                    break
+    return (t or str(title or "").strip()), (a or "Unknown Artist")
+
+
+def _lookup_canonical_metadata(
+    title: str, artist: str, proxy: str | None = None
+) -> dict[str, str]:
+    q_artist = "" if artist == "Unknown Artist" else artist
+    query = f"{q_artist} {title}".strip()
+    if not query:
+        return {}
+    kwargs: dict[str, Any] = {
+        "timeout": 8.0,
+        "follow_redirects": True,
+        "headers": {"User-Agent": "Mozilla/5.0 Soundlex/1.0.6"},
+    }
+    if proxy and proxy.strip():
+        kwargs["proxy"] = proxy.strip()
+
+    best: dict[str, str] = {}
+    # 1) Deezer search + track detail (gives genre/album/cover_xl)
+    try:
+        with httpx.Client(**kwargs) as client:
+            r = client.get("https://api.deezer.com/search", params={"q": query, "limit": 4})
+            if r.status_code == 200:
+                rows = r.json().get("data") or []
+                if rows:
+                    row = rows[0]
+                    art_obj = row.get("artist") or {}
+                    alb_obj = row.get("album") or {}
+                    cover = str(
+                        alb_obj.get("cover_xl")
+                        or alb_obj.get("cover_big")
+                        or alb_obj.get("cover_medium")
+                        or ""
+                    ).strip()
+                    genre = ""
+                    alb_id = alb_obj.get("id")
+                    if alb_id:
+                        try:
+                            ar = client.get(f"https://api.deezer.com/album/{alb_id}")
+                            if ar.status_code == 200:
+                                g_data = (ar.json().get("genres") or {}).get("data") or []
+                                if g_data:
+                                    genre = str(g_data[0].get("name") or "").strip()
+                        except Exception:
+                            genre = ""
+                    best = {
+                        "title": str(row.get("title") or "").strip(),
+                        "artist": str(art_obj.get("name") or "").strip(),
+                        "album": str(alb_obj.get("title") or "").strip(),
+                        "cover_url": cover,
+                        "genre": genre,
+                    }
+    except Exception:
+        best = {}
+
+    # 2) iTunes fallback / cover + genre enrichment
+    if not best.get("cover_url") or not best.get("genre"):
+        try:
+            with httpx.Client(**kwargs) as client:
+                r = client.get(
+                    "https://itunes.apple.com/search",
+                    params={"term": query, "entity": "song", "limit": 3},
+                )
+                if r.status_code == 200:
+                    items = r.json().get("results") or []
+                    if items:
+                        it = items[0]
+                        raw_art = str(it.get("artworkUrl100") or "").strip()
+                        hi_art = (
+                            raw_art.replace("100x100bb", "600x600bb").replace("100x100", "600x600")
+                            if raw_art
+                            else ""
+                        )
+                        if hi_art.startswith("http://"):
+                            hi_art = "https://" + hi_art[len("http://") :]
+                        best.setdefault("title", str(it.get("trackName") or "").strip())
+                        best.setdefault("artist", str(it.get("artistName") or "").strip())
+                        best.setdefault("album", str(it.get("collectionName") or "").strip())
+                        if not best.get("cover_url") and hi_art:
+                            best["cover_url"] = hi_art
+                        if not best.get("genre") and it.get("primaryGenreName"):
+                            best["genre"] = str(it.get("primaryGenreName") or "").strip()
+        except Exception:
+            pass
+
+    return best
+
+
+def auto_enrich_track(
+    track_id: int,
+    proxy: str | None = None,
+    db_path: Path | None = None,
+) -> dict[str, Any]:
+    existing = get_track(int(track_id), db_path=db_path)
+    if not existing:
+        raise LookupError(f"Трек с id={track_id} не найден")
+
+    cleaned_title, cleaned_artist = clean_track_text(
+        existing.get("title") or "", existing.get("artist") or ""
+    )
+    meta = _lookup_canonical_metadata(cleaned_title, cleaned_artist, proxy=proxy)
+
+    final_title = meta.get("title") or cleaned_title or existing["title"]
+    final_artist = meta.get("artist") or cleaned_artist or existing["artist"]
+    final_album = meta.get("album") or existing.get("album") or "Single"
+    if final_album.lower() in ("unknown album", ""):
+        final_album = "Single"
+    final_genre = meta.get("genre") or ""
+    cover_url = meta.get("cover_url") or None
+
+    res = update_track_tags(
+        track_id,
+        title=final_title,
+        artist=final_artist,
+        album=final_album,
+        cover_url=cover_url if (cover_url and (not existing.get("cover_path") or existing.get("album", "").lower() == "unknown album" or existing.get("title") != final_title)) else cover_url,
+        proxy=proxy,
+        db_path=db_path,
+    )
+    return {**res, "genre": final_genre, "matched": bool(meta)}
+
+
+def auto_enrich_dirty_tracks(
+    limit: int = 25,
+    proxy: str | None = None,
+    db_path: Path | None = None,
+) -> dict[str, Any]:
+    from database import get_all_tracks
+
+    safe_limit = max(1, min(60, int(limit or 25)))
+    noise_markers = ("prod.", "official", "lyrics", "visualizer", "|", "[", "topic", "vevo", "клип", "премьера")
+    all_tracks = get_all_tracks(db_path=db_path)
+    dirty: list[dict[str, Any]] = []
+    for t in all_tracks:
+        ti = str(t.get("title") or "").lower()
+        ar = str(t.get("artist") or "").lower()
+        al = str(t.get("album") or "").lower()
+        needs_cover = not t.get("cover_path")
+        needs_clean = (
+            ar in ("", "unknown artist")
+            or al in ("", "unknown album")
+            or any(m in ti for m in noise_markers)
+            or any(m in ar for m in ("- topic", "vevo"))
+        )
+        if needs_cover or needs_clean:
+            dirty.append(t)
+
+    updated_count = 0
+    for t in dirty[:safe_limit]:
+        try:
+            r = auto_enrich_track(int(t["id"]), proxy=proxy, db_path=db_path)
+            if r.get("track"):
+                updated_count += 1
+        except Exception:
+            continue
+
+    return {"scanned": len(all_tracks), "dirty_found": len(dirty), "updated": updated_count}

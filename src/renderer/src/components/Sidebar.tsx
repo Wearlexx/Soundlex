@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   BarChart3,
@@ -26,6 +26,7 @@ import { useAppStore } from '@renderer/store/useAppStore'
 import { useRoomStore } from '@renderer/store/useRoomStore'
 import { useSocialStore } from '@renderer/store/useSocialStore'
 import { useT } from '@renderer/store/useLanguageStore'
+import { SoundlexStreakBadge } from './StreakBadge'
 
 export function Sidebar(): React.JSX.Element {
   const activeView = useAppStore((s) => s.activeView)
@@ -58,6 +59,33 @@ export function Sidebar(): React.JSX.Element {
   ]
 
   const [isCreating, setIsCreating] = useState(false)
+  const [personalStreak, setPersonalStreak] = useState<{ days: number; best: number }>({
+    days: 0,
+    best: 0
+  })
+
+  useEffect(() => {
+    let alive = true
+    const loadStreak = (): void => {
+      void window.api.analytics
+        .getWrapped('all')
+        .then((res) => {
+          if (alive && res) {
+            setPersonalStreak({
+              days: res.streakDays ?? 0,
+              best: res.bestStreakDays ?? 0
+            })
+          }
+        })
+        .catch(() => {})
+    }
+    loadStreak()
+    const t = setInterval(loadStreak, 5 * 60 * 1000)
+    return () => {
+      alive = false
+      clearInterval(t)
+    }
+  }, [tracks.length])
   const [newPlaylistName, setNewPlaylistName] = useState('')
 
   const handleCreatePlaylist = async (e: React.FormEvent): Promise<void> => {
@@ -385,6 +413,15 @@ export function Sidebar(): React.JSX.Element {
             {socialProfile ? `@${socialProfile.username}` : 'Профиль и друзья'}
           </div>
         </div>
+        {personalStreak.days > 0 && (
+          <SoundlexStreakBadge
+            days={personalStreak.days}
+            bestDays={personalStreak.best}
+            labelPrefix="Личная серия"
+            compact
+            className="hidden lg:inline-flex"
+          />
+        )}
         {socialProfile && onlineFriendsCount > 0 && (
           <span className="hidden shrink-0 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-emerald-300 lg:inline">
             {onlineFriendsCount}

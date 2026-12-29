@@ -33,6 +33,7 @@ import {
 import type { FriendEntry, SocialAuthProvider } from '@shared/types'
 import { formatLastSeenRu, isUserOnline, normalizeUsername } from '@renderer/services/supabase'
 import { useAppStore } from '@renderer/store/useAppStore'
+import { SoundlexStreakBadge } from './StreakBadge'
 import { useDiscoverStore } from '@renderer/store/useDiscoverStore'
 import { useImportStore } from '@renderer/store/useImportStore'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
@@ -194,6 +195,7 @@ export function ProfileFriendsView(): React.JSX.Element {
   const authLoading = useSocialStore((s) => s.authLoading)
   const authError = useSocialStore((s) => s.authError)
   const avatarUploading = useSocialStore((s) => s.avatarUploading)
+  const friendStreaks = useSocialStore((s) => s.friendStreaks)
   const oauthLoadingProvider = useSocialStore((s) => s.oauthLoadingProvider)
   const telegramPending = useSocialStore((s) => s.telegramPending)
   const linkedIdentities = useSocialStore((s) => s.linkedIdentities)
@@ -1099,6 +1101,14 @@ export function ProfileFriendsView(): React.JSX.Element {
                           {p.display_name}
                         </span>
                         <span className="font-mono text-[11px] text-zinc-400">@{p.username}</span>
+                        {friendStreaks[p.id]?.current > 0 && (
+                          <SoundlexStreakBadge
+                            days={friendStreaks[p.id].current}
+                            bestDays={friendStreaks[p.id].best}
+                            labelPrefix="Серия с другом"
+                            compact
+                          />
+                        )}
                         {online && p.active_room_url && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/20 px-2 py-0.5 text-[10px] font-semibold text-violet-200">
                             <Radio className="h-2.5 w-2.5 animate-pulse text-emerald-400" />В комнате
@@ -1315,8 +1325,18 @@ export function ProfileFriendsView(): React.JSX.Element {
                       online={isUserOnline(activeChatFriend.profile.last_seen_at)}
                     />
                     <div className="min-w-0">
-                      <div className="truncate text-sm font-bold text-white">
-                        {activeChatFriend.profile.display_name}
+                      <div className="flex items-center gap-2">
+                        <span className="truncate text-sm font-bold text-white">
+                          {activeChatFriend.profile.display_name}
+                        </span>
+                        {friendStreaks[activeChatFriend.profile.id]?.current > 0 && (
+                          <SoundlexStreakBadge
+                            days={friendStreaks[activeChatFriend.profile.id].current}
+                            bestDays={friendStreaks[activeChatFriend.profile.id].best}
+                            labelPrefix="Серия с другом"
+                            compact
+                          />
+                        )}
                       </div>
                       <div className="truncate text-[11px] text-zinc-400">
                         {isUserOnline(activeChatFriend.profile.last_seen_at)

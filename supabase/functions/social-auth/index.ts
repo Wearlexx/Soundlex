@@ -38,6 +38,7 @@ const WINDOWS_RELEASE_URL = 'https://github.com/Wearlexx/Soundlex/releases/lates
 
 const MAIN_BOTTOM_KEYBOARD = {
   keyboard: [
+    [{ text: '🎵 Открыть веб-плеер', web_app: { url: 'https://2-26-80-220.sslip.io/web' } }],
     [{ text: '📱 Скачать Android APK' }],
     [{ text: '💻 Скачать для Windows (v1.0.0)' }]
   ],

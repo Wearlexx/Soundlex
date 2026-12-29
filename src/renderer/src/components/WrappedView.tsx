@@ -1,15 +1,19 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
   BarChart3,
   Clock,
+  Copy,
   Disc3,
+  Download,
   Flame,
   Music2,
   Play,
   Repeat,
+  Share2,
   Sparkles,
-  User2
+  User2,
+  X
 } from 'lucide-react'
 import type {
   AnalyticsEffectMode,
@@ -22,6 +26,7 @@ import {
   usePlayerStore
 } from '@renderer/store/usePlayerStore'
 import { formatDuration, toMediaUrl } from '@renderer/utils/format'
+import { SoundlexStreakBadge } from './StreakBadge'
 
 const PERIOD_OPTIONS: Array<{ id: AnalyticsPeriod; label: string }> = [
   { id: 'today', label: 'Сегодня' },
@@ -82,8 +87,11 @@ export function WrappedView(): React.JSX.Element {
   const [stats, setStats] = useState<WrappedStats | null>(null)
   const [loading, setLoading] = useState(true)
   const [hoveredHour, setHoveredHour] = useState<number | null>(null)
+  const [storyOpen, setStoryOpen] = useState(false)
+  const storyCanvasRef = useRef<HTMLCanvasElement | null>(null)
 
   const tracks = useAppStore((s) => s.tracks)
+  const showToast = useAppStore((s) => s.showToast)
   const setActiveView = useAppStore((s) => s.setActiveView)
   const playTrack = usePlayerStore((s) => s.playTrack)
   const playQueue = usePlayerStore((s) => s.playQueue)
@@ -121,6 +129,146 @@ export function WrappedView(): React.JSX.Element {
       ? stats.hourlyActivity.find((h) => h.hour === hoveredHour) ?? null
       : null
 
+  useEffect(() => {
+    if (!storyOpen || !stats || !storyCanvasRef.current) return
+    const canvas = storyCanvasRef.current
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    const W = 1080
+    const H = 1920
+    canvas.width = W
+    canvas.height = H
+
+    // Background gradient
+    const bg = ctx.createLinearGradient(0, 0, W, H)
+    bg.addColorStop(0, '#090a14')
+    bg.addColorStop(0.45, '#191032')
+    bg.addColorStop(1, '#071411')
+    ctx.fillStyle = bg
+    ctx.fillRect(0, 0, W, H)
+
+    // Soft neon orbs
+    const orb1 = ctx.createRadialGradient(220, 320, 40, 220, 320, 520)
+    orb1.addColorStop(0, 'rgba(139,92,246,0.45)')
+    orb1.addColorStop(1, 'rgba(139,92,246,0)')
+    ctx.fillStyle = orb1
+    ctx.fillRect(0, 0, W, H)
+
+    const orb2 = ctx.createRadialGradient(880, 1420, 40, 880, 1420, 520)
+    orb2.addColorStop(0, 'rgba(29,185,84,0.32)')
+    orb2.addColorStop(1, 'rgba(29,185,84,0)')
+    ctx.fillStyle = orb2
+    ctx.fillRect(0, 0, W, H)
+
+    // Header
+    ctx.fillStyle = '#a78bfa'
+    ctx.font = '700 34px "Segoe UI", sans-serif'
+    const periodLabel = PERIOD_OPTIONS.find((p) => p.id === period)?.label ?? period
+    ctx.fillText(`SOUNDLEX WRAPPED • ${periodLabel.toUpperCase()}`, 84, 150)
+
+    ctx.fillStyle = '#ffffff'
+    ctx.font = '800 92px "Segoe UI", sans-serif'
+    ctx.fillText('Мои итоги', 84, 265)
+
+    // Streak pill
+    if (stats.streakDays > 0) {
+      ctx.fillStyle = 'rgba(251,146,60,0.2)'
+      ctx.strokeStyle = 'rgba(251,146,60,0.6)'
+      ctx.lineWidth = 3
+      ctx.beginPath()
+      ctx.roundRect(84, 320, 410, 74, 37)
+      ctx.fill()
+      ctx.stroke()
+      ctx.fillStyle = '#fed7aa'
+      ctx.font = '700 34px "Segoe UI", sans-serif'
+      ctx.fillText(`🔥 Серия: ${stats.streakDays} дн. подряд`, 122, 369)
+    }
+
+    // Main listening stat card
+    ctx.fillStyle = 'rgba(255,255,255,0.06)'
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)'
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.roundRect(84, 450, W - 168, 300, 42)
+    ctx.fill()
+    ctx.stroke()
+
+    ctx.fillStyle = '#a1a1aa'
+    ctx.font = '600 30px "Segoe UI", sans-serif'
+    ctx.fillText('ВРЕМЯ ПРОСЛУШИВАНИЯ', 132, 526)
+    ctx.fillStyle = '#ffffff'
+    ctx.font = '800 108px "Segoe UI", sans-serif'
+    ctx.fillText(formatListeningDuration(stats.totalSeconds), 132, 650)
+    const vibeLabel = dominantVibe ? `${dominantVibe.mode} (${dominantVibe.percent}%)` : 'Normal'
+    ctx.fillStyle = '#34d399'
+    ctx.font = '700 32px "Segoe UI", sans-serif'
+    ctx.fillText(`Главный вайб: ${vibeLabel}`, 132, 712)
+
+    // Top 3 tracks
+    ctx.fillStyle = '#c4b5fd'
+    ctx.font = '700 30px "Segoe UI", sans-serif'
+    ctx.fillText('ТОП-3 ТРЕКА', 84, 860)
+    stats.topTracks.slice(0, 3).forEach((item, i) => {
+      const y = 920 + i * 150
+      ctx.fillStyle = 'rgba(255,255,255,0.055)'
+      ctx.beginPath()
+      ctx.roundRect(84, y, W - 168, 126, 28)
+      ctx.fill()
+      ctx.fillStyle = '#a78bfa'
+      ctx.font = '800 48px "Segoe UI", sans-serif'
+      ctx.fillText(`${i + 1}`, 124, y + 80)
+      ctx.fillStyle = '#ffffff'
+      ctx.font = '700 38px "Segoe UI", sans-serif'
+      ctx.fillText(item.track.title.slice(0, 28), 196, y + 58)
+      ctx.fillStyle = '#a1a1aa'
+      ctx.font = '500 28px "Segoe UI", sans-serif'
+      ctx.fillText(`${item.track.artist.slice(0, 30)} • ${item.playCount} просл.`, 196, y + 98)
+    })
+
+    // Top 3 artists
+    ctx.fillStyle = '#6ee7b7'
+    ctx.font = '700 30px "Segoe UI", sans-serif'
+    ctx.fillText('ТОП-3 ИСПОЛНИТЕЛЯ', 84, 1435)
+    stats.topArtists.slice(0, 3).forEach((a, i) => {
+      const y = 1495 + i * 92
+      ctx.fillStyle = '#ffffff'
+      ctx.font = '700 40px "Segoe UI", sans-serif'
+      ctx.fillText(`${i + 1}. ${a.artist.slice(0, 26)}`, 96, y + 40)
+      ctx.fillStyle = '#9ca3af'
+      ctx.font = '600 30px "Segoe UI", sans-serif'
+      ctx.fillText(formatShortMinutes(a.totalSeconds), W - 220, y + 40)
+    })
+
+    // Footer watermark
+    ctx.fillStyle = 'rgba(255,255,255,0.45)'
+    ctx.font = '700 30px "Segoe UI", sans-serif'
+    ctx.fillText('Soundlex • Музыка без границ', 84, H - 72)
+  }, [storyOpen, stats, period, dominantVibe])
+
+  const handleDownloadStory = (): void => {
+    const canvas = storyCanvasRef.current
+    if (!canvas) return
+    const a = document.createElement('a')
+    a.download = `soundlex-wrapped-${period}.png`
+    a.href = canvas.toDataURL('image/png')
+    a.click()
+    showToast('Постер 9:16 сохранён', 'success')
+  }
+
+  const handleCopyStory = async (): Promise<void> => {
+    const canvas = storyCanvasRef.current
+    if (!canvas) return
+    canvas.toBlob(async (blob) => {
+      if (!blob) return
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+        showToast('Карточка скопирована в буфер обмена', 'success')
+      } catch {
+        showToast('Не удалось скопировать — нажмите «Скачать PNG»', 'error')
+      }
+    }, 'image/png')
+  }
+
   return (
     <div className="mx-auto w-full max-w-5xl space-y-5 pb-8">
       {/* Header + Period Filter Pills */}
@@ -130,13 +278,33 @@ export function WrappedView(): React.JSX.Element {
             <Sparkles className="h-3 w-3 text-amber-300" />
             <span>Личная аналитика</span>
           </div>
-          <h1 className="text-3xl font-bold tracking-tight text-white">Итоги</h1>
+          <h1 className="flex items-center gap-3 text-3xl font-bold tracking-tight text-white">
+            <span>Итоги</span>
+            {stats && stats.streakDays > 0 && (
+              <SoundlexStreakBadge
+                days={stats.streakDays}
+                bestDays={stats.bestStreakDays}
+                labelPrefix="Личная серия"
+              />
+            )}
+          </h1>
           <p className="mt-1 text-xs text-zinc-400">
             Твоя музыкальная статистика, любимые режимы звучания и часы активности.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 rounded-full border border-white/[0.08] bg-black/35 p-1 backdrop-blur-xl">
+        <div className="flex flex-wrap items-center gap-2">
+          {stats && stats.totalPlays > 0 && (
+            <button
+              type="button"
+              onClick={() => setStoryOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-violet-400/35 bg-gradient-to-r from-violet-500/25 to-emerald-500/20 px-3.5 py-2 text-xs font-semibold text-white shadow-[0_0_14px_rgba(139,92,246,0.22)] transition-all hover:from-violet-500/35 hover:to-emerald-500/30"
+            >
+              <Share2 className="h-3.5 w-3.5 text-violet-200" />
+              <span>Сторис 9:16</span>
+            </button>
+          )}
+          <div className="flex flex-wrap items-center gap-1 rounded-full border border-white/[0.08] bg-black/35 p-1 backdrop-blur-xl">
           {PERIOD_OPTIONS.map((opt) => {
             const isActive = period === opt.id
             return (
@@ -163,8 +331,54 @@ export function WrappedView(): React.JSX.Element {
               </button>
             )
           })}
+          </div>
         </div>
       </div>
+
+      {storyOpen && stats && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
+          onClick={() => setStoryOpen(false)}
+        >
+          <div
+            className="glass-panel flex max-h-[92vh] flex-col items-center gap-3 rounded-3xl border border-white/15 p-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex w-full items-center justify-between">
+              <span className="text-sm font-bold text-white">Карточка-сторис (9:16)</span>
+              <button
+                type="button"
+                onClick={() => setStoryOpen(false)}
+                className="rounded-lg p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <canvas
+              ref={storyCanvasRef}
+              className="max-h-[68vh] w-auto rounded-2xl border border-white/10 shadow-2xl"
+            />
+            <div className="flex w-full items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={handleDownloadStory}
+                className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-bold text-black hover:bg-zinc-200"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Скачать PNG</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCopyStory()}
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.08] px-4 py-2 text-xs font-semibold text-white hover:bg-white/[0.14]"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                <span>Копировать</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {loading && !stats ? (
         <div className="glass-card flex h-52 items-center justify-center rounded-3xl text-xs text-zinc-400">

@@ -885,6 +885,49 @@ export function getWrappedAnalytics(
         }
       : null
 
+  const toLocalDayKey = (ms: number): string => {
+    const d = new Date(ms)
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  }
+
+  const activeDayKeys = new Set<string>()
+  for (const row of rows) {
+    const tsMs = parseUtcTimestampMs(row.played_at)
+    if (tsMs === null) continue
+    const sec = Number.isFinite(row.seconds_listened) ? Math.max(0, row.seconds_listened) : 0
+    if (sec >= 15) activeDayKeys.add(toLocalDayKey(tsMs))
+  }
+
+  const todayKey = toLocalDayKey(nowMs)
+  const yesterdayKey = toLocalDayKey(nowMs - 86400000)
+  const listenedToday = activeDayKeys.has(todayKey)
+
+  let streakDays = 0
+  if (activeDayKeys.has(todayKey) || activeDayKeys.has(yesterdayKey)) {
+    let cursorMs = activeDayKeys.has(todayKey) ? nowMs : nowMs - 86400000
+    while (activeDayKeys.has(toLocalDayKey(cursorMs))) {
+      streakDays += 1
+      cursorMs -= 86400000
+    }
+  }
+
+  const sortedDayMs = Array.from(activeDayKeys)
+    .map((k) => {
+      const [y, m, d] = k.split('-').map(Number)
+      return new Date(y, m - 1, d, 12, 0, 0).getTime()
+    })
+    .sort((a, b) => a - b)
+  let bestStreakDays = 0
+  let run = 0
+  for (let i = 0; i < sortedDayMs.length; i++) {
+    if (i > 0 && Math.round((sortedDayMs[i] - sortedDayMs[i - 1]) / 86400000) === 1) {
+      run += 1
+    } else {
+      run = 1
+    }
+    if (run > bestStreakDays) bestStreakDays = run
+  }
+
   return {
     period,
     totalSeconds: Math.round(totalSeconds),
@@ -895,6 +938,9 @@ export function getWrappedAnalytics(
     vibeDistribution,
     hourlyActivity,
     onRepeatTrack,
-    peakHour
+    peakHour,
+    streakDays,
+    bestStreakDays,
+    listenedToday
   }
 }

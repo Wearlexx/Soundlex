@@ -149,6 +149,7 @@ interface SocialState {
   unreadDmByFriend: Record<string, number>
   activeChatFriendId: string | null
   pendingRoomInvite: PendingRoomInvite | null
+  friendStreaks: Record<string, { current: number; best: number; lastDate: string }>
   chatLoading: boolean
   syncingLibrary: boolean
   lastLibrarySyncAt: string | null
@@ -188,6 +189,7 @@ interface SocialState {
   deleteInboxItem: (id: string) => Promise<void>
   openFriendChat: (friendId: string) => Promise<void>
   closeFriendChat: () => void
+  recordFriendStreakActivity: (friendId: string) => void
   loadConversation: (friendId: string) => Promise<void>
   refreshDmSummary: () => Promise<void>
   sendDirectMessage: (
@@ -822,6 +824,14 @@ export const useSocialStore = create<SocialState>((set, get) => {
     unreadDmByFriend: {},
     activeChatFriendId: null,
     pendingRoomInvite: null,
+    friendStreaks: (() => {
+      try {
+        const raw = localStorage.getItem('soundlex.friendStreaks.v1')
+        return raw ? (JSON.parse(raw) as Record<string, { current: number; best: number; lastDate: string }>) : {}
+      } catch {
+        return {}
+      }
+    })(),
     chatLoading: false,
 
     clearAuthError: () => set({ authError: null }),
@@ -1491,10 +1501,57 @@ export const useSocialStore = create<SocialState>((set, get) => {
           .limit(120)
         const list = (data ?? []) as DirectMessage[]
         const last = list[list.length - 1]
-        set((s) => ({
-          messagesByFriend: { ...s.messagesByFriend, [friendId]: list },
-          ...(last ? { lastMessageByFriend: { ...s.lastMessageByFriend, [friendId]: last } } : {})
-        }))
+        // Compute per-friend streak from message/invite dates
+        const dayKeyOf = (ms: number): string => {
+          const d = new Date(ms)
+          return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+        }
+        const daySet = new Set<string>()
+        for (const m of list) {
+          const ms = Date.parse(m.created_at)
+          if (Number.isFinite(ms)) daySet.add(dayKeyOf(ms))
+        }
+        const nowMs = Date.now()
+        const todayK = dayKeyOf(nowMs)
+        const yestK = dayKeyOf(nowMs - 86400000)
+        let cur = 0
+        if (daySet.has(todayK) || daySet.has(yestK)) {
+          let c = daySet.has(todayK) ? nowMs : nowMs - 86400000
+          while (daySet.has(dayKeyOf(c))) {
+            cur += 1
+            c -= 86400000
+          }
+        }
+        const sortedMs = Array.from(daySet)
+          .map((k) => {
+            const [y, mo, da] = k.split('-').map(Number)
+            return new Date(y, mo - 1, da, 12, 0, 0).getTime()
+          })
+          .sort((a, b) => a - b)
+        let best = 0
+        let run = 0
+        for (let i = 0; i < sortedMs.length; i++) {
+          if (i > 0 && Math.round((sortedMs[i] - sortedMs[i - 1]) / 86400000) === 1) run += 1
+          else run = 1
+          if (run > best) best = run
+        }
+        set((s) => {
+          const prev = s.friendStreaks[friendId]
+          const nextEntry = {
+            current: Math.max(cur, prev && (prev.lastDate === todayK || prev.lastDate === yestK) ? prev.current : 0),
+            best: Math.max(best, prev?.best ?? 0, cur),
+            lastDate: daySet.has(todayK) ? todayK : prev?.lastDate || (last ? dayKeyOf(Date.parse(last.created_at)) : '')
+          }
+          const nextStreaks = { ...s.friendStreaks, [friendId]: nextEntry }
+          try {
+            localStorage.setItem('soundlex.friendStreaks.v1', JSON.stringify(nextStreaks))
+          } catch {}
+          return {
+            messagesByFriend: { ...s.messagesByFriend, [friendId]: list },
+            friendStreaks: nextStreaks,
+            ...(last ? { lastMessageByFriend: { ...s.lastMessageByFriend, [friendId]: last } } : {})
+          }
+        })
 
         const unreadIds = list.filter((m) => m.recipient_id === uid && !m.is_read).map((m) => m.id)
         if (unreadIds.length > 0) {
@@ -1519,6 +1576,34 @@ export const useSocialStore = create<SocialState>((set, get) => {
     },
 
     closeFriendChat: () => set({ activeChatFriendId: null }),
+
+    recordFriendStreakActivity: (friendId) => {
+      if (!friendId) return
+      const dayKeyOf = (ms: number): string => {
+        const d = new Date(ms)
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+      }
+      const todayK = dayKeyOf(Date.now())
+      const yestK = dayKeyOf(Date.now() - 86400000)
+      set((s) => {
+        const prev = s.friendStreaks[friendId]
+        let nextCur = 1
+        if (prev?.lastDate === todayK) nextCur = Math.max(1, prev.current)
+        else if (prev?.lastDate === yestK) nextCur = Math.max(1, prev.current) + 1
+        const nextStreaks = {
+          ...s.friendStreaks,
+          [friendId]: {
+            current: nextCur,
+            best: Math.max(prev?.best ?? 0, nextCur),
+            lastDate: todayK
+          }
+        }
+        try {
+          localStorage.setItem('soundlex.friendStreaks.v1', JSON.stringify(nextStreaks))
+        } catch {}
+        return { friendStreaks: nextStreaks }
+      })
+    },
 
     sendDirectMessage: async (friendId, body, kind = 'text', metadata = {}) => {
       const uid = get().userId
@@ -1559,6 +1644,7 @@ export const useSocialStore = create<SocialState>((set, get) => {
           lastMessageByFriend: { ...s.lastMessageByFriend, [friendId]: inserted }
         }
       })
+      get().recordFriendStreakActivity(friendId)
       return true
     },
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Disc3, ImagePlus, Loader2, Search, X } from 'lucide-react'
+import { Disc3, ImagePlus, Loader2, Search, Sparkles, X } from 'lucide-react'
 import type { CoverSearchCandidate } from '@shared/types'
 import { useAppStore } from '@renderer/store/useAppStore'
 import { useImportStore } from '@renderer/store/useImportStore'
@@ -22,7 +22,9 @@ export function EditTrackModal(): React.JSX.Element {
   const [searchQuery, setSearchQuery] = useState('')
   const [candidates, setCandidates] = useState<CoverSearchCandidate[]>([])
   const [isSearching, setIsSearching] = useState(false)
+  const [isAiEnriching, setIsAiEnriching] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
+  const refreshTracks = useAppStore((s) => s.refreshTracks)
 
   useEffect(() => {
     if (!editingTrack) return
@@ -89,6 +91,44 @@ export function EditTrackModal(): React.JSX.Element {
       showToast('Не удалось выполнить поиск обложек в iTunes', 'error')
     } finally {
       setIsSearching(false)
+    }
+  }
+
+  const handleAiEnrich = async (): Promise<void> => {
+    if (!editingTrack || isAiEnriching) return
+    if (!backendOnline) {
+      showToast('Бэкенд недоступен — AI-подбор невозможен', 'error')
+      return
+    }
+    setIsAiEnriching(true)
+    try {
+      const res = await fetch(`${backendUrl}/api/tracks/${editingTrack.id}/ai-tags`, {
+        method: 'POST'
+      })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const data = (await res.json()) as {
+        track?: { title: string; artist: string; album: string; public_cover_url?: string | null }
+        genre?: string
+        matched?: boolean
+      }
+      if (data.track) {
+        setTitle(data.track.title)
+        setArtist(data.track.artist)
+        setAlbum(data.track.album)
+        if (data.track.public_cover_url) setSelectedCoverUrl(data.track.public_cover_url)
+        await refreshTracks()
+        const genreNote = data.genre ? ` • Жанр: ${data.genre}` : ''
+        showToast(
+          data.matched
+            ? `AI подобрал теги и обложку${genreNote}`
+            : `Название очищено от мусора${genreNote}`,
+          'success'
+        )
+      }
+    } catch {
+      showToast('Не удалось выполнить AI-подбор тегов', 'error')
+    } finally {
+      setIsAiEnriching(false)
     }
   }
 
@@ -181,6 +221,19 @@ export function EditTrackModal(): React.JSX.Element {
                 >
                   <ImagePlus className="h-3.5 w-3.5" />
                   <span>Своя обложка</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isAiEnriching}
+                  onClick={() => void handleAiEnrich()}
+                  className="flex w-32 items-center justify-center gap-1.5 rounded-xl border border-violet-400/35 bg-gradient-to-r from-violet-500/25 to-fuchsia-500/20 px-2.5 py-2 text-[11px] font-semibold text-violet-100 shadow-[0_0_14px_rgba(139,92,246,0.2)] transition-all hover:from-violet-500/35 hover:to-fuchsia-500/30 disabled:opacity-50"
+                >
+                  {isAiEnriching ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                  )}
+                  <span>{isAiEnriching ? 'Подбор...' : 'AI в 1 клик'}</span>
                 </button>
               </div>
 

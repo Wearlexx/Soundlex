@@ -3070,6 +3070,34 @@ export function MainContent(): React.JSX.Element {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
+                    onClick={async () => {
+                      const bUrl = useImportStore.getState().backendUrl
+                      useAppStore.getState().showToast('AI проверяет теги и обложки...', 'info')
+                      try {
+                        const res = await fetch(`${bUrl}/api/tracks/ai-tags-batch?limit=25`, {
+                          method: 'POST'
+                        })
+                        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+                        const data = (await res.json()) as { updated?: number; dirty_found?: number }
+                        await useAppStore.getState().refreshTracks()
+                        useAppStore.getState().showToast(
+                          data.updated
+                            ? `AI обновил ${data.updated} из ${data.dirty_found ?? data.updated} трек(ов)`
+                            : 'Все треки уже аккуратно оформлены',
+                          'success'
+                        )
+                      } catch {
+                        useAppStore.getState().showToast('Бэкенд недоступен для AI-подбора тегов', 'error')
+                      }
+                    }}
+                    title="Автоочистка мусорных названий, подбор обложек и жанров"
+                    className="flex items-center gap-2 rounded-full border border-violet-400/35 bg-gradient-to-r from-violet-500/20 to-fuchsia-500/15 px-4 py-2 text-xs font-semibold text-violet-100 transition-colors hover:from-violet-500/30 hover:to-fuchsia-500/25"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                    <span>AI-теги</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => void importFiles()}
                     className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.06] px-4 py-2 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/[0.12] hover:text-white"
                   >

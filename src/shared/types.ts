@@ -133,6 +133,9 @@ export interface WrappedStats {
   hourlyActivity: WrappedHourStat[]
   onRepeatTrack: WrappedOnRepeat | null
   peakHour: number | null
+  streakDays: number
+  bestStreakDays: number
+  listenedToday: boolean
 }
 
 export interface PlaylistTrack {

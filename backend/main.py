@@ -54,7 +54,12 @@ from services.room_service import (
     share_manager,
 )
 from services.room_web_pages import render_room_guest_html, render_share_track_html
-from services.tags_service import search_itunes_covers, update_track_tags
+from services.tags_service import (
+    auto_enrich_dirty_tracks,
+    auto_enrich_track,
+    search_itunes_covers,
+    update_track_tags,
+)
 from services.tunnel_service import tunnel_service
 from services.taskbar_monitor import (
     get_taskbar_state,
@@ -463,6 +468,34 @@ async def update_track_tags_endpoint(track_id: int, payload: UpdateTrackTagsRequ
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=format_user_error(exc)) from exc
+
+
+@app.post("/api/tracks/{track_id}/ai-tags")
+async def ai_enrich_track_endpoint(track_id: int) -> dict:
+    settings = load_settings()
+    proxy = (settings.get("proxy") or "").strip() or None
+    try:
+        result = await asyncio.to_thread(auto_enrich_track, track_id, proxy=proxy)
+        broadcaster.broadcast_threadsafe(
+            {"type": "track_imported", "track": result["track"]}
+        )
+        return result
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=format_user_error(exc)) from exc
+
+
+@app.post("/api/tracks/ai-tags-batch")
+async def ai_enrich_batch_endpoint(limit: int = 25) -> dict:
+    settings = load_settings()
+    proxy = (settings.get("proxy") or "").strip() or None
+    try:
+        result = await asyncio.to_thread(auto_enrich_dirty_tracks, limit=limit, proxy=proxy)
+        broadcaster.broadcast_threadsafe({"type": "library_updated"})
+        return result
     except Exception as exc:
         raise HTTPException(status_code=500, detail=format_user_error(exc)) from exc
 
