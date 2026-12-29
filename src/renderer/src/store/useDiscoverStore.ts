@@ -339,7 +339,9 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
   search: async (qOverride, sourceOverride) => {
     const q = (qOverride ?? get().query).trim()
     const source = sourceOverride ?? get().source
-    if (qOverride !== undefined) set({ query: qOverride })
+    if (qOverride !== undefined && qOverride.trim() !== get().query.trim()) {
+      set({ query: qOverride })
+    }
     if (q.length < 2) {
       if (searchAbort) {
         searchAbort.abort()
@@ -742,12 +744,45 @@ export const useDiscoverStore = create<DiscoverState>((set, get) => ({
     if (get().downloadingKeys[item.key]) return
     set((s) => ({ downloadingKeys: { ...s.downloadingKeys, [item.key]: true } }))
     try {
-      await useImportStore.getState().importUrl(item.download_url)
+      const backendUrl = useImportStore.getState().backendUrl
+      const res = await fetchWithTimeout(`${backendUrl}/api/discover/download-track`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: item.title,
+          artist: item.artist,
+          album: item.album,
+          duration: item.duration,
+          cover_url: item.cover_url,
+          download_url: item.download_url,
+          ym_id: item.ym_id
+        })
+      })
+      if (!res.ok) {
+        let msg = 'Не удалось поставить трек в загрузку'
+        try {
+          const errData = (await res.json()) as { detail?: string }
+          if (errData?.detail) msg = errData.detail
+        } catch {
+          // ignore
+        }
+        throw new Error(msg)
+      }
+      const data = (await res.json()) as { status?: string }
+      if (data.status === 'exists') {
+        useAppStore.getState().showToast(`«${item.title}» уже в медиатеке`, 'info')
+      } else {
+        useAppStore
+          .getState()
+          .showToast(`Добавлено в очередь загрузки: «${item.title}»`, 'success')
+      }
+    } catch (err) {
       useAppStore
         .getState()
-        .showToast(`Добавлено в очередь загрузки: «${item.title}»`, 'success')
-    } catch {
-      useAppStore.getState().showToast('Не удалось поставить трек в загрузку', 'error')
+        .showToast(
+          err instanceof Error && err.message ? err.message : 'Не удалось поставить трек в загрузку',
+          'error'
+        )
     } finally {
       set((s) => {
         const next = { ...s.downloadingKeys }

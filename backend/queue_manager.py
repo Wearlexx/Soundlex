@@ -649,6 +649,86 @@ class DownloadQueueManager:
             "total": len(limited),
         }
 
+    def submit_discover_track(self, tr: dict[str, Any]) -> dict[str, Any]:
+        t_title = str(tr.get("title") or "Untitled").strip() or "Untitled"
+        t_artist = str(tr.get("artist") or "Unknown Artist").strip() or "Unknown Artist"
+        t_album = str(tr.get("album") or "Single").strip() or "Single"
+        t_url = str(tr.get("download_url") or "").strip()
+        ym_id = str(tr.get("ym_id") or "").strip()
+        t_cover = tr.get("cover_url")
+        t_dur = float(tr.get("duration") or 0.0)
+
+        existing = find_existing_track(
+            source_url=t_url or None,
+            title=t_title,
+            artist=t_artist,
+        )
+        if existing:
+            return {
+                "status": "exists",
+                "track_id": int(existing["id"]),
+                "title": existing["title"],
+            }
+
+        if ym_id or ("music.yandex." in t_url.lower() and "/search" not in t_url.lower()):
+            platform: PlatformType = "yandex_music"
+            track_meta: dict[str, Any] = {
+                "track_id": ym_id,
+                "url": t_url or (f"https://music.yandex.ru/track/{ym_id}" if ym_id else ""),
+                "title": t_title,
+                "artist": t_artist,
+                "album": t_album,
+                "duration": t_dur,
+                "thumbnail": t_cover,
+            }
+        else:
+            detected_platform: PlatformType = "youtube"
+            dl_target = t_url
+            if t_url and t_url.startswith("http") and "/search" not in t_url.lower():
+                try:
+                    det = detect_url(t_url)
+                    detected_platform = det.platform
+                    dl_target = det.normalized_url
+                except Exception:
+                    detected_platform = "youtube"
+                    dl_target = f"ytsearch1:{t_artist} - {t_title} audio"
+            else:
+                dl_target = f"ytsearch1:{t_artist} - {t_title} audio"
+            platform = detected_platform
+            track_meta = {
+                "url": dl_target,
+                "title": t_title,
+                "artist": t_artist,
+                "album": t_album,
+                "duration": t_dur,
+                "thumbnail": t_cover,
+            }
+
+        item_id = uuid.uuid4().hex[:12]
+        item = QueueItemModel(
+            id=item_id,
+            url=track_meta.get("url") or t_title,
+            platform=platform,
+            title=t_title,
+            artist=t_artist,
+            playlist_id=None,
+            playlist_name=None,
+            position=None,
+            status="queued",
+            stage="В очереди...",
+            progress=0.0,
+        )
+        self._add_item(item)
+        self._executor.submit(
+            self._run_download,
+            item_id,
+            platform,
+            track_meta,
+            None,
+            None,
+        )
+        return {"status": "queued", "item_id": item_id}
+
     def shutdown(self) -> None:
         self._executor.shutdown(wait=False, cancel_futures=True)
 

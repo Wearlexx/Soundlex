@@ -375,7 +375,7 @@ export function DiscoverView(): React.JSX.Element {
     const q = query.trim()
     if (q.length < 2) return
     const timer = setTimeout(() => {
-      void search(q, source)
+      void search(undefined, source)
       void searchPlaylists(q)
     }, 320)
     return () => clearTimeout(timer)

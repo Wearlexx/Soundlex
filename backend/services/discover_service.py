@@ -310,7 +310,7 @@ def _search_deezer(query: str, limit: int = 20, proxy: str | None = None) -> lis
             "cover_url": cover if isinstance(cover, str) and cover.startswith("http") else None,
             "source": "deezer",
             "ym_id": None,
-            "download_url": f"https://music.yandex.ru/search?text={quote_plus(artist + ' ' + title)}",
+            "download_url": f"ytsearch1:{artist} - {title} audio",
             "stream_query": f"{artist} - {title}",
             "in_library": False,
         })
@@ -553,7 +553,7 @@ def get_charts(region: str = "ru", limit: int = 30, proxy: str | None = None) ->
                     "cover_url": cover if isinstance(cover, str) and cover.startswith("http") else None,
                     "source": "deezer",
                     "ym_id": None,
-                    "download_url": f"https://music.yandex.ru/search?text={quote_plus(artist + ' ' + title)}",
+                    "download_url": f"ytsearch1:{artist} - {title} audio",
                     "stream_query": f"{artist} - {title}",
                     "in_library": False,
                 })

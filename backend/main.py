@@ -1721,6 +1721,16 @@ class SaveDiscoverPlaylistRequest(BaseModel):
     tracks: list[dict]
 
 
+class DownloadDiscoverTrackRequest(BaseModel):
+    title: str
+    artist: str = "Unknown Artist"
+    album: str = "Single"
+    duration: float = 0.0
+    cover_url: str | None = None
+    download_url: str | None = None
+    ym_id: str | None = None
+
+
 class DiscoverStreamRequest(BaseModel):
     title: str
     artist: str = ""
@@ -1891,6 +1901,19 @@ async def api_discover_save_playlist(payload: SaveDiscoverPlaylistRequest) -> di
             tracks=payload.tracks,
             cover_url=payload.cover_url,
             source_url=payload.source_url,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=format_user_error(exc)) from exc
+
+
+@app.post("/api/discover/download-track")
+async def api_discover_download_track(payload: DownloadDiscoverTrackRequest) -> dict:
+    try:
+        return await asyncio.to_thread(
+            queue_manager.submit_discover_track,
+            payload.model_dump(),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
