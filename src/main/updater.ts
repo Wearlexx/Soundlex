@@ -7,6 +7,12 @@ import { destroyWidgetWindow } from './widget'
 
 const STARTUP_CHECK_DELAY_MS = 6000
 const PERIODIC_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000 // 6 hours
+const CLOUD_UPDATES_URL = 'https://2-26-80-220.sslip.io/api/updates/desktop'
+const GITHUB_FEED_OPTIONS = {
+  provider: 'github' as const,
+  owner: 'Wearlexx',
+  repo: 'Soundlex'
+}
 
 let mainWindowGetter: (() => BrowserWindow | null) | null = null
 let prepareQuitCb: (() => void) | null = null
@@ -74,6 +80,7 @@ function attachListeners(): void {
   autoUpdater.autoDownload = false
   autoUpdater.autoInstallOnAppQuit = true
   autoUpdater.allowPrerelease = false
+  autoUpdater.setFeedURL({ provider: 'generic', url: CLOUD_UPDATES_URL })
 
   autoUpdater.on('checking-for-update', () => {
     if (silentCheckInProgress) return
@@ -224,22 +231,28 @@ export async function checkForAppUpdates(silent = false): Promise<UpdateStatus> 
 
   silentCheckInProgress = silent
   try {
+    autoUpdater.setFeedURL({ provider: 'generic', url: CLOUD_UPDATES_URL })
     await autoUpdater.checkForUpdates()
-  } catch (err) {
-    const wasSilent = silentCheckInProgress
-    silentCheckInProgress = false
-    if (!wasSilent) {
-      emitStatus({
-        state: 'error',
-        currentVersion: app.getVersion(),
-        error: formatUpdaterError(err),
-        supported: true
-      })
-    } else {
-      currentStatus = {
-        state: 'idle',
-        currentVersion: app.getVersion(),
-        supported: true
+  } catch {
+    try {
+      autoUpdater.setFeedURL(GITHUB_FEED_OPTIONS)
+      await autoUpdater.checkForUpdates()
+    } catch (err) {
+      const wasSilent = silentCheckInProgress
+      silentCheckInProgress = false
+      if (!wasSilent) {
+        emitStatus({
+          state: 'error',
+          currentVersion: app.getVersion(),
+          error: formatUpdaterError(err),
+          supported: true
+        })
+      } else {
+        currentStatus = {
+          state: 'idle',
+          currentVersion: app.getVersion(),
+          supported: true
+        }
       }
     }
   }
