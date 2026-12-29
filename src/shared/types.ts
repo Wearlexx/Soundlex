@@ -175,6 +175,7 @@ export interface PlayerSyncState {
   eqPreset?: string
   spatial8D?: boolean
   vocalRemoval?: number
+  karaokeMode?: 'off' | 'loading' | 'instrumental' | 'dsp'
 }
 
 export type PlayerCommand =
@@ -197,6 +198,7 @@ export type PlayerCommand =
   | { type: 'resetEq' }
   | { type: 'toggleSpatial8D' }
   | { type: 'setVocalRemoval'; amount: number }
+  | { type: 'toggleKaraokeMinus' }
   | { type: 'openScreensaver' }
   | { type: 'openScreensaverWithVideo' }
   | { type: 'openScreensaverWithKaraoke' }

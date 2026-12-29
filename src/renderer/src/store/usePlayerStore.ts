@@ -219,6 +219,7 @@ interface PlayerState {
   eqPreset: string
   spatial8D: boolean
   vocalRemoval: number
+  karaokeMode: 'off' | 'loading' | 'instrumental' | 'dsp'
   loopA: number | null
   loopB: number | null
   loudnessNormalization: boolean
@@ -249,6 +250,7 @@ interface PlayerState {
   setSpatial8D: (enabled: boolean) => void
   toggleSpatial8D: () => void
   setVocalRemoval: (amount: number) => void
+  toggleKaraokeMinus: () => Promise<void>
   toggleLoopPoint: () => void
   clearLoop: () => void
   playNext: (track: Track) => void
@@ -891,6 +893,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     eqPreset: detectEqPreset(readStoredEqBands()),
     spatial8D: readStoredSpatial8D(),
     vocalRemoval: 0,
+    karaokeMode: 'off',
     loopA: null,
     loopB: null,
     loudnessNormalization: readStoredLoudnessNorm(),
@@ -902,6 +905,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
 
     playTrack: (track, contextQueue, contextLabel) => {
       ensureEngineInitialized()
+      if (get().karaokeMode !== 'off' || get().vocalRemoval !== 0) {
+        set({ karaokeMode: 'off', vocalRemoval: 0 })
+        audioEngine.setVocalRemoval(0)
+      }
       const state = get()
 
       if (state.currentTrack?.id === track.id) {
@@ -1227,6 +1234,72 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       const clamped = Math.max(0, Math.min(1, Number.isFinite(amount) ? amount : 0))
       set({ vocalRemoval: clamped })
       audioEngine.setVocalRemoval(clamped)
+    },
+
+    toggleKaraokeMinus: async () => {
+      ensureEngineInitialized()
+      const st = get()
+      const track = st.currentTrack
+      if (!track || st.karaokeMode === 'loading') return
+
+      // Store original audio src on the window global per track id so toggling off restores it cleanly
+      const origMap = (
+        (window as unknown as { __sxOrigAudio?: Record<number, string> }).__sxOrigAudio ??= {}
+      )
+
+      if (st.karaokeMode !== 'off') {
+        const savedSrc = origMap[track.id]
+        const resumeAt = st.currentTime
+        const wasPlaying = st.isPlaying
+        set({ karaokeMode: 'off', vocalRemoval: 0 })
+        audioEngine.setVocalRemoval(0)
+        if (savedSrc && st.karaokeMode === 'instrumental') {
+          delete origMap[track.id]
+          await audioEngine.swapSourceUrl(savedSrc, resumeAt, wasPlaying)
+        }
+        return
+      }
+
+      const startTime = st.currentTime
+      const wasPlaying = st.isPlaying
+      const currentSrc = audioEngine.getActiveAudioSrc()
+      if (currentSrc) origMap[track.id] = currentSrc
+      set({ karaokeMode: 'loading' })
+
+      try {
+        const res = await fetch('https://2-26-80-220.sslip.io/api/discover/resolve-instrumental', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: track.title,
+            artist: track.artist || '',
+            expected_duration: Number(st.duration || track.duration || 0)
+          })
+        })
+        if (get().currentTrack?.id !== track.id) return
+        if (res.ok) {
+          const data = (await res.json()) as {
+            found?: boolean
+            stream_url?: string
+            matched_title?: string
+          }
+          if (data.found && data.stream_url) {
+            const fullUrl = data.stream_url.startsWith('http')
+              ? data.stream_url
+              : `https://2-26-80-220.sslip.io${data.stream_url}`
+            set({ vocalRemoval: 0, karaokeMode: 'instrumental' })
+            audioEngine.setVocalRemoval(0)
+            await audioEngine.swapSourceUrl(fullUrl, startTime, wasPlaying)
+            return
+          }
+        }
+      } catch {
+        // Fall through to Mid-Side DSP
+      }
+
+      if (get().currentTrack?.id !== track.id) return
+      set({ vocalRemoval: 1, karaokeMode: 'dsp' })
+      audioEngine.setVocalRemoval(1)
     },
 
     toggleLoopPoint: () => {

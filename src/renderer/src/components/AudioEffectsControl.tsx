@@ -44,6 +44,8 @@ export function AudioEffectsControl(): React.JSX.Element {
   const toggleSpatial8D = usePlayerStore((s) => s.toggleSpatial8D)
   const vocalRemoval = usePlayerStore((s) => s.vocalRemoval)
   const setVocalRemoval = usePlayerStore((s) => s.setVocalRemoval)
+  const karaokeMode = usePlayerStore((s) => s.karaokeMode)
+  const toggleKaraokeMinus = usePlayerStore((s) => s.toggleKaraokeMinus)
   const currentTrack = usePlayerStore((s) => s.currentTrack)
   const setEffectPreset = usePlayerStore((s) => s.setEffectPreset)
   const setEffectParams = usePlayerStore((s) => s.setEffectParams)
@@ -420,14 +422,23 @@ export function AudioEffectsControl(): React.JSX.Element {
                     </span>
                     <button
                       type="button"
-                      onClick={() => setVocalRemoval(vocalRemoval > 0.1 ? 0 : 1)}
-                      className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold transition-colors ${
-                        vocalRemoval > 0.1
-                          ? 'border-fuchsia-400/50 bg-fuchsia-500/25 text-fuchsia-100'
-                          : 'border-white/10 bg-white/[0.06] text-zinc-300 hover:bg-white/[0.12]'
+                      disabled={karaokeMode === 'loading'}
+                      onClick={() => void toggleKaraokeMinus()}
+                      className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold transition-colors disabled:opacity-60 ${
+                        karaokeMode === 'instrumental'
+                          ? 'border-emerald-400/50 bg-emerald-500/25 text-emerald-100'
+                          : karaokeMode === 'dsp' || vocalRemoval > 0.1
+                            ? 'border-fuchsia-400/50 bg-fuchsia-500/25 text-fuchsia-100'
+                            : 'border-white/10 bg-white/[0.06] text-zinc-300 hover:bg-white/[0.12]'
                       }`}
                     >
-                      {vocalRemoval > 0.1 ? `${Math.round(vocalRemoval * 100)}%` : 'Выкл'}
+                      {karaokeMode === 'loading'
+                        ? 'Поиск...'
+                        : karaokeMode === 'instrumental'
+                          ? 'Инструментал'
+                          : karaokeMode === 'dsp'
+                            ? `DSP ${Math.round(vocalRemoval * 100)}%`
+                            : 'Выкл'}
                     </button>
                   </div>
                   <input

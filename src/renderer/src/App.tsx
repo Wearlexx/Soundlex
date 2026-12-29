@@ -181,7 +181,8 @@ export function App(): React.JSX.Element {
         eqBands: s.eqBands,
         eqPreset: s.eqPreset,
         spatial8D: s.spatial8D,
-        vocalRemoval: s.vocalRemoval
+        vocalRemoval: s.vocalRemoval,
+        karaokeMode: s.karaokeMode
       })
     }
 
@@ -208,7 +209,8 @@ export function App(): React.JSX.Element {
         next.eqBands !== prev.eqBands ||
         next.eqPreset !== prev.eqPreset ||
         next.spatial8D !== prev.spatial8D ||
-        next.vocalRemoval !== prev.vocalRemoval
+        next.vocalRemoval !== prev.vocalRemoval ||
+        next.karaokeMode !== prev.karaokeMode
 
       if (importantChanged) {
         lastTimeSentAt = Date.now()
@@ -314,6 +316,9 @@ export function App(): React.JSX.Element {
           break
         case 'setVocalRemoval':
           player.setVocalRemoval(cmd.amount)
+          break
+        case 'toggleKaraokeMinus':
+          void player.toggleKaraokeMinus()
           break
         case 'toggleFavorite':
           void useAppStore.getState().toggleTrackFavorite(cmd.trackId)

@@ -1280,6 +1280,10 @@ export function AmbientScreensaver(): React.JSX.Element {
             onSeek={(time) => window.api.playerSync.sendCommand({ type: 'seek', time })}
             onClose={() => setShowKaraoke(false)}
             vocalRemoval={state.vocalRemoval ?? 0}
+            karaokeMode={state.karaokeMode ?? 'off'}
+            onToggleKaraokeMinus={() =>
+              window.api.playerSync.sendCommand({ type: 'toggleKaraokeMinus' })
+            }
             onVocalRemovalChange={(amount) =>
               window.api.playerSync.sendCommand({ type: 'setVocalRemoval', amount })
             }

@@ -22,6 +22,8 @@ interface KaraokeOverlayProps {
   onClose: () => void
   vocalRemoval?: number
   onVocalRemovalChange?: (amount: number) => void
+  karaokeMode?: 'off' | 'loading' | 'instrumental' | 'dsp'
+  onToggleKaraokeMinus?: () => void
 }
 
 export function KaraokeOverlay({
@@ -40,14 +42,20 @@ export function KaraokeOverlay({
   onSeek,
   onClose,
   vocalRemoval: vocalRemovalProp,
-  onVocalRemovalChange
+  onVocalRemovalChange,
+  karaokeMode: karaokeModeProp,
+  onToggleKaraokeMinus
 }: KaraokeOverlayProps): React.JSX.Element {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const lineRefs = useRef<Map<number, HTMLButtonElement>>(new Map())
   const storeVocalRemoval = usePlayerStore((s) => s.vocalRemoval)
   const storeSetVocalRemoval = usePlayerStore((s) => s.setVocalRemoval)
+  const storeKaraokeMode = usePlayerStore((s) => s.karaokeMode)
+  const storeToggleKaraokeMinus = usePlayerStore((s) => s.toggleKaraokeMinus)
   const vocalRemoval = vocalRemovalProp ?? storeVocalRemoval
   const setVocalRemoval = onVocalRemovalChange ?? storeSetVocalRemoval
+  const karaokeMode = karaokeModeProp ?? storeKaraokeMode
+  const toggleKaraokeMinus = onToggleKaraokeMinus ?? storeToggleKaraokeMinus
 
   const anchorTimeRef = useRef(currentTime)
   const anchorWallRef = useRef(performance.now())
@@ -216,25 +224,40 @@ export function KaraokeOverlay({
         <div className="h-4 w-px bg-white/15" />
         <button
           type="button"
-          onClick={() => setVocalRemoval(vocalRemoval > 0.5 ? 0 : 1)}
-          title="Подавление вокала (режим караоке-минус)"
-          className={`flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-semibold transition-all ${
-            vocalRemoval > 0.1
-              ? 'border-fuchsia-400/55 bg-fuchsia-500/25 text-fuchsia-100 shadow-[0_0_12px_rgba(217,70,239,0.3)]'
-              : 'border-transparent bg-white/[0.08] text-white/85 hover:bg-white/[0.18] hover:text-white'
+          disabled={karaokeMode === 'loading'}
+          onClick={() => void toggleKaraokeMinus()}
+          title="Включить настоящий инструментал (без слов) или DSP-подавление вокала"
+          className={`flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-semibold transition-all disabled:opacity-60 ${
+            karaokeMode === 'instrumental'
+              ? 'border-emerald-400/55 bg-emerald-500/25 text-emerald-100 shadow-[0_0_12px_rgba(52,211,153,0.3)]'
+              : karaokeMode === 'dsp' || vocalRemoval > 0.1
+                ? 'border-fuchsia-400/55 bg-fuchsia-500/25 text-fuchsia-100 shadow-[0_0_12px_rgba(217,70,239,0.3)]'
+                : 'border-transparent bg-white/[0.08] text-white/85 hover:bg-white/[0.18] hover:text-white'
           }`}
         >
-          <Mic2 className="h-3 w-3" />
-          <span>{vocalRemoval > 0.1 ? `Минус ${Math.round(vocalRemoval * 100)}%` : 'Минус'}</span>
+          {karaokeMode === 'loading' ? (
+            <Loader2 className="h-3 w-3 animate-spin" />
+          ) : (
+            <Mic2 className="h-3 w-3" />
+          )}
+          <span>
+            {karaokeMode === 'loading'
+              ? 'Поиск минуса...'
+              : karaokeMode === 'instrumental'
+                ? 'Минус (Инстр.)'
+                : karaokeMode === 'dsp'
+                  ? 'Минус (DSP)'
+                  : 'Минус'}
+          </span>
         </button>
-        {vocalRemoval > 0.05 && (
+        {karaokeMode === 'dsp' && (
           <input
             type="range"
             min={0}
             max={100}
             value={Math.round(vocalRemoval * 100)}
             onChange={(e) => setVocalRemoval(Number(e.target.value) / 100)}
-            title="Сила подавления вокала"
+            title="Сила подавления вокала (DSP)"
             className="h-1 w-16 cursor-pointer accent-fuchsia-400"
           />
         )}

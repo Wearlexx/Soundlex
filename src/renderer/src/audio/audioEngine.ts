@@ -1013,6 +1013,45 @@ class AudioEngine {
     }
   }
 
+  public getActiveAudioSrc(): string {
+    const deck = this.getActiveDeck()
+    return deck?.audio.src || ''
+  }
+
+  public async swapSourceUrl(url: string, startTime: number, autoplay: boolean): Promise<void> {
+    const deck = this.getActiveDeck()
+    if (!deck || !url) return
+    this.ensureWebAudioGraph()
+    const audio = deck.audio
+    const targetTime = Math.max(0, Number.isFinite(startTime) ? startTime : 0)
+    audio.src = url
+    this.applyPitchPreservation(audio)
+    audio.playbackRate = this.playbackRate
+    await new Promise<void>((resolve) => {
+      const done = (): void => {
+        audio.removeEventListener('loadedmetadata', done)
+        audio.removeEventListener('canplay', done)
+        audio.removeEventListener('error', done)
+        resolve()
+      }
+      audio.addEventListener('loadedmetadata', done, { once: true })
+      audio.addEventListener('canplay', done, { once: true })
+      audio.addEventListener('error', done, { once: true })
+      audio.load()
+      setTimeout(done, 5000)
+    })
+    try {
+      if (targetTime > 0 && (!Number.isFinite(audio.duration) || targetTime < audio.duration)) {
+        audio.currentTime = targetTime
+      }
+    } catch {
+      // Ignore seek error before ready
+    }
+    if (autoplay) {
+      await audio.play().catch(() => {})
+    }
+  }
+
   public setEqBands(gainsDb: number[]): void {
     const next = [0, 1, 2, 3, 4].map((i) => {
       const raw = gainsDb[i]
