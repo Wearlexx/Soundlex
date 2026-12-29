@@ -36,14 +36,36 @@ const ANDROID_APK_URL = (
 const ANDROID_RELEASES_URL = 'https://github.com/Wearlexx/Soundlex-Android/releases'
 const WINDOWS_RELEASE_URL = 'https://github.com/Wearlexx/Soundlex/releases/latest'
 
+const WEB_PLAYER_URL = 'https://2-26-80-220.sslip.io/web/'
+
 const MAIN_BOTTOM_KEYBOARD = {
   keyboard: [
-    [{ text: '🎵 Открыть веб-плеер', web_app: { url: 'https://2-26-80-220.sslip.io/web' } }],
+    [{ text: '🎵 Открыть плеер', web_app: { url: WEB_PLAYER_URL } }],
     [{ text: '📱 Скачать Android APK' }],
-    [{ text: '💻 Скачать для Windows (v1.0.0)' }]
+    [{ text: '💻 Скачать для Windows' }]
   ],
   resize_keyboard: true,
   is_persistent: true
+}
+
+async function ensureTelegramMenuButton(chatId: number): Promise<void> {
+  if (!TELEGRAM_BOT_TOKEN) return
+  try {
+    await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setChatMenuButton`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        menu_button: {
+          type: 'web_app',
+          text: '🎵 Плеер',
+          web_app: { url: WEB_PLAYER_URL }
+        }
+      })
+    })
+  } catch {
+    // ignore
+  }
 }
 
 let cachedApk: { key: string; fileId: string } | null = null
@@ -574,10 +596,11 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ ok: true })
     }
 
-    if (text === '💻 Скачать для Windows (v1.0.0)') {
+    if (text === '💻 Скачать для Windows' || text === '💻 Скачать для Windows (v1.0.0)') {
+      await ensureTelegramMenuButton(chatId)
       await sendTelegramMessage(
         chatId,
-        `💻 <b>Soundlex для Windows (v1.0.0)</b>\n\nСкачать установщик можно по ссылке:\n${WINDOWS_RELEASE_URL}`,
+        `💻 <b>Soundlex для Windows</b>\n\nСкачать последнюю версию можно по ссылке:\n${WINDOWS_RELEASE_URL}`,
         MAIN_BOTTOM_KEYBOARD
       )
       return jsonResponse({ ok: true })
@@ -585,10 +608,12 @@ Deno.serve(async (req: Request) => {
 
     const match = text.match(/^\/start\s+auth_([A-Za-z0-9_-]{8,80})$/)
     if (!match) {
+      await ensureTelegramMenuButton(chatId)
       await sendTelegramMessage(
         chatId,
         '👋 Привет! Я официальный бот <b>Soundlex</b>.\n\n' +
-          '• Выбери нужную кнопку внизу, чтобы получить <b>Android APK</b> или версию для <b>Windows</b>.\n' +
+          '• Нажми <b>🎵 Открыть плеер</b> (или синюю кнопку меню слева), чтобы слушать музыку прямо в Telegram.\n' +
+          '• Выбери кнопку внизу, чтобы получить <b>Android APK</b> или версию для <b>Windows</b>.\n' +
           '• Для входа и привязки аккаунта нажми <b>Telegram</b> внутри приложения Soundlex.',
         MAIN_BOTTOM_KEYBOARD
       )
