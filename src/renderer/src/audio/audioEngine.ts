@@ -97,6 +97,9 @@ class AudioEngine {
   private activeDeckId: DeckId = 'A'
   private audioCtx: AudioContext | null = null
   private effectsBusNode: GainNode | null = null
+  private vocalOutNode: GainNode | null = null
+  private vocalNormalGainNode: GainNode | null = null
+  private vocalMinusGainNode: GainNode | null = null
   private eqFilters: BiquadFilterNode[] = []
   private eqGains: number[] = [0, 0, 0, 0, 0]
   private dryGainNode: GainNode | null = null
@@ -119,6 +122,7 @@ class AudioEngine {
   private playbackRate = 1.0
   private reverbPercent = 0
   private spatial8D = false
+  private vocalRemoval = 0
   private loudnessNormalization = true
   private crossfadeSeconds = 4
   private rateRampRafId = 0
@@ -460,8 +464,52 @@ class AudioEngine {
         deck.audio.muted = false
       }
 
-      // Shared bus: Dry + (Convolver -> Wet) -> Compressor -> MasterGain -> Analyser -> Destination
-      effectsBus.connect(dryGain)
+      // Vocal minus stage (Mid-Side center cancellation + sub-bass preservation)
+      const vocalOut = ctx.createGain()
+      const vocalNormalGain = ctx.createGain()
+      const vocalMinusGain = ctx.createGain()
+      vocalNormalGain.gain.value = 1 - this.vocalRemoval
+      vocalMinusGain.gain.value = this.vocalRemoval
+
+      effectsBus.connect(vocalNormalGain)
+      vocalNormalGain.connect(vocalOut)
+
+      // Side channel (L - R) removes center-panned vocals while preserving wide instruments
+      const splitter = ctx.createChannelSplitter(2)
+      const sideSum = ctx.createGain()
+      const invertR = ctx.createGain()
+      invertR.gain.value = -1
+      const sideHighpass = ctx.createBiquadFilter()
+      sideHighpass.type = 'highpass'
+      sideHighpass.frequency.value = 180
+      sideHighpass.Q.value = 0.7
+      const sideBoost = ctx.createGain()
+      sideBoost.gain.value = 1.25
+
+      // Preserved mono bass (< 220 Hz) keeps kick drum and bassline full during karaoke
+      const bassLowpass = ctx.createBiquadFilter()
+      bassLowpass.type = 'lowpass'
+      bassLowpass.frequency.value = 220
+      bassLowpass.Q.value = 0.7
+      const bassGain = ctx.createGain()
+      bassGain.gain.value = 0.85
+
+      effectsBus.connect(splitter)
+      splitter.connect(sideSum, 0)
+      splitter.connect(invertR, 1)
+      invertR.connect(sideSum)
+      sideSum.connect(sideHighpass)
+      sideHighpass.connect(sideBoost)
+      sideBoost.connect(vocalMinusGain)
+
+      effectsBus.connect(bassLowpass)
+      bassLowpass.connect(bassGain)
+      bassGain.connect(vocalMinusGain)
+
+      vocalMinusGain.connect(vocalOut)
+
+      // Shared bus: VocalOut -> Dry + (Convolver -> Wet) -> Compressor -> MasterGain -> Analyser -> Destination
+      vocalOut.connect(dryGain)
       dryGain.connect(compressor)
 
       convolver.connect(wetGain)
@@ -475,6 +523,9 @@ class AudioEngine {
       this.audioCtx = ctx
       this.eqFilters = eqFilters
       this.effectsBusNode = effectsBus
+      this.vocalOutNode = vocalOut
+      this.vocalNormalGainNode = vocalNormalGain
+      this.vocalMinusGainNode = vocalMinusGain
       this.dryGainNode = dryGain
       this.convolverNode = convolver
       this.convolverConnected = false
@@ -490,6 +541,9 @@ class AudioEngine {
     } catch {
       this.audioCtx = null
       this.effectsBusNode = null
+      this.vocalOutNode = null
+      this.vocalNormalGainNode = null
+      this.vocalMinusGainNode = null
       this.dryGainNode = null
       this.convolverNode = null
       this.wetGainNode = null
@@ -507,17 +561,18 @@ class AudioEngine {
     if (!this.audioCtx || !this.dryGainNode || !this.wetGainNode) return
     const mix = Math.max(0, Math.min(0.8, this.reverbPercent / 100))
     const needsReverb = mix > 0.001
-    if (this.effectsBusNode && this.convolverNode) {
+    const reverbSource = this.vocalOutNode ?? this.effectsBusNode
+    if (reverbSource && this.convolverNode) {
       if (needsReverb && !this.convolverConnected) {
         try {
-          this.effectsBusNode.connect(this.convolverNode)
+          reverbSource.connect(this.convolverNode)
           this.convolverConnected = true
         } catch {
           // Ignore
         }
       } else if (!needsReverb && this.convolverConnected) {
         try {
-          this.effectsBusNode.disconnect(this.convolverNode)
+          reverbSource.disconnect(this.convolverNode)
           this.convolverConnected = false
         } catch {
           // Ignore
@@ -930,6 +985,20 @@ class AudioEngine {
       ? Math.max(0, Math.min(1, factor))
       : 1
     this.applyGain(rampSec)
+  }
+
+  public setVocalRemoval(amount: number): void {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(amount) ? amount : 0))
+    this.vocalRemoval = clamped
+    if (!this.audioCtx || !this.vocalNormalGainNode || !this.vocalMinusGainNode) return
+    const now = this.audioCtx.currentTime
+    try {
+      this.vocalNormalGainNode.gain.setTargetAtTime(1 - clamped, now, 0.03)
+      this.vocalMinusGainNode.gain.setTargetAtTime(clamped, now, 0.03)
+    } catch {
+      this.vocalNormalGainNode.gain.value = 1 - clamped
+      this.vocalMinusGainNode.gain.value = clamped
+    }
   }
 
   public setEqBands(gainsDb: number[]): void {

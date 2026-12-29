@@ -42,6 +42,8 @@ export function AudioEffectsControl(): React.JSX.Element {
   const eqPreset = usePlayerStore((s) => s.eqPreset)
   const spatial8D = usePlayerStore((s) => s.spatial8D)
   const toggleSpatial8D = usePlayerStore((s) => s.toggleSpatial8D)
+  const vocalRemoval = usePlayerStore((s) => s.vocalRemoval)
+  const setVocalRemoval = usePlayerStore((s) => s.setVocalRemoval)
   const currentTrack = usePlayerStore((s) => s.currentTrack)
   const setEffectPreset = usePlayerStore((s) => s.setEffectPreset)
   const setEffectParams = usePlayerStore((s) => s.setEffectParams)
@@ -409,6 +411,34 @@ export function AudioEffectsControl(): React.JSX.Element {
                     />
                   </span>
                 </button>
+
+                {/* Karaoke Vocal Minus */}
+                <div className="mt-2.5 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-zinc-200">
+                      Караоке-минус (вокал)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setVocalRemoval(vocalRemoval > 0.1 ? 0 : 1)}
+                      className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold transition-colors ${
+                        vocalRemoval > 0.1
+                          ? 'border-fuchsia-400/50 bg-fuchsia-500/25 text-fuchsia-100'
+                          : 'border-white/10 bg-white/[0.06] text-zinc-300 hover:bg-white/[0.12]'
+                      }`}
+                    >
+                      {vocalRemoval > 0.1 ? `${Math.round(vocalRemoval * 100)}%` : 'Выкл'}
+                    </button>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={Math.round(vocalRemoval * 100)}
+                    onChange={(e) => setVocalRemoval(Number(e.target.value) / 100)}
+                    className="mt-2 h-1 w-full cursor-pointer accent-fuchsia-400"
+                  />
+                </div>
 
                 {/* Render to MP3 */}
                 <div className="mt-4 border-t border-white/[0.08] pt-3">

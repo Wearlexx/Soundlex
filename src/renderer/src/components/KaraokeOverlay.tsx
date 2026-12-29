@@ -3,6 +3,7 @@ import { motion } from 'framer-motion'
 import { Loader2, Mic2, Minus, Plus, RefreshCw, X } from 'lucide-react'
 import type { LyricsResult } from '@shared/types'
 import { rgbToCss } from '@renderer/utils/colorExtractor'
+import { usePlayerStore } from '@renderer/store/usePlayerStore'
 
 interface KaraokeOverlayProps {
   lyrics: LyricsResult | null
@@ -39,6 +40,8 @@ export function KaraokeOverlay({
 }: KaraokeOverlayProps): React.JSX.Element {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const lineRefs = useRef<Map<number, HTMLButtonElement>>(new Map())
+  const vocalRemoval = usePlayerStore((s) => s.vocalRemoval)
+  const setVocalRemoval = usePlayerStore((s) => s.setVocalRemoval)
 
   const anchorTimeRef = useRef(currentTime)
   const anchorWallRef = useRef(performance.now())
@@ -202,6 +205,32 @@ export function KaraokeOverlay({
               </button>
             </div>
           </>
+        )}
+
+        <div className="h-4 w-px bg-white/15" />
+        <button
+          type="button"
+          onClick={() => setVocalRemoval(vocalRemoval > 0.5 ? 0 : 1)}
+          title="Подавление вокала (режим караоке-минус)"
+          className={`flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-semibold transition-all ${
+            vocalRemoval > 0.1
+              ? 'border-fuchsia-400/55 bg-fuchsia-500/25 text-fuchsia-100 shadow-[0_0_12px_rgba(217,70,239,0.3)]'
+              : 'border-transparent bg-white/[0.08] text-white/85 hover:bg-white/[0.18] hover:text-white'
+          }`}
+        >
+          <Mic2 className="h-3 w-3" />
+          <span>{vocalRemoval > 0.1 ? `Минус ${Math.round(vocalRemoval * 100)}%` : 'Минус'}</span>
+        </button>
+        {vocalRemoval > 0.05 && (
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={Math.round(vocalRemoval * 100)}
+            onChange={(e) => setVocalRemoval(Number(e.target.value) / 100)}
+            title="Сила подавления вокала"
+            className="h-1 w-16 cursor-pointer accent-fuchsia-400"
+          />
         )}
 
         <div className="h-4 w-px bg-white/15" />

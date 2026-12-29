@@ -218,6 +218,7 @@ interface PlayerState {
   eqBands: number[]
   eqPreset: string
   spatial8D: boolean
+  vocalRemoval: number
   loopA: number | null
   loopB: number | null
   loudnessNormalization: boolean
@@ -247,6 +248,7 @@ interface PlayerState {
   resetEq: () => void
   setSpatial8D: (enabled: boolean) => void
   toggleSpatial8D: () => void
+  setVocalRemoval: (amount: number) => void
   toggleLoopPoint: () => void
   clearLoop: () => void
   playNext: (track: Track) => void
@@ -888,6 +890,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     eqBands: readStoredEqBands(),
     eqPreset: detectEqPreset(readStoredEqBands()),
     spatial8D: readStoredSpatial8D(),
+    vocalRemoval: 0,
     loopA: null,
     loopB: null,
     loudnessNormalization: readStoredLoudnessNorm(),
@@ -1217,6 +1220,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
 
     toggleSpatial8D: () => {
       get().setSpatial8D(!get().spatial8D)
+    },
+
+    setVocalRemoval: (amount) => {
+      ensureEngineInitialized()
+      const clamped = Math.max(0, Math.min(1, Number.isFinite(amount) ? amount : 0))
+      set({ vocalRemoval: clamped })
+      audioEngine.setVocalRemoval(clamped)
     },
 
     toggleLoopPoint: () => {
