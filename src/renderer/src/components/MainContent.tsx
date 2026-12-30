@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   ArrowLeft,
+  ArrowUpDown,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -41,6 +42,7 @@ import {
   Radio,
   RefreshCw,
   Save,
+  Search,
   Server,
   Share2,
   Shield,
@@ -2640,6 +2642,74 @@ export function MainContent(): React.JSX.Element {
   const importFolder = useAppStore((s) => s.importFolder)
   const setActiveView = useAppStore((s) => s.setActiveView)
   const setPlaylistAutoSync = useAppStore((s) => s.setPlaylistAutoSync)
+  const reorderPlaylistTracks = useAppStore((s) => s.reorderPlaylistTracks)
+  const showToast = useAppStore((s) => s.showToast)
+
+  const [playlistSearch, setPlaylistSearch] = useState('')
+  const [playlistSort, setPlaylistSort] = useState<
+    'custom' | 'artist_asc' | 'artist_desc' | 'title_asc'
+  >('custom')
+
+  useEffect(() => {
+    setPlaylistSearch('')
+    setPlaylistSort('custom')
+  }, [selectedPlaylistId])
+
+  const displayedPlaylistTracks = useMemo(() => {
+    const q = (playlistSearch.trim() || searchQuery.trim()).toLowerCase()
+    let list = q
+      ? playlistTracks.filter(
+          (tr) =>
+            (tr.title || '').toLowerCase().includes(q) ||
+            (tr.artist || '').toLowerCase().includes(q) ||
+            (tr.album || '').toLowerCase().includes(q)
+        )
+      : playlistTracks.slice()
+
+    if (playlistSort === 'artist_asc') {
+      list.sort(
+        (a, b) =>
+          (a.artist || '').localeCompare(b.artist || '', 'ru', { sensitivity: 'base' }) ||
+          (a.title || '').localeCompare(b.title || '', 'ru', { sensitivity: 'base' })
+      )
+    } else if (playlistSort === 'artist_desc') {
+      list.sort(
+        (a, b) =>
+          (b.artist || '').localeCompare(a.artist || '', 'ru', { sensitivity: 'base' }) ||
+          (a.title || '').localeCompare(b.title || '', 'ru', { sensitivity: 'base' })
+      )
+    } else if (playlistSort === 'title_asc') {
+      list.sort((a, b) =>
+        (a.title || '').localeCompare(b.title || '', 'ru', { sensitivity: 'base' })
+      )
+    }
+    return list
+  }, [playlistTracks, playlistSearch, searchQuery, playlistSort])
+
+  const handleReversePlaylistOrder = async (): Promise<void> => {
+    if (!selectedPlaylist || playlistTracks.length < 2) return
+    const reversedIds = [...playlistTracks].reverse().map((t) => t.id)
+    await reorderPlaylistTracks(selectedPlaylist.id, reversedIds)
+    setPlaylistSort('custom')
+    showToast('Порядок треков перевёрнут', 'success')
+  }
+
+  const handleApplySortedOrderToPlaylist = async (): Promise<void> => {
+    if (
+      !selectedPlaylist ||
+      playlistSort === 'custom' ||
+      playlistSearch.trim() ||
+      displayedPlaylistTracks.length < 2
+    ) {
+      return
+    }
+    await reorderPlaylistTracks(
+      selectedPlaylist.id,
+      displayedPlaylistTracks.map((t) => t.id)
+    )
+    setPlaylistSort('custom')
+    showToast('Порядок плейлиста сохранён', 'success')
+  }
 
   const syncingPlaylistIds = useImportStore((s) => s.syncingPlaylistIds)
   const syncPlaylist = useImportStore((s) => s.syncPlaylist)
@@ -3310,7 +3380,13 @@ export function MainContent(): React.JSX.Element {
                   {playlistTracks.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => playQueue(playlistTracks, 0, selectedPlaylist?.name ?? 'Плейлист')}
+                      onClick={() =>
+                        playQueue(
+                          displayedPlaylistTracks.length > 0 ? displayedPlaylistTracks : playlistTracks,
+                          0,
+                          selectedPlaylist?.name ?? 'Плейлист'
+                        )
+                      }
                       className="ambient-transition flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold text-black shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98]"
                       style={{
                         backgroundColor:
@@ -3323,22 +3399,82 @@ export function MainContent(): React.JSX.Element {
                   )}
                 </div>
               </div>
+
+              {playlistTracks.length > 0 && (
+                <div className="mb-3 flex shrink-0 flex-wrap items-center gap-2">
+                  <div className="relative min-w-[200px] flex-1">
+                    <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+                    <input
+                      type="text"
+                      value={playlistSearch}
+                      onChange={(e) => setPlaylistSearch(e.target.value)}
+                      placeholder="Поиск в плейлисте..."
+                      className="w-full rounded-full border border-white/[0.09] bg-white/[0.04] py-1.5 pr-8 pl-8 text-xs text-white placeholder-zinc-500 outline-none transition-colors focus:border-white/25 focus:bg-white/[0.07]"
+                    />
+                    {playlistSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setPlaylistSearch('')}
+                        aria-label="Очистить поиск"
+                        className="absolute top-1/2 right-2.5 -translate-y-1/2 text-zinc-400 hover:text-white"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {(playlistSearch.trim() || searchQuery.trim()) && (
+                    <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-zinc-400">
+                      Найдено: {displayedPlaylistTracks.length} / {playlistTracks.length}
+                    </span>
+                  )}
+
+                  <select
+                    value={playlistSort}
+                    onChange={(e) =>
+                      setPlaylistSort(
+                        e.target.value as 'custom' | 'artist_asc' | 'artist_desc' | 'title_asc'
+                      )
+                    }
+                    aria-label="Сортировка плейлиста"
+                    className="rounded-full border border-white/[0.09] bg-zinc-900/90 px-3 py-1.5 text-xs font-medium text-zinc-200 outline-none transition-colors hover:border-white/20 focus:border-white/30"
+                  >
+                    <option value="custom">По порядку</option>
+                    <option value="artist_asc">Исполнитель А–Я</option>
+                    <option value="artist_desc">Исполнитель Я–А</option>
+                    <option value="title_asc">Название А–Я</option>
+                  </select>
+
+                  {playlistSort !== 'custom' && !playlistSearch.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => void handleApplySortedOrderToPlaylist()}
+                      title="Сохранить текущий порядок сортировки в плейлисте"
+                      className="flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/25"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      <span>Сохранить порядок</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={playlistTracks.length < 2}
+                    onClick={() => void handleReversePlaylistOrder()}
+                    title="Перевернуть порядок треков (сверху вниз ↔ снизу вверх)"
+                    className="flex items-center gap-1.5 rounded-full border border-white/[0.09] bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/[0.12] disabled:opacity-45"
+                  >
+                    <ArrowUpDown className="h-3.5 w-3.5" />
+                    <span>Перевернуть</span>
+                  </button>
+                </div>
+              )}
+
               {playlistTracks.length === 0 ? (
                 renderEmptyState(true)
               ) : (
                 <TrackTable
-                  items={
-                    searchQuery.trim()
-                      ? playlistTracks.filter((tr) => {
-                          const q = searchQuery.trim().toLowerCase()
-                          return (
-                            (tr.title || '').toLowerCase().includes(q) ||
-                            (tr.artist || '').toLowerCase().includes(q) ||
-                            (tr.album || '').toLowerCase().includes(q)
-                          )
-                        })
-                      : playlistTracks
-                  }
+                  items={displayedPlaylistTracks}
                   isPlaylistView={true}
                   playlistId={selectedPlaylistId}
                   fullHeight
