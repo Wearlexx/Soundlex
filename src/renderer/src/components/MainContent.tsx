@@ -41,6 +41,7 @@ import {
   Power,
   Radio,
   RefreshCw,
+  RotateCcw,
   Save,
   Search,
   Server,
@@ -2650,9 +2651,14 @@ export function MainContent(): React.JSX.Element {
     'custom' | 'artist_asc' | 'artist_desc' | 'title_asc'
   >('custom')
   const [reversedViews, setReversedViews] = useState<Record<string, boolean>>({})
+  const initialPlaylistOrdersRef = useRef<Record<number, number[]>>({})
 
   const toggleReverseView = (key: string): void => {
     setReversedViews((prev) => ({ ...prev, [key]: !prev[key] }))
+  }
+
+  const resetReverseView = (key: string): void => {
+    setReversedViews((prev) => ({ ...prev, [key]: false }))
   }
 
   const shuffleTrackList = (items: Track[]): Track[] => {
@@ -2675,6 +2681,50 @@ export function MainContent(): React.JSX.Element {
     setPlaylistSearch('')
     setPlaylistSort('custom')
   }, [selectedPlaylistId])
+
+  useEffect(() => {
+    if (
+      selectedPlaylistId !== null &&
+      playlistTracks.length > 0 &&
+      !initialPlaylistOrdersRef.current[selectedPlaylistId]
+    ) {
+      initialPlaylistOrdersRef.current[selectedPlaylistId] = playlistTracks.map((t) => t.id)
+    }
+  }, [selectedPlaylistId, playlistTracks])
+
+  const hasPlaylistOrderChanged = useMemo(() => {
+    if (selectedPlaylistId === null || playlistTracks.length < 2) return false
+    const initial = initialPlaylistOrdersRef.current[selectedPlaylistId]
+    if (!initial || initial.length === 0) return false
+    const currentSet = new Set(playlistTracks.map((t) => t.id))
+    const initialFiltered = initial.filter((id) => currentSet.has(id))
+    for (let i = 0; i < initialFiltered.length; i += 1) {
+      if (playlistTracks[i]?.id !== initialFiltered[i]) return true
+    }
+    return false
+  }, [selectedPlaylistId, playlistTracks])
+
+  const canRestorePlaylistOrder = playlistSort !== 'custom' || hasPlaylistOrderChanged
+
+  const handleRestorePlaylistOrder = async (): Promise<void> => {
+    setPlaylistSort('custom')
+    if (!selectedPlaylist || playlistTracks.length < 2) return
+    const initialIds = initialPlaylistOrdersRef.current[selectedPlaylist.id]
+    if (initialIds && initialIds.length > 0) {
+      const currentIds = playlistTracks.map((t) => t.id)
+      const currentSet = new Set(currentIds)
+      const restored = initialIds.filter((id) => currentSet.has(id))
+      const restoredSet = new Set(restored)
+      for (const id of currentIds) {
+        if (!restoredSet.has(id)) restored.push(id)
+      }
+      const differs = restored.some((id, idx) => currentIds[idx] !== id)
+      if (differs) {
+        await reorderPlaylistTracks(selectedPlaylist.id, restored)
+      }
+    }
+    showToast('Изначальный порядок восстановлен', 'success')
+  }
 
   const displayedPlaylistTracks = useMemo(() => {
     const q = (playlistSearch.trim() || searchQuery.trim()).toLowerCase()
@@ -3218,6 +3268,17 @@ export function MainContent(): React.JSX.Element {
                         <ArrowUpDown className="h-3.5 w-3.5" />
                         <span>Перевернуть</span>
                       </button>
+                      {reversedViews.favorites && (
+                        <button
+                          type="button"
+                          onClick={() => resetReverseView('favorites')}
+                          title="Вернуть изначальный порядок"
+                          className="flex items-center gap-1.5 rounded-full border border-white/[0.09] bg-white/[0.05] px-3.5 py-2 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/[0.12]"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          <span>Изначальный порядок</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => handlePlayShuffled(displayedFavorites, 'Избранное')}
@@ -3291,6 +3352,17 @@ export function MainContent(): React.JSX.Element {
                         <ArrowUpDown className="h-3.5 w-3.5" />
                         <span>Перевернуть</span>
                       </button>
+                      {reversedViews.tracks && (
+                        <button
+                          type="button"
+                          onClick={() => resetReverseView('tracks')}
+                          title="Вернуть изначальный порядок"
+                          className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.06] px-3.5 py-2 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/[0.12] hover:text-white"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          <span>Изначальный порядок</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() =>
@@ -3572,6 +3644,19 @@ export function MainContent(): React.JSX.Element {
                     <Shuffle className="h-3.5 w-3.5" />
                     <span>Смешать</span>
                   </button>
+
+                  {playlistTracks.length >= 2 && (
+                    <button
+                      type="button"
+                      disabled={!canRestorePlaylistOrder}
+                      onClick={() => void handleRestorePlaylistOrder()}
+                      title="Вернуть изначальный порядок треков"
+                      className="flex items-center gap-1.5 rounded-full border border-white/[0.09] bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/[0.12] disabled:opacity-40"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>Изначальный порядок</span>
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -3645,6 +3730,17 @@ export function MainContent(): React.JSX.Element {
                         <ArrowUpDown className="h-3.5 w-3.5" />
                         <span>Перевернуть</span>
                       </button>
+                      {reversedViews.artist && (
+                        <button
+                          type="button"
+                          onClick={() => resetReverseView('artist')}
+                          title="Вернуть изначальный порядок"
+                          className="flex items-center gap-1.5 rounded-full border border-white/[0.09] bg-white/[0.05] px-3.5 py-2 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/[0.12]"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          <span>Изначальный порядок</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => handlePlayShuffled(displayedArtistTracks, selectedArtist)}
@@ -3767,6 +3863,17 @@ export function MainContent(): React.JSX.Element {
                         <ArrowUpDown className="h-3.5 w-3.5" />
                         <span>Перевернуть</span>
                       </button>
+                      {reversedViews.album && (
+                        <button
+                          type="button"
+                          onClick={() => resetReverseView('album')}
+                          title="Вернуть изначальный порядок"
+                          className="flex items-center gap-1.5 rounded-full border border-white/[0.09] bg-white/[0.05] px-3.5 py-2 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/[0.12]"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          <span>Изначальный порядок</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => handlePlayShuffled(displayedAlbumTracks, selectedAlbum.album)}
@@ -3836,6 +3943,17 @@ export function MainContent(): React.JSX.Element {
                           <ArrowUpDown className="h-3.5 w-3.5" />
                           <span>Перевернуть</span>
                         </button>
+                        {reversedViews.smart && (
+                          <button
+                            type="button"
+                            onClick={() => resetReverseView('smart')}
+                            title="Вернуть изначальный порядок"
+                            className="flex items-center gap-1.5 rounded-full border border-white/[0.09] bg-white/[0.05] px-3.5 py-2 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/[0.12]"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            <span>Изначальный порядок</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => handlePlayShuffled(displayedSmartTracks, meta.title)}
