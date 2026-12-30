@@ -2649,6 +2649,27 @@ export function MainContent(): React.JSX.Element {
   const [playlistSort, setPlaylistSort] = useState<
     'custom' | 'artist_asc' | 'artist_desc' | 'title_asc'
   >('custom')
+  const [reversedViews, setReversedViews] = useState<Record<string, boolean>>({})
+
+  const toggleReverseView = (key: string): void => {
+    setReversedViews((prev) => ({ ...prev, [key]: !prev[key] }))
+  }
+
+  const shuffleTrackList = (items: Track[]): Track[] => {
+    const copy = items.slice()
+    for (let i = copy.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1))
+      const tmp = copy[i]
+      copy[i] = copy[j]
+      copy[j] = tmp
+    }
+    return copy
+  }
+
+  const handlePlayShuffled = (items: Track[], contextLabel: string): void => {
+    if (items.length === 0) return
+    playQueue(shuffleTrackList(items), 0, contextLabel)
+  }
 
   useEffect(() => {
     setPlaylistSearch('')
@@ -3178,19 +3199,48 @@ export function MainContent(): React.JSX.Element {
                     {favoriteTracks.length} трек(ов) отмечено сердцем
                   </p>
                 </div>
-                {favoriteTracks.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => playQueue(favoriteTracks, 0, 'Избранное')}
-                    className="ambient-transition flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold text-black shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98]"
-                    style={{
-                      backgroundColor: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
-                    }}
-                  >
-                    <Play className="h-3.5 w-3.5 fill-current" />
-                    <span>Слушать избранное</span>
-                  </button>
-                )}
+                {favoriteTracks.length > 0 && (() => {
+                  const displayedFavorites = reversedViews.favorites
+                    ? [...favoriteTracks].reverse()
+                    : favoriteTracks
+                  return (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => toggleReverseView('favorites')}
+                        title="Перевернуть порядок треков"
+                        className={`flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-medium transition-colors ${
+                          reversedViews.favorites
+                            ? 'border-white/25 bg-white/[0.14] text-white'
+                            : 'border-white/[0.09] bg-white/[0.05] text-zinc-200 hover:bg-white/[0.12]'
+                        }`}
+                      >
+                        <ArrowUpDown className="h-3.5 w-3.5" />
+                        <span>Перевернуть</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handlePlayShuffled(displayedFavorites, 'Избранное')}
+                        title="Смешать и воспроизвести"
+                        className="flex items-center gap-1.5 rounded-full border border-white/[0.09] bg-white/[0.05] px-3.5 py-2 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/[0.12]"
+                      >
+                        <Shuffle className="h-3.5 w-3.5" />
+                        <span>Смешать</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => playQueue(displayedFavorites, 0, 'Избранное')}
+                        className="ambient-transition flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold text-black shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98]"
+                        style={{
+                          backgroundColor: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
+                        }}
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current" />
+                        <span>Слушать избранное</span>
+                      </button>
+                    </div>
+                  )
+                })()}
               </div>
               {favoriteTracks.length === 0 ? (
                 <div className="glass-card flex flex-col items-center justify-center rounded-3xl px-8 py-14 text-center">
@@ -3204,7 +3254,7 @@ export function MainContent(): React.JSX.Element {
                 </div>
               ) : (
                 <TrackTable
-                  items={favoriteTracks}
+                  items={reversedViews.favorites ? [...favoriteTracks].reverse() : favoriteTracks}
                   isPlaylistView={false}
                   playlistId={null}
                   fullHeight
@@ -3225,7 +3275,38 @@ export function MainContent(): React.JSX.Element {
                       : `${tracks.length} трек(ов) в медиатеке`}
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {tracks.length > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => toggleReverseView('tracks')}
+                        title="Перевернуть порядок треков"
+                        className={`flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-medium transition-colors ${
+                          reversedViews.tracks
+                            ? 'border-white/25 bg-white/[0.14] text-white'
+                            : 'border-white/10 bg-white/[0.06] text-zinc-200 hover:bg-white/[0.12] hover:text-white'
+                        }`}
+                      >
+                        <ArrowUpDown className="h-3.5 w-3.5" />
+                        <span>Перевернуть</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handlePlayShuffled(
+                            reversedViews.tracks ? [...tracks].reverse() : tracks,
+                            'Все треки'
+                          )
+                        }
+                        title="Смешать и воспроизвести"
+                        className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.06] px-3.5 py-2 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/[0.12] hover:text-white"
+                      >
+                        <Shuffle className="h-3.5 w-3.5" />
+                        <span>Смешать</span>
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     onClick={async () => {
@@ -3275,7 +3356,13 @@ export function MainContent(): React.JSX.Element {
               {tracks.length === 0 ? (
                 renderEmptyState(false)
               ) : (
-                <TrackTable items={tracks} isPlaylistView={false} playlistId={null} fullHeight contextLabel={null} />
+                <TrackTable
+                  items={reversedViews.tracks ? [...tracks].reverse() : tracks}
+                  isPlaylistView={false}
+                  playlistId={null}
+                  fullHeight
+                  contextLabel={null}
+                />
               )}
             </div>
           )}
@@ -3467,6 +3554,24 @@ export function MainContent(): React.JSX.Element {
                     <ArrowUpDown className="h-3.5 w-3.5" />
                     <span>Перевернуть</span>
                   </button>
+
+                  <button
+                    type="button"
+                    disabled={playlistTracks.length < 2}
+                    onClick={() =>
+                      handlePlayShuffled(
+                        displayedPlaylistTracks.length > 0
+                          ? displayedPlaylistTracks
+                          : playlistTracks,
+                        selectedPlaylist?.name ?? 'Плейлист'
+                      )
+                    }
+                    title="Смешать и воспроизвести плейлист"
+                    className="flex items-center gap-1.5 rounded-full border border-white/[0.09] bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/[0.12] disabled:opacity-45"
+                  >
+                    <Shuffle className="h-3.5 w-3.5" />
+                    <span>Смешать</span>
+                  </button>
                 </div>
               )}
 
@@ -3521,19 +3626,48 @@ export function MainContent(): React.JSX.Element {
                     </p>
                   </div>
                 </div>
-                {artistTracks.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => playQueue(artistTracks, 0, selectedArtist)}
-                    className="ambient-transition flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold text-black shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98]"
-                    style={{
-                      backgroundColor: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
-                    }}
-                  >
-                    <Play className="h-3.5 w-3.5 fill-current" />
-                    <span>Слушать</span>
-                  </button>
-                )}
+                {artistTracks.length > 0 && (() => {
+                  const displayedArtistTracks = reversedViews.artist
+                    ? [...artistTracks].reverse()
+                    : artistTracks
+                  return (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => toggleReverseView('artist')}
+                        title="Перевернуть порядок треков"
+                        className={`flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-medium transition-colors ${
+                          reversedViews.artist
+                            ? 'border-white/25 bg-white/[0.14] text-white'
+                            : 'border-white/[0.09] bg-white/[0.05] text-zinc-200 hover:bg-white/[0.12]'
+                        }`}
+                      >
+                        <ArrowUpDown className="h-3.5 w-3.5" />
+                        <span>Перевернуть</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handlePlayShuffled(displayedArtistTracks, selectedArtist)}
+                        title="Смешать и воспроизвести"
+                        className="flex items-center gap-1.5 rounded-full border border-white/[0.09] bg-white/[0.05] px-3.5 py-2 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/[0.12]"
+                      >
+                        <Shuffle className="h-3.5 w-3.5" />
+                        <span>Смешать</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => playQueue(displayedArtistTracks, 0, selectedArtist)}
+                        className="ambient-transition flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold text-black shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98]"
+                        style={{
+                          backgroundColor: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
+                        }}
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current" />
+                        <span>Слушать</span>
+                      </button>
+                    </div>
+                  )
+                })()}
               </div>
 
               {artistAlbums.length > 1 && (
@@ -3568,7 +3702,7 @@ export function MainContent(): React.JSX.Element {
               )}
 
               <TrackTable
-                items={artistTracks}
+                items={reversedViews.artist ? [...artistTracks].reverse() : artistTracks}
                 isPlaylistView={false}
                 playlistId={null}
                 fullHeight
@@ -3614,22 +3748,51 @@ export function MainContent(): React.JSX.Element {
                     </p>
                   </div>
                 </div>
-                {albumTracks.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => playQueue(albumTracks, 0, selectedAlbum.album)}
-                    className="ambient-transition flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold text-black shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98]"
-                    style={{
-                      backgroundColor: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
-                    }}
-                  >
-                    <Play className="h-3.5 w-3.5 fill-current" />
-                    <span>Слушать альбом</span>
-                  </button>
-                )}
+                {albumTracks.length > 0 && (() => {
+                  const displayedAlbumTracks = reversedViews.album
+                    ? [...albumTracks].reverse()
+                    : albumTracks
+                  return (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => toggleReverseView('album')}
+                        title="Перевернуть порядок треков"
+                        className={`flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-medium transition-colors ${
+                          reversedViews.album
+                            ? 'border-white/25 bg-white/[0.14] text-white'
+                            : 'border-white/[0.09] bg-white/[0.05] text-zinc-200 hover:bg-white/[0.12]'
+                        }`}
+                      >
+                        <ArrowUpDown className="h-3.5 w-3.5" />
+                        <span>Перевернуть</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handlePlayShuffled(displayedAlbumTracks, selectedAlbum.album)}
+                        title="Смешать и воспроизвести"
+                        className="flex items-center gap-1.5 rounded-full border border-white/[0.09] bg-white/[0.05] px-3.5 py-2 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/[0.12]"
+                      >
+                        <Shuffle className="h-3.5 w-3.5" />
+                        <span>Смешать</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => playQueue(displayedAlbumTracks, 0, selectedAlbum.album)}
+                        className="ambient-transition flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold text-black shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98]"
+                        style={{
+                          backgroundColor: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
+                        }}
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current" />
+                        <span>Слушать альбом</span>
+                      </button>
+                    </div>
+                  )
+                })()}
               </div>
               <TrackTable
-                items={albumTracks}
+                items={reversedViews.album ? [...albumTracks].reverse() : albumTracks}
                 isPlaylistView={false}
                 playlistId={null}
                 fullHeight
@@ -3654,19 +3817,48 @@ export function MainContent(): React.JSX.Element {
                       {meta.subtitle} • {smartPlaylistTracks.length} трек(ов)
                     </p>
                   </div>
-                  {smartPlaylistTracks.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => playQueue(smartPlaylistTracks, 0, meta.title)}
-                      className="ambient-transition flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold text-black shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98]"
-                      style={{
-                        backgroundColor: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
-                      }}
-                    >
-                      <Play className="h-3.5 w-3.5 fill-current" />
-                      <span>Слушать</span>
-                    </button>
-                  )}
+                  {smartPlaylistTracks.length > 0 && (() => {
+                    const displayedSmartTracks = reversedViews.smart
+                      ? [...smartPlaylistTracks].reverse()
+                      : smartPlaylistTracks
+                    return (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => toggleReverseView('smart')}
+                          title="Перевернуть порядок треков"
+                          className={`flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-medium transition-colors ${
+                            reversedViews.smart
+                              ? 'border-white/25 bg-white/[0.14] text-white'
+                              : 'border-white/[0.09] bg-white/[0.05] text-zinc-200 hover:bg-white/[0.12]'
+                          }`}
+                        >
+                          <ArrowUpDown className="h-3.5 w-3.5" />
+                          <span>Перевернуть</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handlePlayShuffled(displayedSmartTracks, meta.title)}
+                          title="Смешать и воспроизвести"
+                          className="flex items-center gap-1.5 rounded-full border border-white/[0.09] bg-white/[0.05] px-3.5 py-2 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/[0.12]"
+                        >
+                          <Shuffle className="h-3.5 w-3.5" />
+                          <span>Смешать</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => playQueue(displayedSmartTracks, 0, meta.title)}
+                          className="ambient-transition flex items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold text-black shadow-lg transition-transform hover:scale-[1.03] active:scale-[0.98]"
+                          style={{
+                            backgroundColor: 'rgb(var(--ambient-r), var(--ambient-g), var(--ambient-b))'
+                          }}
+                        >
+                          <Play className="h-3.5 w-3.5 fill-current" />
+                          <span>Слушать</span>
+                        </button>
+                      </div>
+                    )
+                  })()}
                 </div>
                 {smartPlaylistTracks.length === 0 ? (
                   <div className="glass-card flex flex-col items-center justify-center rounded-3xl px-8 py-14 text-center">
@@ -3680,7 +3872,7 @@ export function MainContent(): React.JSX.Element {
                   </div>
                 ) : (
                   <TrackTable
-                    items={smartPlaylistTracks}
+                    items={reversedViews.smart ? [...smartPlaylistTracks].reverse() : smartPlaylistTracks}
                     isPlaylistView={false}
                     playlistId={null}
                     fullHeight

@@ -275,6 +275,48 @@ const discoverOrigin = new Map<number, string>()
 const discoverDirectUrl = new Map<number, string>()
 const discoverCacheFallback = new Set<number>()
 const discoverRetried = new Set<number>()
+const localFallbackAttempted = new Set<number>()
+
+const WEBPAGE_SOURCE_HOSTS = [
+  'music.yandex.',
+  'vk.com',
+  'vk.ru',
+  'youtube.com',
+  'youtu.be',
+  'open.spotify.com',
+  'soundcloud.com',
+  'music.apple.com',
+  't.me'
+]
+
+function isPlayableDirectAudioUrl(url: string): boolean {
+  const lower = url.toLowerCase()
+  if (
+    lower.startsWith('media://') ||
+    lower.startsWith('blob:') ||
+    lower.startsWith('file://') ||
+    lower.includes('/api/discover/cached-stream') ||
+    lower.includes('/api/stream') ||
+    lower.includes('/api/karaoke/')
+  ) {
+    return true
+  }
+  if (lower.startsWith('http://') || lower.startsWith('https://')) {
+    return !WEBPAGE_SOURCE_HOSTS.some((host) => lower.includes(host))
+  }
+  return false
+}
+
+function buildDiscoverOriginFromTrack(track: Track): string {
+  return `discover://${encodeURIComponent(
+    JSON.stringify({
+      title: track.title || '',
+      artist: track.artist || '',
+      source_url: track.source_url ?? null,
+      ym_id: null
+    })
+  )}`
+}
 
 // --- Real-time Listening Analytics Tracker (main window only) ---
 interface ListeningSession {
@@ -640,12 +682,19 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     updateMediaSessionMetadata(track)
     updateMediaSessionPlaybackState(autoPlay ? 'playing' : 'paused')
 
+    localFallbackAttempted.delete(track.id)
     const audioUrl = getTrackAudioUrl(track)
     if (audioUrl && audioUrl.startsWith('discover://')) {
       discoverOrigin.set(track.id, audioUrl)
       discoverCacheFallback.delete(track.id)
       discoverRetried.delete(track.id)
       void resolveDiscover(track, audioUrl, autoPlay, fadeDurationSec, false)
+    } else if (!audioUrl || !isPlayableDirectAudioUrl(audioUrl)) {
+      const origin = buildDiscoverOriginFromTrack(track)
+      discoverOrigin.set(track.id, origin)
+      discoverCacheFallback.delete(track.id)
+      discoverRetried.delete(track.id)
+      void resolveDiscover(track, origin, autoPlay, fadeDurationSec, false)
     } else {
       void audioEngine.transitionTo(audioUrl, {
         autoPlay,
@@ -846,6 +895,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
           if (origin && !discoverRetried.has(current.id)) {
             discoverRetried.add(current.id)
             void resolveDiscover(current, origin, true, 0, true)
+            return
+          }
+          if (!localFallbackAttempted.has(current.id)) {
+            localFallbackAttempted.add(current.id)
+            const fallbackOrigin = buildDiscoverOriginFromTrack(current)
+            discoverOrigin.set(current.id, fallbackOrigin)
+            discoverRetried.add(current.id)
+            void resolveDiscover(current, fallbackOrigin, true, 0, true)
             return
           }
         }
