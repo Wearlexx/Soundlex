@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -79,12 +80,26 @@ def load_settings() -> dict[str, str]:
         return data
 
 
+def _clean_yandex_token(raw: str) -> str:
+    tok = raw.strip().strip('"').strip("'")
+    if not tok:
+        return ""
+    m = re.search(r"access_token=([^&#\s]+)", tok, re.IGNORECASE)
+    if m:
+        tok = m.group(1).strip()
+    tok = re.sub(r"^(?:oauth|bearer)\s+", "", tok, flags=re.IGNORECASE).strip()
+    return tok.strip('"').strip("'")
+
+
 def save_settings(updates: dict[str, Any]) -> dict[str, str]:
     current = load_settings()
     with _settings_lock:
         for key in _SETTING_KEYS:
             if key in updates and updates[key] is not None:
-                current[key] = str(updates[key]).strip()
+                val = str(updates[key]).strip()
+                if key == "yandex_token":
+                    val = _clean_yandex_token(val)
+                current[key] = val
         if not current["music_dir"]:
             current["music_dir"] = str(default_music_dir())
         ensure_dirs(current["music_dir"])

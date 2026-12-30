@@ -1660,7 +1660,7 @@ function SettingsView(): React.JSX.Element {
               onClick={() => setShowYandexHelp((v) => !v)}
               className="text-[11px] font-medium text-amber-400 hover:underline"
             >
-              {showYandexHelp ? 'Скрыть подсказку' : 'Зачем нужен?'}
+              {showYandexHelp ? 'Скрыть инструкцию' : 'Как получить токен?'}
             </button>
           </div>
           <div className="relative">
@@ -1668,7 +1668,7 @@ function SettingsView(): React.JSX.Element {
               type={showYandexToken ? 'text' : 'password'}
               value={yandexToken}
               onChange={(e) => setYandexToken(e.target.value)}
-              placeholder="y0_AgAAAA..."
+              placeholder="y0_AgAAAA... (можно вставить ссылку целиком)"
               className="w-full rounded-xl border border-white/10 bg-black/35 py-2 pr-10 pl-3.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/30"
             />
             <button
@@ -1689,9 +1689,51 @@ function SettingsView(): React.JSX.Element {
                 exit={{ opacity: 0, height: 0 }}
                 className="mt-2 overflow-hidden rounded-xl border border-amber-500/20 bg-amber-500/10 p-3 text-[11px] leading-relaxed text-amber-100/90"
               >
-                <p>
-                  Публичные треки, альбомы, плейлисты и исполнители скачиваются <strong>без токена</strong>.
-                  Токен нужен только для приватных плейлистов, раздела «Мне нравится» (<code>yandex://likes</code>) и прямой загрузки MP3 с серверов Яндекса.
+                <p className="font-semibold text-amber-200">Зачем нужен токен:</p>
+                <p className="mt-0.5 text-amber-100/85">
+                  Открывает оригиналы MP3 до 320 kbps, импорт «Мне нравится» (<code>yandex://likes</code>), приватные плейлисты и стабильный поиск. Публичные ссылки работают и без токена.
+                </p>
+                <p className="mt-2 font-semibold text-amber-200">Как получить токен (выбери любой способ):</p>
+                <ol className="mt-1 list-decimal space-y-1 pl-4">
+                  <li>
+                    <strong>Через сайт (быстрее всего):</strong> открой{' '}
+                    <a
+                      href="https://ym-token.marshal.dev"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-amber-300 underline hover:text-white"
+                    >
+                      ym-token.marshal.dev
+                    </a>{' '}
+                    и войди в аккаунт Яндекса.
+                  </li>
+                  <li>
+                    <strong>Через расширение Chrome / Яндекс.Браузера:</strong> установи{' '}
+                    <a
+                      href="https://chrome.google.com/webstore/detail/yandex-music-token/lcbjeookjibfhjjopieifgjnhlegmkib"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-amber-300 underline hover:text-white"
+                    >
+                      Yandex Music Token
+                    </a>{' '}
+                    и скопируй токен.
+                  </li>
+                  <li>
+                    <strong>Через адресную строку:</strong> перейди по{' '}
+                    <a
+                      href="https://oauth.yandex.ru/authorize?response_type=token&client_id=23cabbbdc6cd418abb4b39c32c41195d"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-amber-300 underline hover:text-white"
+                    >
+                      OAuth-ссылке Яндекса
+                    </a>{' '}
+                    и вставь скопированный URL целиком — Soundlex сам вытащит <code>y0_...</code> при сохранении.
+                  </li>
+                </ol>
+                <p className="mt-2 text-amber-100/75">
+                  После вставки обязательно нажми <strong>«Сохранить настройки»</strong>. Токен хранится только локально — никому его не передавай.
                 </p>
               </motion.div>
             )}

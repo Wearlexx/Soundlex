@@ -183,10 +183,26 @@ def _normalize_ym_track(obj: dict[str, Any], default_album: str = "Яндекс 
     }
 
 
+def _clean_yandex_token(raw: str | None) -> str:
+    try:
+        from services.yandex_music_service import normalize_yandex_token
+        return normalize_yandex_token(raw)
+    except Exception:
+        tok = (raw or "").strip().strip('"').strip("'")
+        if not tok:
+            return ""
+        m = re.search(r"access_token=([^&#\s]+)", tok, re.IGNORECASE)
+        if m:
+            tok = m.group(1).strip()
+        tok = re.sub(r"^(?:oauth|bearer)\s+", "", tok, flags=re.IGNORECASE).strip()
+        return tok.strip('"').strip("'")
+
+
 def _make_client(proxy: str | None = None, yandex_token: str | None = None, timeout: float = 6.5) -> httpx.Client:
     headers = dict(YM_HEADERS)
-    if yandex_token and yandex_token.strip():
-        headers["Authorization"] = f"OAuth {yandex_token.strip()}"
+    tok = _clean_yandex_token(yandex_token)
+    if tok:
+        headers["Authorization"] = f"OAuth {tok}"
     return httpx.Client(
         headers=headers,
         follow_redirects=True,

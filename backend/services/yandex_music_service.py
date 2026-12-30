@@ -32,13 +32,25 @@ _LIKES_NEED_TOKEN_MSG = (
 )
 
 
+def normalize_yandex_token(raw: str | None) -> str:
+    tok = (raw or "").strip().strip('"').strip("'")
+    if not tok:
+        return ""
+    m = re.search(r"access_token=([^&#\s]+)", tok, re.IGNORECASE)
+    if m:
+        tok = m.group(1).strip()
+    tok = re.sub(r"^(?:oauth|bearer)\s+", "", tok, flags=re.IGNORECASE).strip()
+    tok = tok.strip('"').strip("'")
+    return tok
+
+
 def _make_client(
     proxy: str | None = None,
     yandex_token: str | None = None,
     timeout: float = 20.0,
 ) -> httpx.Client:
     headers = dict(_HEADERS)
-    tok = (yandex_token or "").strip()
+    tok = normalize_yandex_token(yandex_token)
     if tok:
         headers["Authorization"] = f"OAuth {tok}"
     return httpx.Client(
@@ -47,6 +59,23 @@ def _make_client(
         timeout=httpx.Timeout(timeout, connect=10.0),
         proxy=(proxy or "").strip() or None,
     )
+
+
+def _get_with_public_fallback(
+    client: httpx.Client,
+    url: str,
+    *,
+    proxy: str | None = None,
+    has_token: bool = False,
+    params: dict[str, Any] | None = None,
+) -> httpx.Response:
+    resp = client.get(url, params=params)
+    if resp.status_code in (401, 403) and has_token:
+        with _make_client(proxy=proxy, yandex_token=None) as anon:
+            anon_resp = anon.get(url, params=params)
+            if anon_resp.status_code == 200:
+                return anon_resp
+    return resp
 
 
 def _format_cover_uri(raw: str | None, size: str = "1000x1000") -> str | None:
@@ -219,11 +248,13 @@ def inspect_yandex_music(
     yandex_token: str | None = None,
 ) -> dict[str, Any]:
     raw_lower = (url or "").strip().lower()
+    clean_token = normalize_yandex_token(yandex_token)
+    has_token = bool(clean_token)
 
-    with _make_client(proxy=proxy, yandex_token=yandex_token) as client:
+    with _make_client(proxy=proxy, yandex_token=clean_token) as client:
         # 1. User's "Мне нравится" collection: yandex://likes
         if raw_lower in ("yandex://likes", "ym://likes", "yandex://my-music", "yandex:likes"):
-            if not (yandex_token or "").strip():
+            if not has_token:
                 raise ValueError(_LIKES_NEED_TOKEN_MSG)
             status_resp = client.get(f"{_API_BASE}/account/status")
             _handle_api_status(status_resp, "account")
@@ -251,7 +282,7 @@ def inspect_yandex_music(
         # 2. Single track: /album/{aid}/track/{tid} or /track/{tid}
         if len(parts) >= 4 and parts[0].lower() == "album" and parts[2].lower() == "track":
             track_id = parts[3]
-            resp = client.get(f"{_API_BASE}/tracks/{track_id}")
+            resp = _get_with_public_fallback(client, f"{_API_BASE}/tracks/{track_id}", proxy=proxy, has_token=has_token)
             _handle_api_status(resp, "track")
             items = resp.json().get("result") or []
             if not items:
@@ -263,7 +294,7 @@ def inspect_yandex_music(
 
         if len(parts) >= 2 and parts[0].lower() == "track":
             track_id = parts[1]
-            resp = client.get(f"{_API_BASE}/tracks/{track_id}")
+            resp = _get_with_public_fallback(client, f"{_API_BASE}/tracks/{track_id}", proxy=proxy, has_token=has_token)
             _handle_api_status(resp, "track")
             items = resp.json().get("result") or []
             if not items:
@@ -276,7 +307,7 @@ def inspect_yandex_music(
         # 3. Album: /album/{aid}
         if len(parts) >= 2 and parts[0].lower() == "album":
             album_id = parts[1]
-            resp = client.get(f"{_API_BASE}/albums/{album_id}/with-tracks")
+            resp = _get_with_public_fallback(client, f"{_API_BASE}/albums/{album_id}/with-tracks", proxy=proxy, has_token=has_token)
             _handle_api_status(resp, "album")
             album_data = resp.json().get("result") or {}
             album_title = str(album_data.get("title") or "Яндекс Музыка").strip()
@@ -302,7 +333,7 @@ def inspect_yandex_music(
         # 4. Modern UUID playlist: /playlists/{uuid} -> API uses singular /playlist/{uuid}!
         if len(parts) >= 2 and parts[0].lower() == "playlists":
             playlist_uuid = parts[1]
-            resp = client.get(f"{_API_BASE}/playlist/{playlist_uuid}")
+            resp = _get_with_public_fallback(client, f"{_API_BASE}/playlist/{playlist_uuid}", proxy=proxy, has_token=has_token)
             _handle_api_status(resp, "playlist")
             pl = resp.json().get("result") or {}
             pl_title = str(pl.get("title") or "Плейлист Яндекс Музыки").strip()
@@ -320,7 +351,7 @@ def inspect_yandex_music(
         # 5. Classic user playlist: /users/{owner}/playlists/{kind}
         if len(parts) >= 4 and parts[0].lower() == "users" and parts[2].lower() == "playlists":
             owner, kind = parts[1], parts[3]
-            resp = client.get(f"{_API_BASE}/users/{owner}/playlists/{kind}")
+            resp = _get_with_public_fallback(client, f"{_API_BASE}/users/{owner}/playlists/{kind}", proxy=proxy, has_token=has_token)
             _handle_api_status(resp, "playlist")
             pl = resp.json().get("result") or {}
             pl_title = str(pl.get("title") or "Плейлист Яндекс Музыки").strip()
@@ -338,7 +369,7 @@ def inspect_yandex_music(
         # 6. Artist top tracks: /artist/{artist_id}
         if len(parts) >= 2 and parts[0].lower() == "artist":
             artist_id = parts[1]
-            info_resp = client.get(f"{_API_BASE}/artists/{artist_id}/brief-info")
+            info_resp = _get_with_public_fallback(client, f"{_API_BASE}/artists/{artist_id}/brief-info", proxy=proxy, has_token=has_token)
             _handle_api_status(info_resp, "artist")
             brief = info_resp.json().get("result") or {}
             artist_obj = brief.get("artist") or {}
@@ -347,8 +378,11 @@ def inspect_yandex_music(
                 (artist_obj.get("cover") or {}).get("uri") or artist_obj.get("ogImage")
             )
 
-            tracks_resp = client.get(
+            tracks_resp = _get_with_public_fallback(
+                client,
                 f"{_API_BASE}/artists/{artist_id}/tracks",
+                proxy=proxy,
+                has_token=has_token,
                 params={"page": 0, "page-size": 50},
             )
             raw_tracks: list[Any] = []
@@ -393,7 +427,8 @@ def _try_direct_download(
     source_url = str(track_meta.get("url") or f"https://music.yandex.ru/track/{track_id}")
 
     try:
-        with _make_client(proxy=proxy, yandex_token=yandex_token, timeout=60.0) as client:
+        clean_token = normalize_yandex_token(yandex_token)
+        with _make_client(proxy=proxy, yandex_token=clean_token, timeout=60.0) as client:
             info_resp = client.get(f"{_API_BASE}/tracks/{track_id}/download-info")
             if info_resp.status_code != 200:
                 return None
