@@ -117,6 +117,8 @@ let ws: WebSocket | null = null
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 let healthPollTimer: ReturnType<typeof setTimeout> | null = null
 let channelProgressClearTimer: ReturnType<typeof setTimeout> | null = null
+let importRefreshTimer: ReturnType<typeof setTimeout> | null = null
+let pendingRefreshPlaylistId: number | null = null
 let offlineFailures = 0
 let settingsLoaded = false
 const notifiedErrorIds = new Set<string>()
@@ -285,11 +287,21 @@ export const useImportStore = create<ImportState>((set, get) => {
               }, 4500)
             }
           } else if (data.type === 'track_imported') {
-            void useAppStore.getState().refreshTracks()
-            void useAppStore.getState().refreshPlaylists()
-            const selId = useAppStore.getState().selectedPlaylistId
-            if (selId !== null && data.playlist_id === selId) {
-              void useAppStore.getState().selectPlaylist(selId)
+            if (typeof data.playlist_id === 'number') {
+              pendingRefreshPlaylistId = data.playlist_id
+            }
+            if (!importRefreshTimer) {
+              importRefreshTimer = setTimeout(() => {
+                importRefreshTimer = null
+                const pid = pendingRefreshPlaylistId
+                pendingRefreshPlaylistId = null
+                void useAppStore.getState().refreshTracks()
+                void useAppStore.getState().refreshPlaylists()
+                const selId = useAppStore.getState().selectedPlaylistId
+                if (selId !== null && (pid === selId || pid === null)) {
+                  void useAppStore.getState().selectPlaylist(selId)
+                }
+              }, 900)
             }
           } else if (data.type === 'playlist_created') {
             void useAppStore.getState().refreshPlaylists()

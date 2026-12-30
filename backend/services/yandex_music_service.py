@@ -468,19 +468,20 @@ def _try_direct_download(
             dst_path = out_dir / f"{safe_base}.mp3"
 
             cb("Скачивание из Яндекс Музыки...", 10.0)
+            last_pct = 10.0
             with client.stream("GET", direct_url) as stream_resp:
                 stream_resp.raise_for_status()
                 total = int(stream_resp.headers.get("content-length") or 0)
                 downloaded = 0
                 with dst_path.open("wb") as fh:
-                    for chunk in stream_resp.iter_bytes(chunk_size=64 * 1024):
+                    for chunk in stream_resp.iter_bytes(chunk_size=256 * 1024):
                         fh.write(chunk)
                         downloaded += len(chunk)
                         if total > 0:
-                            cb(
-                                "Скачивание из Яндекс Музыки...",
-                                max(10.0, min(86.0, (downloaded / total) * 86.0)),
-                            )
+                            pct = max(10.0, min(86.0, (downloaded / total) * 86.0))
+                            if pct - last_pct >= 15.0 or downloaded >= total:
+                                last_pct = pct
+                                cb("Скачивание из Яндекс Музыки...", pct)
 
         cb("Сохранение обложки и ID3-тегов...", 92.0)
         cover_path = download_and_process_cover(
@@ -491,7 +492,7 @@ def _try_direct_download(
             proxy=proxy,
         )
         embed_id3_tags(str(dst_path), title=title, artist=artist, album=album, cover_path=cover_path)
-        duration = float(get_audio_duration(str(dst_path)) or track_meta.get("duration") or 0.0)
+        duration = float(track_meta.get("duration") or 0.0) or float(get_audio_duration(str(dst_path)) or 0.0)
 
         cb("Готово", 100.0)
         return {
@@ -517,7 +518,7 @@ def download_yandex_music_track(
     progress_cb: ProgressCb | None = None,
 ) -> dict[str, Any]:
     cb = progress_cb if progress_cb else (lambda _s, _p: None)
-    token = (yandex_token or "").strip()
+    token = normalize_yandex_token(yandex_token)
 
     if token:
         direct_result = _try_direct_download(

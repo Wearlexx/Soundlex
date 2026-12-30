@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -26,7 +27,7 @@ from ws_manager import broadcaster
 
 
 class DownloadQueueManager:
-    def __init__(self, max_workers: int = 3) -> None:
+    def __init__(self, max_workers: int = 8) -> None:
         self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="sw-dl")
         self._items: dict[str, QueueItemModel] = {}
         self._playlist_progress: dict[int, dict[str, Any]] = {}
@@ -142,6 +143,7 @@ class DownloadQueueManager:
         covers_dir: str | None = None,
         progress_cb: Callable[[str, float], None] | None = None,
         db_path: Path | None = None,
+        fast_bulk: bool = False,
     ) -> dict[str, Any]:
         settings = load_settings()
         target_music_dir = music_dir if music_dir is not None else settings["music_dir"]
@@ -224,8 +226,8 @@ class DownloadQueueManager:
         else:
             raise ValueError(f"Неподдерживаемая платформа: {platform}")
 
-        measured_lufs = measure_integrated_lufs(result["file_path"])
-        waveform_json = extract_waveform_json(result["file_path"])
+        measured_lufs = None if fast_bulk else measure_integrated_lufs(result["file_path"])
+        waveform_json = None if fast_bulk else extract_waveform_json(result["file_path"])
         return upsert_track(
             title=result["title"],
             artist=result["artist"],
@@ -247,13 +249,25 @@ class DownloadQueueManager:
         track_meta: dict[str, Any],
         playlist_id: int | None,
         position: int | None,
+        fast_bulk: bool = False,
     ) -> None:
         settings = load_settings()
         music_dir = settings["music_dir"]
         proxy = settings["proxy"]
         covers_dir = str(COVERS_DIR)
 
+        last_stage = ""
+        last_pct = -100.0
+        last_ts = 0.0
+
         def progress_cb(stage: str, pct: float) -> None:
+            nonlocal last_stage, last_pct, last_ts
+            now = time.monotonic()
+            if stage == last_stage and abs(pct - last_pct) < 15.0 and (now - last_ts) < 0.5:
+                return
+            last_stage = stage
+            last_pct = pct
+            last_ts = now
             status = "converting" if "конверт" in stage.lower() or "облож" in stage.lower() else "downloading"
             self._update_item(item_id, status=status, stage=stage, progress=round(pct, 1))
 
@@ -266,6 +280,7 @@ class DownloadQueueManager:
                 proxy=proxy,
                 covers_dir=covers_dir,
                 progress_cb=progress_cb,
+                fast_bulk=fast_bulk,
             )
             track_id = int(saved["id"])
 
@@ -410,6 +425,7 @@ class DownloadQueueManager:
                         track_meta,
                         playlist_id,
                         position,
+                        len(tracks) > 10,
                     )
                 except Exception as exc:
                     clean_err = format_user_error(exc)
@@ -639,6 +655,7 @@ class DownloadQueueManager:
                 track_meta,
                 playlist_id,
                 position,
+                len(limited) > 10,
             )
 
         self._emit_playlist_progress(playlist_id, "yandex_music")
