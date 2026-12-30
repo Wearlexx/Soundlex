@@ -1,6 +1,12 @@
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
+import html
 import re
+import time
+import unicodedata
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -11,7 +17,13 @@ from config import load_settings
 from database import get_track, update_track_lyrics
 
 _LRCLIB_BASE = "https://lrclib.net/api"
-_USER_AGENT = "Soundlex/0.1.0 (https://github.com/soundlex)"
+_YM_API_BASE = "https://api.music.yandex.net"
+_YM_LYRICS_SECRET = b"p93jhgh689SBReK6ghtw62"
+_USER_AGENT = "Soundlex/1.0 (https://github.com/Wearlexx/Soundlex)"
+_BROWSER_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+)
 
 _TIMESTAMP_RE = re.compile(r"\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]")
 _OFFSET_RE = re.compile(r"^\[offset:\s*([+-]?\d+)\s*\]$", re.IGNORECASE)
@@ -39,12 +51,21 @@ _NOISE_PATTERNS = [
     r"\bslowed\b",
     r"\bnightcore\b",
     r"\bsped\s*up\b",
+    r"\(\s*из\s+(?:фильма|к/ф|сериала|м/ф)[^)]*\)",
+    r"\[\s*из\s+(?:фильма|к/ф|сериала|м/ф)[^\]]*\]",
+    r"\(\s*from\s+[^)]+\)",
+    r"\[\s*from\s+[^\]]+\]",
+    r"\(\s*bonus\s+track\s*\)",
+    r"\[\s*bonus\s+track\s*\]",
+    r"\(\s*deluxe[^)]*\)",
+    r"\(\s*(?:radio\s+edit|original\s+mix|extended(?:\s+mix)?|single\s+version|album\s+version|acoustic|live)\s*\)",
+    r"\[\s*(?:radio\s+edit|original\s+mix|extended(?:\s+mix)?|single\s+version|album\s+version|acoustic|live)\s*\]",
 ]
 _COMPILED_NOISE = [re.compile(pat, re.IGNORECASE) for pat in _NOISE_PATTERNS]
 
 
 def _clean_text(raw: str) -> str:
-    text = raw or ""
+    text = unicodedata.normalize("NFKC", raw or "")
     for pat in _COMPILED_NOISE:
         text = pat.sub(" ", text)
     text = re.sub(r"\s{2,}", " ", text).strip(" -–—|")
@@ -52,7 +73,7 @@ def _clean_text(raw: str) -> str:
 
 
 def _clean_artist(raw: str) -> str:
-    artist = (raw or "").strip()
+    artist = unicodedata.normalize("NFKC", raw or "").strip()
     if artist.lower() in ("unknown artist", "неизвестный исполнитель", "various artists"):
         return ""
     artist = re.sub(r"\s*-\s*topic$", "", artist, flags=re.IGNORECASE).strip()
@@ -367,6 +388,278 @@ def find_lyrics(
 
     settings = load_settings()
     proxy = (settings.get("proxy") or "").strip() or None
+    raw_ym_token = str(settings.get("yandex_token") or "").strip()
+    try:
+        from services.yandex_music_service import normalize_yandex_token
+        ym_token = normalize_yandex_token(raw_ym_token)
+    except Exception:
+        ym_token = re.sub(r"^(?:oauth|bearer)\s+", "", raw_ym_token, flags=re.IGNORECASE).strip()
+
+    def _tokens_overlap(target: str, candidate: str) -> bool:
+        t_toks = set(_tokenize_lrc(_norm_lrc(target)))
+        c_toks = set(_tokenize_lrc(_norm_lrc(candidate)))
+        if not t_toks or not c_toks:
+            return False
+        if t_toks & c_toks:
+            return True
+        return _norm_lrc(target) in _norm_lrc(candidate) or _norm_lrc(candidate) in _norm_lrc(target)
+
+    def _fetch_yandex_lyrics() -> dict[str, Any] | None:
+        if not ym_token or not clean_t:
+            return None
+        query = f"{clean_a} {clean_t}".strip() if clean_a else clean_t
+        headers = {
+            "User-Agent": "Yandex-Music-API",
+            "Accept-Language": "ru",
+            "X-Yandex-Music-Client": "YandexMusicAndroid/24023621",
+            "Authorization": f"OAuth {ym_token}",
+        }
+        try:
+            with httpx.Client(proxy=proxy, headers=headers, timeout=httpx.Timeout(6.0, connect=3.5), follow_redirects=True) as yc:
+                sr = yc.get(f"{_YM_API_BASE}/search", params={"type": "track", "text": query, "page": 0})
+                if sr.status_code != 200:
+                    return None
+                results = (((sr.json().get("result") or {}).get("tracks") or {}).get("results")) or []
+                best_item: tuple[float, dict[str, Any]] | None = None
+                for item in results[:8]:
+                    if not isinstance(item, dict):
+                        continue
+                    ym_id_raw = item.get("id")
+                    if ym_id_raw is None:
+                        continue
+                    try:
+                        ym_id_int = abs(int(str(ym_id_raw).split(":", 1)[0]))
+                    except ValueError:
+                        continue
+                    if -ym_id_int in exclude_set:
+                        continue
+                    cand_title = _clean_text(str(item.get("title") or ""))
+                    if not _tokens_overlap(clean_t, cand_title):
+                        continue
+                    artists_list = [str(a.get("name") or "") for a in (item.get("artists") or []) if isinstance(a, dict)]
+                    cand_artist_joined = ", ".join(artists_list)
+                    sc = 0.0
+                    if _norm_lrc(cand_title) == _norm_lrc(clean_t):
+                        sc += 40.0
+                    else:
+                        sc += 20.0
+                    if clean_a:
+                        if _tokens_overlap(clean_a, cand_artist_joined):
+                            sc += 35.0
+                        else:
+                            # Skip mismatched artist unless exact title + duration within 5s
+                            c_dur = float(item.get("durationMs") or 0) / 1000.0
+                            if not (duration > 20 and _norm_lrc(cand_title) == _norm_lrc(clean_t) and c_dur > 0 and abs(c_dur - duration) <= 5.0):
+                                continue
+                    c_dur = float(item.get("durationMs") or 0) / 1000.0
+                    if duration > 10 and c_dur > 0:
+                        diff = abs(c_dur - duration)
+                        if diff <= 3.0:
+                            sc += 20.0
+                        elif diff <= 7.0:
+                            sc += 10.0
+                        elif diff > 25.0:
+                            sc -= 25.0
+                    if item.get("lyricsInfo", {}).get("hasAvailableSyncLyrics"):
+                        sc += 25.0
+                    if best_item is None or sc > best_item[0]:
+                        best_item = (sc, item)
+
+                if not best_item or best_item[0] < 35.0:
+                    return None
+                chosen = best_item[1]
+                ym_id = str(chosen.get("id")).split(":", 1)[0]
+                syn_id = -abs(int(ym_id))
+                ts = int(time.time())
+                sign = base64.b64encode(
+                    hmac.new(_YM_LYRICS_SECRET, f"{ym_id}{ts}".encode("utf-8"), hashlib.sha256).digest()
+                ).decode("ascii")
+                lr = yc.get(
+                    f"{_YM_API_BASE}/tracks/{ym_id}/lyrics",
+                    params={"format": "LRC", "timeStamp": ts, "sign": sign},
+                )
+                if lr.status_code != 200:
+                    return None
+                dl_url = (lr.json().get("result") or {}).get("downloadUrl")
+                if not dl_url:
+                    return None
+                lrc_resp = yc.get(dl_url)
+                if lrc_resp.status_code != 200 or not lrc_resp.text.strip():
+                    return None
+                raw_text = lrc_resp.text.strip()
+                parsed = parse_lrc(raw_text)
+                m_title = str(chosen.get("title") or clean_t)
+                m_artist = ", ".join(str(a.get("name") or "") for a in (chosen.get("artists") or []) if isinstance(a, dict)) or clean_a
+                lrc_out = raw_text if parsed else None
+                plain_out = None if parsed else raw_text
+                if track_id:
+                    try:
+                        update_track_lyrics(int(track_id), lrc_out, plain_out, "yandex")
+                    except Exception:
+                        pass
+                return _build_response(
+                    lrc_text=lrc_out,
+                    plain_text=plain_out,
+                    source="yandex",
+                    lrclib_id=syn_id,
+                    matched_title=m_title,
+                    matched_artist=m_artist,
+                )
+        except Exception:
+            return None
+
+    def _fetch_netease_lyrics() -> dict[str, Any] | None:
+        if not clean_t:
+            return None
+        query = f"{clean_a} {clean_t}".strip() if clean_a else clean_t
+        headers = {"User-Agent": _BROWSER_UA, "Referer": "https://music.163.com/"}
+        try:
+            with httpx.Client(proxy=proxy, headers=headers, timeout=httpx.Timeout(6.0, connect=3.5), follow_redirects=True) as nc:
+                sr = nc.get("https://music.163.com/api/search/get/web", params={"s": query, "type": 1, "limit": 6})
+                if sr.status_code != 200:
+                    return None
+                songs = ((sr.json().get("result") or {}).get("songs")) or []
+                chosen: dict[str, Any] | None = None
+                best_sc = -100.0
+                for song in songs:
+                    if not isinstance(song, dict) or not song.get("id"):
+                        continue
+                    sid = abs(int(song["id"]))
+                    syn_id = -1_000_000_000 - sid
+                    if syn_id in exclude_set:
+                        continue
+                    cand_title = _clean_text(str(song.get("name") or ""))
+                    if not _tokens_overlap(clean_t, cand_title):
+                        continue
+                    artists_str = ", ".join(str(a.get("name") or "") for a in (song.get("artists") or []) if isinstance(a, dict))
+                    c_dur = float(song.get("duration") or 0) / 1000.0
+                    sc = 35.0 if _norm_lrc(cand_title) == _norm_lrc(clean_t) else 15.0
+                    if clean_a:
+                        if _tokens_overlap(clean_a, artists_str):
+                            sc += 35.0
+                        elif not (duration > 20 and _norm_lrc(cand_title) == _norm_lrc(clean_t) and c_dur > 0 and abs(c_dur - duration) <= 5.0):
+                            continue
+                    if duration > 10 and c_dur > 0:
+                        diff = abs(c_dur - duration)
+                        if diff <= 3.0:
+                            sc += 20.0
+                        elif diff <= 7.0:
+                            sc += 10.0
+                        elif diff > 20.0:
+                            continue
+                    if sc > best_sc:
+                        best_sc = sc
+                        chosen = song
+                if not chosen or best_sc < 40.0:
+                    return None
+                sid = abs(int(chosen["id"]))
+                syn_id = -1_000_000_000 - sid
+                lr = nc.get("https://music.163.com/api/song/lyric", params={"id": sid, "lv": 1, "tv": 0})
+                if lr.status_code != 200:
+                    return None
+                lrc_raw = ((lr.json().get("lrc") or {}).get("lyric")) or ""
+                if not isinstance(lrc_raw, str) or not lrc_raw.strip():
+                    return None
+                parsed = parse_lrc(lrc_raw)
+                if not parsed:
+                    return None
+                m_title = str(chosen.get("name") or clean_t)
+                m_artist = ", ".join(str(a.get("name") or "") for a in (chosen.get("artists") or []) if isinstance(a, dict)) or clean_a
+                if track_id:
+                    try:
+                        update_track_lyrics(int(track_id), lrc_raw.strip(), None, "netease")
+                    except Exception:
+                        pass
+                return _build_response(
+                    lrc_text=lrc_raw.strip(),
+                    plain_text=None,
+                    source="netease",
+                    lrclib_id=syn_id,
+                    matched_title=m_title,
+                    matched_artist=m_artist,
+                )
+        except Exception:
+            return None
+
+    def _fetch_genius_lyrics() -> dict[str, Any] | None:
+        if not clean_t:
+            return None
+        query = f"{clean_a} {clean_t}".strip() if clean_a else clean_t
+        headers = {"User-Agent": _BROWSER_UA, "Accept-Language": "ru,en;q=0.9"}
+        try:
+            with httpx.Client(proxy=proxy, headers=headers, timeout=httpx.Timeout(7.0, connect=4.0), follow_redirects=True) as gc:
+                sr = gc.get("https://genius.com/api/search/multi", params={"per_page": 5, "q": query})
+                if sr.status_code != 200:
+                    return None
+                sections = ((sr.json().get("response") or {}).get("sections")) or []
+                hits: list[dict[str, Any]] = []
+                for sec in sections:
+                    if isinstance(sec, dict) and sec.get("type") in ("song", "top_hit"):
+                        for h in sec.get("hits") or []:
+                            if isinstance(h, dict) and h.get("type") == "song" and isinstance(h.get("result"), dict):
+                                hits.append(h["result"])
+                chosen: dict[str, Any] | None = None
+                for res in hits:
+                    hid = res.get("id")
+                    if not isinstance(hid, int):
+                        continue
+                    syn_id = -2_000_000_000 - abs(hid)
+                    if syn_id in exclude_set:
+                        continue
+                    cand_title = _clean_text(str(res.get("title") or ""))
+                    cand_artist = str((res.get("primary_artist") or {}).get("name") or res.get("artist_names") or "")
+                    if not _tokens_overlap(clean_t, cand_title):
+                        continue
+                    if clean_a and not _tokens_overlap(clean_a, cand_artist):
+                        continue
+                    if res.get("url"):
+                        chosen = res
+                        break
+                if not chosen:
+                    return None
+                syn_id = -2_000_000_000 - abs(int(chosen["id"]))
+                page = gc.get(str(chosen["url"]))
+                if page.status_code != 200:
+                    return None
+                blocks = re.findall(
+                    r'<div[^>]*data-lyrics-container="true"[^>]*>(.*?)</div>',
+                    page.text,
+                    flags=re.DOTALL | re.IGNORECASE,
+                )
+                if not blocks:
+                    return None
+                cleaned_parts: list[str] = []
+                for blk in blocks:
+                    part = re.sub(r"<br\s*/?>", "\n", blk, flags=re.IGNORECASE)
+                    part = re.sub(r"<[^>]+>", "", part)
+                    part = html.unescape(part).strip()
+                    if part:
+                        cleaned_parts.append(part)
+                plain_text = "\n\n".join(cleaned_parts).strip()
+                if len(plain_text) < 20:
+                    return None
+                m_title = str(chosen.get("title") or clean_t)
+                m_artist = str((chosen.get("primary_artist") or {}).get("name") or clean_a)
+                if track_id:
+                    try:
+                        update_track_lyrics(int(track_id), None, plain_text, "genius")
+                    except Exception:
+                        pass
+                return _build_response(
+                    lrc_text=None,
+                    plain_text=plain_text,
+                    source="genius",
+                    lrclib_id=syn_id,
+                    matched_title=m_title,
+                    matched_artist=m_artist,
+                )
+        except Exception:
+            return None
+
+    # Source 1: Official Yandex Music Synced LRC (when token is configured)
+    ym_res = _fetch_yandex_lyrics()
+    if ym_res and ym_res.get("synced"):
+        return ym_res
 
     candidates: list[dict[str, Any]] = []
     seen_ids: set[int] = set()
@@ -498,15 +791,27 @@ def find_lyrics(
                 reverse=True,
             )
             if extra_scored and extra_scored[0][0] >= 34.0:
-                best_score, best = extra_scored[0]
+                best_score_cand, best_cand = extra_scored[0]
+                cand_artist = str(best_cand.get("artistName") or "")
+                cand_title = str(best_cand.get("trackName") or best_cand.get("name") or "")
+                cand_dur = float(best_cand.get("duration") or 0)
+                artist_ok = (not clean_a) or _tokens_overlap(clean_a, cand_artist)
+                strict_dur_ok = (
+                    duration > 20
+                    and _norm_lrc(cand_title) == _norm_lrc(clean_t)
+                    and cand_dur > 0
+                    and abs(cand_dur - float(duration)) <= 5.0
+                )
+                if artist_ok or strict_dur_ok:
+                    best_score, best = best_score_cand, best_cand
             elif duration and duration > 20:
-                # Exact title + duration within 10s fallback (ignoring mismatched uploader artist)
+                # Exact title + duration within 5s fallback (ignoring mismatched uploader artist)
                 t_low = _norm_lrc(clean_t)
                 dur_matches = [
                     c for c in extra_cands
                     if _norm_lrc(str(c.get("trackName") or c.get("name") or "")) == t_low
                     and float(c.get("duration") or 0) > 0
-                    and abs(float(c.get("duration") or 0) - float(duration)) <= 10
+                    and abs(float(c.get("duration") or 0) - float(duration)) <= 5.0
                     and (c.get("syncedLyrics") or c.get("plainLyrics"))
                 ]
                 if dur_matches:
@@ -518,7 +823,20 @@ def find_lyrics(
     best_plain = best.get("plainLyrics") if (best and isinstance(best.get("plainLyrics"), str)) else None
     min_score = 52.0 if (best_lrc and best_lrc.strip()) else 34.0
 
+    if not best or best_score < min_score or not (best_lrc and best_lrc.strip()):
+        # Source 3: NetEase Cloud Music Synced LRC
+        netease_res = _fetch_netease_lyrics()
+        if netease_res and netease_res.get("synced"):
+            return netease_res
+
     if not best or best_score < min_score:
+        # Source 4: Yandex plain fallback (if we found one above) or Genius
+        if ym_res and ym_res.get("found"):
+            return ym_res
+        genius_res = _fetch_genius_lyrics()
+        if genius_res and genius_res.get("found"):
+            return genius_res
+        # Source 5: lyrics.ovh
         ovh_res = _fetch_lyrics_ovh()
         if ovh_res:
             return ovh_res

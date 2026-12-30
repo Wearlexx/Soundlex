@@ -1,7 +1,7 @@
 {
   "name": "soundlex",
   "productName": "Soundlex",
-  "version": "1.0.16",
+  "version": "1.0.17",
   "description": "Soundlex — музыкальный плеер. Сделано Wearlex.",
   "author": "Wearlex",
   "private": true,

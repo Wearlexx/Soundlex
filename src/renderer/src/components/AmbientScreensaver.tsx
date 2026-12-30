@@ -353,6 +353,46 @@ export function AmbientScreensaver(): React.JSX.Element {
     }
   }, [lyricsInfo?.lrclib_id])
 
+  const handleManualLyricsSearch = useCallback(
+    (customArtist: string, customTitle: string): void => {
+      if (!state.track) return
+      setLyricsLoading(true)
+      setLyricsError(null)
+      setExcludedLyricIds([])
+      setLyricOffset(0)
+      void (async () => {
+        try {
+          const localUrl = await window.api.backend.getUrl()
+          const { baseUrl } = await getOnlineApiBase(localUrl)
+          const resp = await fetch(`${baseUrl}/api/lyrics/find`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              track_id: state.track?.id ?? null,
+              title: customTitle,
+              artist: customArtist,
+              album: state.track?.album ?? '',
+              duration: state.track?.duration ?? state.duration ?? 0,
+              file_path: null,
+              exclude_ids: [],
+              force_refresh: true
+            })
+          })
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+          const data = (await resp.json()) as LyricsResult
+          setLyricsInfo(data)
+          setLyricsError(data.found ? null : (data.message ?? 'Текст песни не найден'))
+        } catch {
+          setLyricsInfo({ found: false, synced: false, lines: [], message: 'Не удалось загрузить текст' })
+          setLyricsError('Не удалось загрузить текст песни')
+        } finally {
+          setLyricsLoading(false)
+        }
+      })()
+    },
+    [state.track, state.duration]
+  )
+
   // Reset excluded clip candidates when switching tracks
   useEffect(() => {
     const tid = state.track?.id ?? null
@@ -1277,6 +1317,9 @@ export function AmbientScreensaver(): React.JSX.Element {
             syncOffset={lyricOffset}
             onSyncOffsetChange={setLyricOffset}
             onNextVariant={handleNextLyricsVariant}
+            onManualSearch={handleManualLyricsSearch}
+            defaultArtist={state.track?.artist ?? ''}
+            defaultTitle={state.track?.title ?? ''}
             onSeek={(time) => window.api.playerSync.sendCommand({ type: 'seek', time })}
             onClose={() => setShowKaraoke(false)}
             vocalRemoval={state.vocalRemoval ?? 0}

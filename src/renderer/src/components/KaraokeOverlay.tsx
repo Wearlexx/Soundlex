@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
-import { Loader2, Mic2, Minus, Plus, RefreshCw, X } from 'lucide-react'
+import { Loader2, Mic2, Minus, Plus, RefreshCw, Search, X } from 'lucide-react'
 import type { LyricsResult } from '@shared/types'
 import { rgbToCss } from '@renderer/utils/colorExtractor'
 import { usePlayerStore } from '@renderer/store/usePlayerStore'
@@ -18,6 +18,9 @@ interface KaraokeOverlayProps {
   syncOffset: number
   onSyncOffsetChange: (next: number) => void
   onNextVariant: () => void
+  onManualSearch?: (artist: string, title: string) => void
+  defaultArtist?: string
+  defaultTitle?: string
   onSeek: (time: number) => void
   onClose: () => void
   vocalRemoval?: number
@@ -39,6 +42,9 @@ export function KaraokeOverlay({
   syncOffset,
   onSyncOffsetChange,
   onNextVariant,
+  onManualSearch,
+  defaultArtist = '',
+  defaultTitle = '',
   onSeek,
   onClose,
   vocalRemoval: vocalRemovalProp,
@@ -60,6 +66,23 @@ export function KaraokeOverlay({
   const anchorTimeRef = useRef(currentTime)
   const anchorWallRef = useRef(performance.now())
   const [liveTime, setLiveTime] = useState(currentTime + syncOffset)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [queryArtist, setQueryArtist] = useState(defaultArtist)
+  const [queryTitle, setQueryTitle] = useState(defaultTitle)
+
+  useEffect(() => {
+    setQueryArtist(defaultArtist)
+    setQueryTitle(defaultTitle)
+  }, [defaultArtist, defaultTitle])
+
+  const submitManualSearch = (e: React.FormEvent): void => {
+    e.preventDefault()
+    if (!onManualSearch) return
+    const t = queryTitle.trim()
+    if (!t) return
+    onManualSearch(queryArtist.trim(), t)
+    setSearchOpen(false)
+  }
 
   // Re-anchor smoothly whenever IPC pushes a new currentTime
   useEffect(() => {
@@ -274,6 +297,23 @@ export function KaraokeOverlay({
           <span>Другой текст</span>
         </button>
 
+        {onManualSearch && (
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => setSearchOpen((v) => !v)}
+            title="Уточнить поиск текста"
+            aria-label="Уточнить поиск текста"
+            className={`flex h-6 w-6 items-center justify-center rounded-full transition-colors ${
+              searchOpen
+                ? 'bg-white/25 text-white'
+                : 'bg-white/[0.08] text-white/80 hover:bg-white/[0.18] hover:text-white'
+            }`}
+          >
+            <Search className="h-3 w-3" />
+          </button>
+        )}
+
         <button
           type="button"
           onClick={onClose}
@@ -284,6 +324,36 @@ export function KaraokeOverlay({
           <X className="h-3 w-3" />
         </button>
       </div>
+
+      {/* Inline manual lyrics search bar */}
+      {searchOpen && onManualSearch && (
+        <form
+          onSubmit={submitManualSearch}
+          className="mb-3 flex w-full max-w-2xl flex-wrap items-center justify-center gap-2 rounded-2xl border border-white/15 bg-black/55 px-3 py-2 backdrop-blur-2xl"
+        >
+          <input
+            type="text"
+            value={queryArtist}
+            onChange={(e) => setQueryArtist(e.target.value)}
+            placeholder="Исполнитель"
+            className="min-w-[140px] flex-1 rounded-xl border border-white/10 bg-white/[0.06] px-3 py-1.5 text-xs text-white placeholder-white/40 outline-none focus:border-white/30"
+          />
+          <input
+            type="text"
+            value={queryTitle}
+            onChange={(e) => setQueryTitle(e.target.value)}
+            placeholder="Название трека"
+            className="min-w-[160px] flex-1 rounded-xl border border-white/10 bg-white/[0.06] px-3 py-1.5 text-xs text-white placeholder-white/40 outline-none focus:border-white/30"
+          />
+          <button
+            type="submit"
+            disabled={loading || !queryTitle.trim()}
+            className="rounded-xl bg-white px-3.5 py-1.5 text-xs font-semibold text-black transition-opacity hover:opacity-90 disabled:opacity-40"
+          >
+            Найти
+          </button>
+        </form>
+      )}
 
       {/* Main lyrics viewport */}
       <div className="relative flex h-[56vh] w-full max-w-4xl items-center justify-center">
@@ -304,8 +374,18 @@ export function KaraokeOverlay({
               {error ?? lyrics?.message ?? 'Текст песни не найден'}
             </div>
             <p className="mt-1 text-xs text-white/55">
-              Попробуйте кнопку «Другой текст» или положите файл .lrc рядом с треком.
+              Попробуйте кнопку «Другой текст», уточните запрос или положите файл .lrc рядом с треком.
             </p>
+            {onManualSearch && (
+              <button
+                type="button"
+                onClick={() => setSearchOpen(true)}
+                className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-white/15 px-4 py-1.5 text-xs font-medium text-white transition-colors hover:bg-white/25"
+              >
+                <Search className="h-3.5 w-3.5" />
+                <span>Уточнить запрос</span>
+              </button>
+            )}
           </div>
         ) : syncedLines.length > 0 ? (
           <div
