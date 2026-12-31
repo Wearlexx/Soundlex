@@ -602,16 +602,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
         is_preview?: boolean
       }
       if (get().currentTrack?.id !== track.id) return
-      if (data.is_preview && !previewNoticeShown) {
-        previewNoticeShown = true
-        void import('@renderer/store/useAppStore').then(({ useAppStore }) => {
-          useAppStore
-            .getState()
-            .showToast(
-              'Играет 30с превью (YouTube ограничен по IP). Для полных треков добавьте Яндекс Токен или прокси в Настройках.',
-              'info'
-            )
-        })
+      if (data.is_preview) {
+        if (!force) {
+          void resolveDiscover(track, origin, autoPlay, fadeDurationSec, true)
+          return
+        }
+        throw new Error('Найден только фрагмент 30с — полный трек пока недоступен')
       }
       const rawResolvedUrl = `${base}${data.stream_url}`
       discoverDirectUrl.set(track.id, rawResolvedUrl)

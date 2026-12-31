@@ -2505,40 +2505,27 @@ def resolve_stream(
                 _mark_host_cooldown("youtube", clean_proxy)
             resolved = None
 
-    # 4. Exact Yandex Music preview without token (~50-350ms without VPN)
-    if not resolved and (ym_id or (artist and title) or title):
-        try:
-            with _make_client(proxy=clean_proxy, yandex_token=None, timeout=5.0) as client:
-                target_ym_id = (ym_id or "").strip() or _ym_find_track_id(client, artist, title)
-                if target_ym_id:
-                    ym_preview = _ym_direct_url(client, target_ym_id)
-                    if ym_preview:
-                        resolved = {
-                            "url": ym_preview,
-                            "headers": dict(YM_HEADERS),
-                            "content_type": "audio/mpeg",
-                            "duration": 30.0,
-                            "is_preview": True,
-                        }
-        except Exception:
-            resolved = None
-
-    # 5. Deezer preview (with artist/title sanity check)
-    if not resolved and query:
-        resolved = _resolve_deezer_preview(
-            query, proxy=clean_proxy, req_artist=artist, req_title=title
-        )
-
-    # 6. iTunes preview (with artist/title sanity check)
-    if not resolved and query:
-        resolved = _resolve_itunes_preview(
-            query, proxy=clean_proxy, req_artist=artist, req_title=title
-        )
+    # 4. Extra full-track YouTube / SoundCloud fallback — NEVER fall back to 30s previews!
+    if not resolved and title:
+        extra_targets: list[str] = []
+        if query:
+            extra_targets.append(f"ytsearch8:{query} lyrics")
+            extra_targets.append(f"scsearch6:{query}")
+        if len(title.strip()) >= 4:
+            extra_targets.append(f"ytsearch6:{title} audio")
+        for target in extra_targets:
+            try:
+                cand = _extract_audio_stream(target, proxy=clean_proxy)
+                if cand and _is_url_reachable(cand["url"], cand["headers"], proxy=clean_proxy):
+                    resolved = cand
+                    break
+            except Exception:
+                continue
 
     if not resolved:
         raise RuntimeError(
-            f"Не удалось получить аудиопоток для «{artist} — {title}». "
-            "Укажите Yandex Токен или прокси в Настройках для полных треков."
+            f"Не удалось получить полный аудиопоток для «{artist} — {title}». "
+            "Попробуйте ещё раз или проверьте интернет/прокси."
         )
 
     stream_id = secrets.token_urlsafe(12)
@@ -2548,7 +2535,7 @@ def resolve_stream(
         "headers": resolved["headers"],
         "content_type": resolved["content_type"],
         "duration": resolved.get("duration", 0.0),
-        "is_preview": bool(resolved.get("is_preview", False)),
+        "is_preview": False,
         "expires_at": now + _STREAM_TTL_SEC,
         "proxy": clean_proxy,
     }
