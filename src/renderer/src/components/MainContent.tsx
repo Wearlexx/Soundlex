@@ -1696,34 +1696,10 @@ function SettingsView(): React.JSX.Element {
                 <p className="mt-0.5 text-amber-100/85">
                   Открывает оригиналы MP3 до 320 kbps, импорт «Мне нравится» (<code>yandex://likes</code>), приватные плейлисты и стабильный поиск. Публичные ссылки работают и без токена.
                 </p>
-                <p className="mt-2 font-semibold text-amber-200">Как получить токен (выбери любой способ):</p>
+                <p className="mt-2 font-semibold text-amber-200">Как получить токен:</p>
                 <ol className="mt-1 list-decimal space-y-1 pl-4">
                   <li>
-                    <strong>Через сайт (быстрее всего):</strong> открой{' '}
-                    <a
-                      href="https://ym-token.marshal.dev"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-amber-300 underline hover:text-white"
-                    >
-                      ym-token.marshal.dev
-                    </a>{' '}
-                    и войди в аккаунт Яндекса.
-                  </li>
-                  <li>
-                    <strong>Через расширение Chrome / Яндекс.Браузера:</strong> установи{' '}
-                    <a
-                      href="https://chrome.google.com/webstore/detail/yandex-music-token/lcbjeookjibfhjjopieifgjnhlegmkib"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-amber-300 underline hover:text-white"
-                    >
-                      Yandex Music Token
-                    </a>{' '}
-                    и скопируй токен.
-                  </li>
-                  <li>
-                    <strong>Через адресную строку:</strong> перейди по{' '}
+                    Перейди по официальной{' '}
                     <a
                       href="https://oauth.yandex.ru/authorize?response_type=token&client_id=23cabbbdc6cd418abb4b39c32c41195d"
                       target="_blank"
@@ -1732,12 +1708,18 @@ function SettingsView(): React.JSX.Element {
                     >
                       OAuth-ссылке Яндекса
                     </a>{' '}
-                    и вставь скопированный URL целиком — Soundlex сам вытащит <code>y0_...</code> при сохранении.
+                    и подтверди вход в аккаунт.
+                  </li>
+                  <li>
+                    Скопируй всю ссылку из адресной строки браузера (вида{' '}
+                    <code>https://music.yandex.ru/#access_token=y0_...</code>) и вставь её целиком
+                    в поле выше — Soundlex сам вытащит <code>y0_...</code> при сохранении.
+                  </li>
+                  <li>
+                    Нажми <strong>«Сохранить настройки»</strong>. Токен хранится только локально —
+                    никому его не передавай.
                   </li>
                 </ol>
-                <p className="mt-2 text-amber-100/75">
-                  После вставки обязательно нажми <strong>«Сохранить настройки»</strong>. Токен хранится только локально — никому его не передавай.
-                </p>
               </motion.div>
             )}
           </AnimatePresence>
