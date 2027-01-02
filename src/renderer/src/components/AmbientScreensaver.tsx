@@ -23,6 +23,9 @@ import {
   SkipForward,
   SlidersHorizontal,
   Sparkles,
+  Volume1,
+  Volume2,
+  VolumeX,
   X
 } from 'lucide-react'
 import type {
@@ -1987,6 +1990,63 @@ export function AmbientScreensaver(): React.JSX.Element {
                   </>
                 )
               })()}
+            </div>
+          </div>
+
+          <div className="h-7 w-px bg-white/10" />
+
+          {/* Volume control */}
+          <div
+            className="flex items-center gap-2 px-1"
+            onWheel={(e) => {
+              e.preventDefault()
+              const delta = e.deltaY < 0 ? 0.05 : -0.05
+              const nextVol = Math.max(
+                0,
+                Math.min(1, Math.round(((state.isMuted ? 0 : state.volume) + delta) * 100) / 100)
+              )
+              window.api.playerSync.sendCommand({ type: 'setVolume', volume: nextVol })
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => window.api.playerSync.sendCommand({ type: 'toggleMute' })}
+              title={state.isMuted || state.volume <= 0.001 ? 'Включить звук' : 'Выключить звук'}
+              aria-label="Переключить звук"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/[0.1] hover:text-white"
+            >
+              {state.isMuted || state.volume <= 0.001 ? (
+                <VolumeX className="h-4 w-4 text-rose-300" />
+              ) : state.volume < 0.5 ? (
+                <Volume1 className="h-4 w-4" />
+              ) : (
+                <Volume2 className="h-4 w-4" />
+              )}
+            </button>
+            <div className="relative flex h-5 w-20 items-center">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-white/90 to-sky-300"
+                  style={{
+                    width: `${Math.round((state.isMuted ? 0 : state.volume) * 100)}%`
+                  }}
+                />
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.01}
+                value={state.isMuted ? 0 : state.volume}
+                onChange={(e) =>
+                  window.api.playerSync.sendCommand({
+                    type: 'setVolume',
+                    volume: Number(e.target.value)
+                  })
+                }
+                aria-label="Громкость"
+                className="sw-range absolute inset-0 h-full w-full cursor-pointer"
+              />
             </div>
           </div>
 
