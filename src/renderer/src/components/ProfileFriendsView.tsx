@@ -347,6 +347,22 @@ export function ProfileFriendsView(): React.JSX.Element {
     return () => clearTimeout(timer)
   }, [searchQuery, tab, userId, searchUsers])
 
+  const activeChatMessages = activeChatFriendId ? messagesByFriend[activeChatFriendId] ?? [] : []
+
+  useEffect(() => {
+    if (!userId || !profile) return
+    if (tab === 'chat' && activeChatFriendId) {
+      chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+    }
+  }, [userId, profile, tab, activeChatFriendId, activeChatMessages.length])
+
+  useEffect(() => {
+    if (!userId || !profile) return
+    if (tab !== 'chat' && activeChatFriendId) {
+      closeFriendChat()
+    }
+  }, [userId, profile, tab, activeChatFriendId, closeFriendChat])
+
   // ---------------- SIGNED OUT: LOGIN / REGISTER ----------------
   if (!userId || !profile) {
     return (
@@ -575,19 +591,6 @@ export function ProfileFriendsView(): React.JSX.Element {
   const activeChatFriend = activeChatFriendId
     ? friends.find((f) => f.profile.id === activeChatFriendId) ?? null
     : null
-  const activeChatMessages = activeChatFriendId ? messagesByFriend[activeChatFriendId] ?? [] : []
-
-  useEffect(() => {
-    if (tab === 'chat' && activeChatFriendId) {
-      chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-    }
-  }, [tab, activeChatFriendId, activeChatMessages.length])
-
-  useEffect(() => {
-    if (tab !== 'chat' && activeChatFriendId) {
-      closeFriendChat()
-    }
-  }, [tab, activeChatFriendId, closeFriendChat])
 
   const openChatWith = (friendId: string): void => {
     setSelectedFriend(null)
