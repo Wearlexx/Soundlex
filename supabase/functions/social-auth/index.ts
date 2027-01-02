@@ -14,7 +14,18 @@ interface ProviderUserInfo {
   avatarUrl: string | null
 }
 
-const ALLOWED_REDIRECT_PREFIX = 'http://127.0.0.1:49321/auth/callback'
+const ALLOWED_REDIRECT_PREFIXES = [
+  'http://127.0.0.1:49321/auth/callback',
+  'https://soundlex.top/',
+  'https://www.soundlex.top/',
+  'https://2-26-80-220.sslip.io/',
+  'soundlex://auth/callback'
+]
+const DEFAULT_FALLBACK_REDIRECT = 'http://127.0.0.1:49321/auth/callback'
+
+function isAllowedRedirectUrl(url: string): boolean {
+  return ALLOWED_REDIRECT_PREFIXES.some((prefix) => url.startsWith(prefix))
+}
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -36,7 +47,7 @@ const ANDROID_APK_URL = (
 const ANDROID_RELEASES_URL = 'https://github.com/Wearlexx/Soundlex-Android/releases'
 const WINDOWS_RELEASE_URL = 'https://github.com/Wearlexx/Soundlex/releases/latest'
 
-const WEB_PLAYER_URL = 'https://2-26-80-220.sslip.io/web/'
+const WEB_PLAYER_URL = 'https://soundlex.top/web/'
 
 const MAIN_BOTTOM_KEYBOARD = {
   keyboard: [
@@ -735,7 +746,7 @@ Deno.serve(async (req: Request) => {
     if (provider !== 'yandex' && provider !== 'vk') {
       return jsonResponse({ error: 'Неподдерживаемый провайдер' }, 400)
     }
-    if (!redirectUrl.startsWith(ALLOWED_REDIRECT_PREFIX)) {
+    if (!isAllowedRedirectUrl(redirectUrl)) {
       return jsonResponse({ error: 'Недопустимый redirect_url' }, 400)
     }
 
@@ -831,7 +842,7 @@ Deno.serve(async (req: Request) => {
       .eq('provider', 'yandex')
       .maybeSingle()
 
-    const fallbackRedirect = session?.redirect_url || ALLOWED_REDIRECT_PREFIX
+    const fallbackRedirect = session?.redirect_url || DEFAULT_FALLBACK_REDIRECT
     if (!session || session.status !== 'pending' || Date.parse(session.expires_at) < Date.now()) {
       return redirectResponse(
         appendQuery(fallbackRedirect, { provider: 'yandex', error: 'Сессия входа устарела' })
@@ -939,7 +950,7 @@ Deno.serve(async (req: Request) => {
       .eq('provider', 'vk')
       .maybeSingle()
 
-    const fallbackRedirect = session?.redirect_url || ALLOWED_REDIRECT_PREFIX
+    const fallbackRedirect = session?.redirect_url || DEFAULT_FALLBACK_REDIRECT
     if (!session || session.status !== 'pending' || Date.parse(session.expires_at) < Date.now()) {
       return redirectResponse(
         appendQuery(fallbackRedirect, { provider: 'vk', error: 'Сессия входа устарела' })
